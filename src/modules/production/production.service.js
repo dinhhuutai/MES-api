@@ -616,8 +616,19 @@ async function suaTem(temId, body = {}, actorId, { boQuaKhoa = false } = {}) {
       throw new AppError('Không chuyển tem sản xuất sang chuyền gia công', { status: 422, errorCode: 'CHUYEN_GIA_CONG' });
     }
   }
-  // ⚠ Vải hủy / thiếu KHÔNG sửa ở đây — khối "Vải hủy / thiếu" của panel tem (`suaVaiTheoTem`) đã ghi + gửi lại ERP cùng
-  //   IDMES (người dùng 28/10/2026: "có rồi thì đỡ phải thêm chỗ sửa tem").
+  // VẢI HỦY / THIẾU CỦA TEM (29/11/2026 — người dùng: "để ở nút Sửa luôn, khối trong panel chỉ hiển thị"): `body.vaiHuy` /
+  //   `body.vaiThieu` (+ `body.dotVaiId` khi phần in nhiều đợt). Kiểm + ghi sổ y như `suaVaiTheoTem` (`kiemVaiTem` /
+  //   `ghiVaiTem`), lý do = lý do sửa tem; SF0 gửi lại 1 lần ở cuối (dựng hủy / thiếu từ sổ gắn tem).
+  let vaiK = null;
+  if (body.vaiHuy !== undefined || body.vaiThieu !== undefined) {
+    const cuVai = await vaiHienTaiCuaTem(temId);
+    const k = await kiemVaiTem(temId, {
+      huy: body.vaiHuy !== undefined ? body.vaiHuy : (cuVai ? cuVai.huy : 0),
+      thieu: body.vaiThieu !== undefined ? body.vaiThieu : (cuVai ? cuVai.thieu : 0),
+      dotVaiId: body.dotVaiId || null, lyDo: ly,
+    }, { boQuaKhoa });
+    if (k.doi) vaiK = k;
+  }
   // SL BỔ SUNG DO CÔNG TY / KHÁCH CỦA TEM (16/11/2026, mig 135 — theo TỪNG TEM): `body.slBsCty` / `body.slBsKhach` (không gửi
   //   khóa = không sửa; trống = xóa). Σ ≤ SL in của tem (SL mới nếu đang sửa SL). Đi ERP ở SF0 của CHÍNH tem ⇒ gửi lại như sửa
   //   trường khác. Sửa được cả khi tem đã kiểm.
@@ -661,7 +672,7 @@ async function suaTem(temId, body = {}, actorId, { boQuaKhoa = false } = {}) {
       //   chuyền phiếu sau đó kéo tem đi mất (`utils/temChuyen.js chotChuyenTemTx`).
       doi.chuyenRiengId = chuyenMoi.id;
     }
-    if (!Object.keys(doi).length && !ngayCtMoi && !pcMoi) {
+    if (!Object.keys(doi).length && !ngayCtMoi && !pcMoi && !vaiK) {
       throw new AppError('Không có gì thay đổi', { status: 422, errorCode: 'KHONG_DOI' });
     }
     if ('soLuong' in doi) {
@@ -698,7 +709,9 @@ async function suaTem(temId, body = {}, actorId, { boQuaKhoa = false } = {}) {
       ...(doiChuyen ? { chuyen_id: chuyenMoi.id, ma_chuyen: chuyenMoi.ma_chuyen } : {}),
       ...(pcMoi ? { phan_cong: pcMoi } : {}),
       ...('slBsCty' in doi ? { sl_bo_sung_cty: doi.slBsCty, sl_bo_sung_khach: doi.slBsKhach } : {}),
+      ...(vaiK ? { vai_huy: vaiK.moiHuy, vai_thieu: vaiK.moiThieu } : {}),
     };
+    if (vaiK) Object.assign(cu, { vai_huy: vaiK.cu.huy, vai_thieu: vaiK.cu.thieu });
     await repo.logSuaTemTx(client, temId, cu, ghiMoi, actorId);
     return {
       t,
@@ -709,6 +722,9 @@ async function suaTem(temId, body = {}, actorId, { boQuaKhoa = false } = {}) {
     };
   });
 
+  // Sổ vải hủy / thiếu ghi SAU khi phần tem đã lưu (sổ `vai_huy` ghi ngoài transaction như `suaVaiTheoTem`), TRƯỚC khi gửi SF0
+  //   ⇒ lượt gửi lại dưới mang số vải mới.
+  if (vaiK) await ghiVaiTem(vaiK, actorId);
   // Gửi lại ERP phiếu in tem cùng IDMES — NGẦM, SL lấy từ tem (số mới). Tem chưa từng gửi (API tắt / mã MES) ⇒ bỏ qua.
   const dong = dongErp;
   const { guiLai } = require('../caidatapi/guiLai');
@@ -743,7 +759,8 @@ async function suaTem(temId, body = {}, actorId, { boQuaKhoa = false } = {}) {
     }
   }
   sockets.emit('production:updated', { lenhId: kq.t.lenh_san_xuat_id, action: 'sua-tem', temId });
-  return { tem_id: temId, ma_tem: kq.t.ma_tem, doi: kq.doi, gui_erp: !!dong, gui_lai_luot_sau: soLuotSau };
+  return { tem_id: temId, ma_tem: kq.t.ma_tem, doi: { ...kq.doi, ...(vaiK ? { vai: { huy: vaiK.moiHuy, thieu: vaiK.moiThieu } } : {}) },
+    gui_erp: !!dong, gui_lai_luot_sau: soLuotSau };
 }
 
 // Ghi sổ vải gắn tem (sau transaction in tem, best-effort — tem đã in xong thì không được hỏng vì sổ vải).
