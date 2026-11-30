@@ -15,7 +15,7 @@ const { layBarcodeTem17 } = require('../../utils/erpTemBarcode');
 const suaDatErp = require('./suaDatErp');
 const kiemPhamErp = require('./kiemPhamErp');
 const oqcErp = require('./oqcErp');
-const { ganThongTinPhanIn } = require('../../utils/thongTinLichSu');
+const { ganThongTinPhanIn, ganCongDoan } = require('../../utils/thongTinLichSu');
 
 const num = (x) => Math.max(0, Number(x) || 0);
 
@@ -324,8 +324,10 @@ async function recordKcs(temId, body, actorId) {
   const conKcs = Number(tem.con_kcs) || 0;
   // HÀNG ĐỢI TÍCH TEM (19/11/2026, `hangdoi/hangDoi.js`): mục mang số còn kiểm LÚC XẾP — tem đã đổi số (người khác vừa KCS / máy chủ
   //   tắt ngang sau khi ghi lượt) ⇒ KHÔNG ghi lượt thứ 2. Kiểm lại trong transaction có khóa bên dưới (so với `conKcs`).
+  // 30/11/2026: bảng Tích tem KCS cũng gửi số còn kiểm LÚC QUÉT (mạng chập chờn, lượt trước đã lưu mà mất phản hồi ⇒ bấm lại
+  //   không ghi đôi) ⇒ câu báo không nói riêng "hàng đợi".
   if (body.conKcsMongDoi != null && Number(body.conKcsMongDoi) !== conKcs) {
-    throw new AppError(`Tem ${tem.ma_tem} đã đổi số từ lúc xếp hàng đợi (còn kiểm ${body.conKcsMongDoi} → ${conKcs}) — có thể đã được xác nhận, kiểm lại tem này`,
+    throw new AppError(`Tem ${tem.ma_tem} đã đổi số từ lúc quét / xếp hàng đợi (còn kiểm ${body.conKcsMongDoi} → ${conKcs}) — có thể đã được xác nhận, kiểm lại tem này`,
       { status: 409, errorCode: 'DA_DOI_HANG_DOI' });
   }
   if (conKcs <= 0) throw new AppError('Tem không còn phần chờ KCS', { status: 409, errorCode: 'DONE' });
@@ -628,9 +630,9 @@ async function recordSua(temId, body, actorId) {
   });
   await tracking.moveByTem(temId, 'SUA', actorId);
   await repo.resolveReturns('OQC_SUA', temId); // Sửa làm lại xong → tắt cờ "bị OQC trả về"
-  // Báo ERP lượt SỬA ĐẠT (proc MES_spr_MES2SK6) — NGẦM, đúng 1 lần/lượt; lượt chỉ có hủy thì không
-  // có tem 17 nên không gửi. Xem `suaDatErp.js`.
-  if (suaDat > 0 && suaId) suaDatErp.guiNgam(suaId, actorId);
+  // Báo ERP lượt SỬA (proc MES_spr_MES2SK6) — NGẦM, đúng 1 lần/lượt. Lượt chỉ có hủy (30/11/2026, người dùng chốt) VẪN gửi:
+  // mã = nhãn 16, SL đạt 0, SL lỗi = hủy. Xem `suaDatErp.js dungThanSk6`.
+  if ((suaDat > 0 || suaHuy > 0) && suaId) suaDatErp.guiNgam(suaId, actorId);
   sockets.emit('quality:updated', { temId, stage: 'SUA' });
   sockets.emit('dashboard:refresh', {});
   return {
@@ -1111,8 +1113,8 @@ async function moLaiSua(suaId, lyDo, actorId) {
       so: { dat, huy }, tem_con_id: temCon ? temCon.id : null, ma_tem_17: temCon ? temCon.ma_tem : null,
     }, actorId);
   });
-  // ERP SK6 chỉ khi có sửa đạt: từng gửi thành công ⇒ gửi lại CÙNG IDMES, chưa ⇒ gửi như lượt mới.
-  if (dat > 0) {
+  // ERP SK6 khi có sửa đạt HOẶC hủy (30/11/2026): từng gửi thành công ⇒ gửi lại CÙNG IDMES, chưa ⇒ gửi như lượt mới.
+  if (dat > 0 || huy > 0) {
     const idMes = await repo.idMesGuiGanNhat('sua', suaId, suaDatErp.MA_API).catch(() => null);
     if (idMes) {
       suaDatErp.guiSuaDat(suaId, actorId, { guiLai: true, idMes })
@@ -1191,7 +1193,8 @@ async function temHanhTrinh(temId) {
 // Lượt kiểm một phần (mig 122): sidebar hiện + tìm theo mã tem 17 của lượt, giữ mã tem 15 ở `ma_tem_goc`.
 async function kcsDone(date) {
   const rows = await repo.temDoneByDate('kcs', date);
-  return rows.map((r) => (r.ma_tem_17 ? { ...r, ma_tem_goc: r.ma, ma: r.ma_tem_17 } : r));
+  // Badge công đoạn (phần in 2 công đoạn) ở cột Code phần — `ganCongDoan` (30/11/2026).
+  return ganCongDoan(rows.map((r) => (r.ma_tem_17 ? { ...r, ma_tem_goc: r.ma, ma: r.ma_tem_17 } : r)));
 }
 // Kèm trạng thái gửi ERP sửa đạt (`erp_sua_dat`: 'OK' | 'LOI' | null) của TỪNG lượt — nguồn cho nút
 // "Gửi lại ERP" ở sidebar. Lỗi đọc trạng thái bị NUỐT: đây là thông tin thêm, không được chặn sidebar.
@@ -1201,7 +1204,7 @@ async function suaDone(date) {
     const tt = await suaDatErp.trangThaiGui(rows.map((r) => r.sua_id));
     rows.forEach((r) => { r.erp_sua_dat = tt[String(r.sua_id)] || null; });
   } catch (e) { /* bỏ qua */ }
-  return rows;
+  return ganCongDoan(rows);
 }
 
 // NÚT "GỬI LẠI ERP" cho 1 lượt sửa đạt (bài học 20/09: chiều đẩy nuốt lỗi thì phải có đường đẩy lại).
@@ -1216,7 +1219,7 @@ async function guiLaiErpSua(suaId, actorId) {
   const LY_DO = {
     NOT_FOUND: ['Lượt sửa không tồn tại', 404],
     DA_HUY: ['Lượt sửa này đã bị hủy xác nhận', 409],
-    KHONG_SUA_DAT: ['Lượt sửa không có SL sửa đạt — không có tem 17 để gửi', 409],
+    KHONG_SUA_DAT: ['Lượt sửa không có SL sửa đạt lẫn sửa hủy — không có gì để gửi', 409],
     KHONG_TEM_17: ['Không tìm thấy tem 17 của lượt sửa', 409],
     KHONG_DU_LIEU: ['Không đọc được dữ liệu tem 17', 409],
     API_DANG_TAT: ['API "Gửi sửa đạt sang ERP" đang TẮT ở Hệ thống › Cài đặt API', 409],
@@ -1234,7 +1237,7 @@ async function oqcDone(date) {
     const k = nhomCuaLoai(r.ma_loai_chuyen);
     r.day_chuyen = r.ma_loai_chuyen ? (nhan[k] || 'Khác') : null;
   });
-  return rows;
+  return ganCongDoan(rows);
 }
 async function inlineDone(date) { return repo.inlineDoneByDate(date); }
 

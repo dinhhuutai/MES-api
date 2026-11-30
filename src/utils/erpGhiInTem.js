@@ -402,6 +402,8 @@ async function dungThanGui(row, maApi = 'ERP_GHI_IN_TEM') {
   if (k.them) Object.assign(body, k.them(body, vao));
   // Khóa KHÔNG phải tham số của proc kênh này (`boKhoa`, 27/11/2026) ⇒ bỏ khỏi thân gửi đi (mã tem vẫn nằm ở `row.BarcodeIn`).
   (k.boKhoa || []).forEach((x) => { delete body[x]; });
+  // Nút "Gửi lại ERP" (30/11/2026): giữ đúng Ngayct / Ngayca / Tugio / Dengio của lần gửi cũ — `utils/erpGiuNgayGio.js`.
+  require('./erpGiuNgayGio').apVao(maApi, body);
   return body;
 }
 

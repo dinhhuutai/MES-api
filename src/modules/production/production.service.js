@@ -2049,6 +2049,8 @@ async function listCancelableTem({ search, page, limit, offset }) {
 // để client tự chọn thì người chỉ có quyền Kế hoạch sẽ xem được cả tem sản xuất.
 async function listTemDaIn(q, laGiaCong = false) {
   const { rows, total, tong } = await repo.listTemDaIn({ ...q, laGiaCong, offset: q.offset, limit: q.limit });
+  // Cột Trạng thái tách theo nhãn 15 · 16 · 17 (30/11/2026, `utils/trangThaiNhanTem.js`) — chỉ tem sản xuất của trang.
+  if (!laGiaCong) await require('../../utils/trangThaiNhanTem').ganTrangThaiNhan(rows);
   return { items: rows, meta: { ...buildMeta(q.page, q.limit, total), tong } };
 }
 

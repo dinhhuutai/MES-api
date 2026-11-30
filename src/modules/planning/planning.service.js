@@ -32,7 +32,7 @@ const { isKhuonOptional } = require('../../utils/tech');
 const giuReady = require('../../utils/giuReadyCongDoan'); // trả về KT theo công đoạn — giữ Ready công đoạn kia (23/11/2026)
 const { ngayHomNayVN } = require('../../utils/khoangNgay');
 const { TOI_DA_TIM: TOI_DA_TIM_LS } = require('../../utils/lichSuTim');
-const { ganThongTinPhanIn } = require('../../utils/thongTinLichSu');
+const { ganThongTinPhanIn, ganCongDoan } = require('../../utils/thongTinLichSu');
 const { trongGioHanhChinh } = require('../../utils/gioHanhChinh'); // Test Run ngoài giờ ⇒ QA kiêm Release 2
 const { khoaNgc, tenNgc } = require('../../utils/nhaGiaCong'); // đợt khác nhà gia công không gom (27/10/2026)
 const { coCotBtp, datSoDauTx, coDauCho } = require('../../utils/btpKhacKh'); // BTP khác kế hoạch (mig 120, 28/10/2026)
@@ -2755,9 +2755,9 @@ function tongDoanhThuRelease(items) {
 //   `LIMIT 1` nên lệnh GOM SET chỉ hiện phần in ĐẠI DIỆN ⇒ sidebar "Đã hoàn thành" đếm THIẾU phần in
 //   so với dải "Theo dõi". Đo prod 20/08 (Test Run - QA): 81 lệnh QA xong chứa **104 phần in thật**,
 //   nhưng sidebar chỉ hiện **77** — đúng 18 lệnh gom set bị giấu bớt thành viên.
-async function release1Done(date) { return attachPhanInList(await repo.release1DoneByDate(date), 'lenh_id'); }
-async function release2Done(date) { return attachPhanInList(await repo.planDoneByDate(date, 'RELEASE_2'), 'lenh_id'); }
-async function replanDone(date) { return attachPhanInList(await repo.planDoneByDate(date, 'REPLAN'), 'lenh_id'); }
+async function release1Done(date) { return ganCongDoan(await attachPhanInList(await repo.release1DoneByDate(date), 'lenh_id')); }
+async function release2Done(date) { return ganCongDoan(await attachPhanInList(await repo.planDoneByDate(date, 'RELEASE_2'), 'lenh_id')); }
+async function replanDone(date) { return ganCongDoan(await attachPhanInList(await repo.planDoneByDate(date, 'REPLAN'), 'lenh_id')); }
 // Gắn các LẦN TEST (kết quả + nguyên nhân nếu lỗi) vào từng dòng → cột "Lần test 1..N" ở sidebar/Excel.
 async function attachTestRuns(rows) {
   const ids = [...new Set(rows.map((r) => r.lenh_id).filter(Boolean))];
@@ -2775,8 +2775,8 @@ async function attachTestRuns(rows) {
 
 // ⚠ `attachPhanInList` chạy SAU `attachTestRuns`: nó tạo object MỚI (`{...r, phan_in_list}`) nên mọi
 //   thứ sửa tại chỗ trên `rows` phải xong trước — đúng bẫy đã ghi ở `listTestRunCandidates`.
-async function testCnspDone(date) { return attachPhanInList(await attachTestRuns(await repo.testDoneByDate(date, CNSP_CP)), 'lenh_id'); }
-async function testQaDone(date) { return attachPhanInList(await attachTestRuns(await repo.testDoneByDate(date, QA_CP)), 'lenh_id'); }
+async function testCnspDone(date) { return ganCongDoan(await attachPhanInList(await attachTestRuns(await repo.testDoneByDate(date, CNSP_CP)), 'lenh_id')); }
+async function testQaDone(date) { return ganCongDoan(await attachPhanInList(await attachTestRuns(await repo.testDoneByDate(date, QA_CP)), 'lenh_id')); }
 
 // ─── BTP KHÁC KẾ HOẠCH (mig 120, 28/10/2026) — trang *Hệ thống › BTP khác kế hoạch* ───────────────────────────────
 // Người lập kế hoạch QUÊN tích "BTP khác KH" lúc Release 1 ⇒ đợt đã release đủ SL rời màn ⇒ ở đây tìm phần in, THÊM 1

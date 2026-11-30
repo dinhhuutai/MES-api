@@ -1,5 +1,7 @@
 'use strict';
 
+const { ganCongDoan } = require('../../utils/thongTinLichSu');
+
 // ─────────────────────────────────────────────────────────────────────────────
 // PHÂN LOẠI LỖI — nghiệp vụ (mig 075).
 //
@@ -30,7 +32,13 @@ const soNguyen = (v) => {
   return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : 0;
 };
 
-async function danhSach(q) { return repo.listTheoNgay(q); }
+// + badge công đoạn của phần in 2 công đoạn dưới mã tem (30/11/2026, `ganCongDoan` — theo `tem_id` + `ma_phan`).
+async function danhSach(q) {
+  const kq = await repo.listTheoNgay(q);
+  const ds = Array.isArray(kq) ? kq : (kq && (kq.items || kq.rows));
+  if (Array.isArray(ds)) await ganCongDoan(ds);
+  return kq;
+}
 
 // Quét mã vạch / gõ tay → trả thông tin tem + phiếu đã có (nếu có).
 // ⚠ `maTemUngVien` thử ĐÚNG NGUYÊN VĂN trước rồi mới tới mã gốc suy ra — bắt buộc từ 06/09/2026 vì

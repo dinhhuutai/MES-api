@@ -119,22 +119,32 @@ async function mocXacNhanSua(suaId) {
 // PHẦN ĐUÔI CHUNG của 1 lần gửi SK6 (lượt sửa đạt · tem 17 của lượt KCS kiểm một phần): dựng 20 tham số từ TEM 17
 //   `temConId`, ngày/ca/giờ theo mốc `moc` của lượt, gửi + ghi Lịch sử với `id_ban_ghi` = `idBanGhi` (khóa chống trùng +
 //   khóa báo hủy theo IDMES — `utils/erpHuy` KENH.SUA).
-async function guiSk6({ idBanGhi, temConId, moc, dat, huy = 0, actorId, opts = {} }) {
+// DỰNG THÂN SK6 (dùng chung cho lượt gửi qua API + script SQL Server `scripts/taoSqlServerSk6SuaHuy.js`). Trả { payload, r } hoặc
+//   { bo_qua, ly_do } / { chua_co_ma, ma_tem }. `idMes` do bên gọi cấp.
+// `temGocChiHuy` (30/11/2026, người dùng chốt: "lượt sửa hủy hết vẫn gửi SK6, lấy barcode tem 16, số lượng không có thì 0, để
+//   số lượng hủy/lỗi"): lượt CHỈ CÓ HỦY không có tem 17 ⇒ dựng từ TEM GỐC (`temConId` = id tem gốc): `BarcodeSua16` =
+//   `BarcodeSua17` = NHÃN 16 · `Soluong` 0 · `Soluongloi` = SL sửa hủy · Ngày CT / ngày ca / từ giờ / đến giờ = MỐC lượt sửa
+//   (không lấy giờ SX / ngày ca lúc in của tem gốc).
+async function dungThanSk6({ temConId, moc, dat, huy = 0, idMes, temGocChiHuy = false }) {
   const ngayCtLuot = moc ? moc.slice(0, 10).replace(/\//g, '-') : null;
   const [r] = await prodRepo.duLieuGhiInTem([{ temId: temConId, dotVaiId: null }], ngayCtLuot);
-  if (!r) return { ok: false, bo_qua: true, ly_do: 'KHONG_DU_LIEU' };
-  // Chờ có mã tem 17 ERP cấp mới gửi (30/09/2026).
-  if (!laMaTemErp(r.ma_tem)) return ghiChuaCoMaErp(MA_API, { idBanGhi, maTem: r.ma_tem, actorId });
-
-  // ⚠ Cấp IDMES SAU mọi guard — mỗi lần cấp là tiêu 1 số của dãy dùng chung.
-  const idMes = opts.idMes != null ? opts.idMes : await capIdMes('gui-erp-sua-dat');
-  if (idMes == null) return { ok: false, error: 'Không cấp được IDMES' };
-
-  const payload = taoPayload(r, { idMes, soLuong: dat, soLuongHuy: Number(huy) || 0 });
+  if (!r) return { bo_qua: true, ly_do: 'KHONG_DU_LIEU' };
+  // Chờ có mã tem 17 ERP cấp mới gửi (30/09/2026). Lượt chỉ hủy: mã tem gốc phải là mã ERP (để suy nhãn 16).
+  if (!laMaTemErp(r.ma_tem)) return { chua_co_ma: true, ma_tem: r.ma_tem };
+  const payload = taoPayload(r, { idMes, soLuong: Number(dat) || 0, soLuongHuy: Number(huy) || 0 });
   // 19/11/2026 (người dùng chốt): ca trưởng / chuyền trưởng / thợ in = của phiếu in tem SF0 (tem GỐC của tem 17) — phân
   //   công hiện tại của phiếu sản xuất có thể đã là người ca khác. Không có SF0 ⇒ giữ như cũ.
   try { await apPhanCongSf0(payload, temConId); } catch (e) {
     console.error(`[gui-sua-dat] ⚠ Không đọc được phân công SF0 (tem ${temConId}): ${e.message}`);
+  }
+  if (temGocChiHuy) {
+    const ma16 = temCode(r.ma_tem, 16);
+    payload.BarcodeIn = ma16; // ⇒ `BarcodeSua17` (KENH.ERP_GUI_SUA_DAT.them) + cột Mã ở Lịch sử API
+    payload.BarcodeSua16 = ma16;
+    payload.Ngayca = await maNgayCaTaiMoc(moc, r.loai_chuyen);
+    payload.Tugio = moc;
+    payload.Dengio = moc;
+    return { payload, r };
   }
   if (!payload.Ngayca) payload.Ngayca = await maNgayCaTaiMoc(moc, r.loai_chuyen);
   // NHÃN 16 của tem gốc (proc SK6 mới, 14/10/2026: `@pBarcodeSua16`) — chỉ suy được từ mã ERP 12 số; tem gốc mang
@@ -144,6 +154,18 @@ async function guiSk6({ idBanGhi, temConId, moc, dat, huy = 0, actorId, opts = {
   //   NULL là phiếu mất ngày). Không đọc được ⇒ bây giờ (giờ VN).
   if (!payload.Tugio) payload.Tugio = moc;
   if (!payload.Dengio) payload.Dengio = moc;
+  return { payload, r };
+}
+
+async function guiSk6({ idBanGhi, temConId, moc, dat, huy = 0, actorId, opts = {}, temGocChiHuy = false }) {
+  // Kiểm dữ liệu + mã ERP TRƯỚC khi cấp IDMES (mỗi lần cấp là tiêu 1 số của dãy dùng chung) — dựng với IDMES tạm rồi gắn số thật.
+  const thu = await dungThanSk6({ temConId, moc, dat, huy, idMes: 0, temGocChiHuy });
+  if (thu.bo_qua) return { ok: false, ...thu };
+  if (thu.chua_co_ma) return ghiChuaCoMaErp(MA_API, { idBanGhi, maTem: thu.ma_tem, actorId });
+  const idMes = opts.idMes != null ? opts.idMes : await capIdMes('gui-erp-sua-dat');
+  if (idMes == null) return { ok: false, error: 'Không cấp được IDMES' };
+  const { payload } = thu;
+  payload.IDMES = idMes;
   const kq = await ghiInTem(payload, { maApi: MA_API });
   if (kq.bo_qua) return { ok: false, bo_qua: true, ly_do: 'API_DANG_TAT' };
 
@@ -184,8 +206,13 @@ async function guiSuaDat(suaId, actorId, opts = {}) {
   }
   if (s.da_huy) return { ok: false, bo_qua: true, ly_do: 'DA_HUY' };
   const dat = Number(s.so_luong_sua_dat) || 0;
-  if (dat <= 0) return { ok: false, bo_qua: true, ly_do: 'KHONG_SUA_DAT' };
+  const huy = Number(s.so_luong_sua_huy) || 0;
+  if (dat <= 0 && huy <= 0) return { ok: false, bo_qua: true, ly_do: 'KHONG_SUA_DAT' };
   if (!opts.guiLai && await daGuiThanhCong(suaId)) return { ok: true, bo_qua: true, ly_do: 'DA_GUI' };
+  // Lượt CHỈ CÓ HỦY (30/11/2026): không có tem 17 ⇒ SK6 dựng từ tem gốc, mã gửi = nhãn 16 (xem `dungThanSk6`).
+  if (dat <= 0) {
+    return guiSk6({ idBanGhi: suaId, temConId: s.tem_id, moc: await mocXacNhanSua(suaId), dat: 0, huy, actorId, opts, temGocChiHuy: true });
+  }
 
   // Tem con của lượt (mig 100); lượt cũ chưa neo ⇒ lùi về tem con mới nhất của tem gốc.
   let temConId = s.tem_con_id;
@@ -244,4 +271,5 @@ function guiNgam(suaId, actorId) {
 
 module.exports = {
   guiSuaDat, guiNgam, guiTem17Kcs, guiNgamTem17Kcs, trangThaiGui, daGuiThanhCong, maNgayCaHomNay, maNgayCaTaiMoc, MA_API,
+  dungThanSk6, mocXacNhanSua,
 };

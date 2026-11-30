@@ -547,13 +547,14 @@ async function doneGiaoByDate(date) {
                       'so_luong_giao', gt.so_luong_giao, 'ma_phan', i.ma_phan, 'ma_hang', i.ma_hang,
                       'mau_vai', i.mau_vai, 'kich_vai', i.kich_vai, 'kich_phim', i.kich_phim,
                       'tinh_chat_in', i.tinh_chat_in, 'han_giao_hang', i.han_giao_hang, 'ma_lenh_san_xuat', i.ma_lenh_san_xuat,
-                      'ma_chuyen', i.ma_chuyen, 'ten_chuyen', i.ten_chuyen)
+                      'ma_chuyen', i.ma_chuyen, 'ten_chuyen', i.ten_chuyen,
+                      'luong_sx', i.luong_sx, 'giai_doan', i.giai_doan)
                     ORDER BY i.ma_phan, t.ma_tem), '[]'::json)
                FROM giao_hang_tem gt
                JOIN tem t ON t.id = gt.tem_id
                LEFT JOIN LATERAL (
                  SELECT pin.ma_phan, mh.ma_hang, pin.mau_vai, pin.kich_vai, pin.kich_phim, pin.tinh_chat_in,
-                        dv.han_giao_hang, ls.ma_lenh_san_xuat, cs.ma_chuyen, cs.ten_chuyen
+                        dv.han_giao_hang, ls.ma_lenh_san_xuat, cs.ma_chuyen, cs.ten_chuyen, pin.luong_sx, ls.giai_doan
                    FROM phieu_san_xuat ps JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
                    LEFT JOIN chuyen_san_xuat cs ON cs.id = ${await chuyenTemSql()}
                    JOIN lenh_sx_dot_vai lsd ON lsd.lenh_san_xuat_id = ls.id

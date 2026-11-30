@@ -122,6 +122,8 @@ async function goiErp(maApi, {
   nhan, url, method = 'POST', body = null, timeoutMs, retry, idBanGhi, moTa, actorId,
   idKetNoi = null, layIdTuPhanHoi = null, maTem = null, suaTay = null,
 }) {
+  // Nút "Gửi lại ERP" (30/11/2026): giữ đúng các trường ngày giờ của lần gửi cũ — `utils/erpGiuNgayGio.js` (chỉ thân POST).
+  if (method === 'POST') require('./erpGiuNgayGio').apVao(maApi, body);
   const idCoSan = idKetNoi || idTuBody(body);
   if (!(await apiBat(maApi))) {
     console.log(`[${nhan}] ⏸ ĐANG TẮT (Hệ thống > Cài đặt API) — bỏ qua${moTa ? ` ${moTa}` : ''}`);

@@ -121,7 +121,7 @@ async function chayMotLuot() {
     kq.da_gui += 1;
     try {
       // eslint-disable-next-line no-await-in-loop
-      await chayTuGuiLai({ lan, toi_da: toiDa }, () => guiLai(r.ma, r.audit_id, r.nguoi_dau || null));
+      await chayTuGuiLai({ lan, toi_da: toiDa }, () => guiLai(r.ma, r.audit_id, r.nguoi_dau || null, { giuNgayGio: true }));
       kq.thanh_cong += 1;
       await repo.ghiTuGuiLai({ ...vet, ok: true }).catch(() => {}); // eslint-disable-line no-await-in-loop
     } catch (e) {

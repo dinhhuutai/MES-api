@@ -67,7 +67,18 @@ const loiNeu = (kq, ten) => {
 
 // `opts.slTheoTem` (25/10/2026 — Sửa tem ở Danh sách tem in): ERP_GHI_IN_TEM lấy `Soluong` từ CHÍNH tem (số mới
 //   vừa sửa) thay vì giữ số đã gửi lần trước. Ngày ca / giờ SX vốn đã dựng lại từ tem.
+// `opts.giuNgayGio` (30/11/2026 — nút Gửi lại ở Cài đặt API › Lịch sử + hàng đợi tự gửi lại): MỌI trường ngày giờ của thân gửi
+//   lấy lại đúng giá trị đã gửi ở dòng lịch sử này (`utils/erpGiuNgayGio.js`). Sửa tem / script không bật ⇒ như cũ.
 async function guiLai(ma, auditId, actorId, opts = {}) {
+  if (!opts.giuNgayGio) return guiLaiTrong(ma, auditId, actorId, opts);
+  if (!MA_GUI_LAI.has(ma)) throw new AppError('API này không gửi lại được', { status: 400, errorCode: 'KHONG_GUI_LAI' });
+  const d = await docDong(ma, auditId);
+  if (!d) throw new AppError('Không tìm thấy dòng lịch sử', { status: 404, errorCode: 'NOT_FOUND' });
+  const g = d.gia_tri_moi || {};
+  return require('../../utils/erpGiuNgayGio').chay(ma, g.gui || g.payload || {}, () => guiLaiTrong(ma, auditId, actorId, opts));
+}
+
+async function guiLaiTrong(ma, auditId, actorId, opts = {}) {
   if (!MA_GUI_LAI.has(ma)) throw new AppError('API này không gửi lại được', { status: 400, errorCode: 'KHONG_GUI_LAI' });
   const d = await docDong(ma, auditId);
   if (!d) throw new AppError('Không tìm thấy dòng lịch sử', { status: 404, errorCode: 'NOT_FOUND' });

@@ -28,7 +28,7 @@ const lichSu = asyncHandler(async (req, res) => {
 
 // Gửi lại 1 dòng lịch sử sang ERP (26/09/2026) — xem `guiLai.js`.
 const guiLai = asyncHandler(async (req, res) =>
-  ok(res, await require('./guiLai').guiLai(req.params.ma, req.params.auditId, req.user.id), 'Đã gửi lại sang ERP'));
+  ok(res, await require('./guiLai').guiLai(req.params.ma, req.params.auditId, req.user.id, { giuNgayGio: true }), 'Đã gửi lại sang ERP'));
 
 // Sửa dữ liệu đã gửi rồi gửi lại (21/10/2026) — xem `suaGuiLai.js`. GET = danh sách trường của thân cũ.
 const xemSuaGuiLai = asyncHandler(async (req, res) =>
