@@ -419,26 +419,6 @@ async function getChuyenLoai(chuyenId) {
   return rows[0] ? rows[0].ma_loai : null;
 }
 
-// Luồng sản xuất của phần in theo đợt vải / theo lệnh — luật "công đoạn nào được gia công" (`luongSanXuat.giaCongDuoc`).
-async function luongPhanInTheoDot(dotVaiIds) {
-  if (!dotVaiIds || !dotVaiIds.length) return [];
-  const { rows } = await query(
-    `SELECT DISTINCT pin.id AS phan_in_id, pin.ma_phan, pin.luong_sx FROM dot_vai_ve dv JOIN phan_in pin ON pin.id = dv.phan_in_id
-      WHERE dv.id = ANY($1::uuid[])`.replace(/\s+/g, ' '),
-    [dotVaiIds]
-  );
-  return rows;
-}
-async function luongPhanInTheoLenh(lenhId) {
-  const { rows } = await query(
-    `SELECT DISTINCT pin.id AS phan_in_id, pin.ma_phan, pin.luong_sx, ls.giai_doan FROM lenh_san_xuat ls
-       JOIN lenh_sx_dot_vai lsd ON lsd.lenh_san_xuat_id = ls.id JOIN dot_vai_ve dv ON dv.id = lsd.dot_vai_ve_id
-       JOIN phan_in pin ON pin.id = dv.phan_in_id WHERE ls.id = $1`.replace(/\s+/g, ' '),
-    [lenhId]
-  );
-  return rows;
-}
-
 // In kiếng: kích hoạt đợt EP_UI (holding CHO_IN_XONG) của 1 đợt IN vừa chạy hoàn tất → chờ chạy (RELEASE_2).
 async function activateEpUi(inLenhId, actorId) {
   const { rows } = await query(
@@ -2831,7 +2811,7 @@ module.exports = {
   listRelease1Candidates, phanInDangOGnTheoDot, release1HistoryByDate, nextMaLenh, nextMaLenhTx, createLenh,
   release1DoneByDate, planDoneByDate, testDoneByDate,
   testedDotVaiIds, getDotVaiQty, getDotVaiRemaining, khoaConReleaseTx, getDotVaiForCompose, getPainVsChuyen, phanInDangChay, lenhDangChayCuaPhanIn, addLenhDotVai, dotVaiAlreadyReleased,
-  activateEpUi, getLenhGiaiDoan, getChuyenLoai, luongPhanInTheoDot, luongPhanInTheoLenh,
+  activateEpUi, getLenhGiaiDoan, getChuyenLoai,
   listGopCandidates, getDotVaiForMerge, adjustDotVaiQty, markDotVaiGop, insertGopHistory, gopHistoryByDate,
   listTestRunCandidates, listRelease2Candidates, getLenhBasic, phanInChuyenCuaLenh, doiChuyenLenhTx, getLenhDotVai, dotVaiIdsByLenh, getTestRuns,
   getLenhTestStatus, insertTestRun, insertTestRunTx, upsertLenhResult, insertStatusLog, setLenhTrangThai,

@@ -39,7 +39,7 @@ const { coCotBtp, datSoDauTx, coDauCho } = require('../../utils/btpKhacKh'); // 
 // Luồng theo tính chất in (mig 126, 09/11/2026): phần ÉP ỦI của phần in 2 công đoạn · Logo + công đoạn ép bỏ Test Run
 //   (`boQuaTestRun` — 11/11/2026).
 const {
-  GD_IN, GD_EP, chuanGd, laHaiCongDoan, laCongDoanDau, nhanCongDoan, khtCoCotGd, boQuaTestRun, giaCongDuoc,
+  GD_IN, GD_EP, chuanGd, laHaiCongDoan, laCongDoanDau, nhanCongDoan, khtCoCotGd, boQuaTestRun,
 } = require('../../utils/luongSanXuat');
 
 const TEST_TRAM = 'TEST_RUN';
@@ -357,27 +357,9 @@ async function kiemPainVsChuyen(dotVaiIds, chuyenId) {
   );
 }
 
-// ⚠⚠ IN KIẾNG · ÉP/LOGO KHÔNG GIA CÔNG (14/11/2026, người dùng chốt — ca thật: xác nhận hàng loạt Kế hoạch tạm trên chuyền
-//   gia công HUNGANH kéo 2 phần in kiếng khách II vào Gia công). Chuyền loại GIA_CONG + công đoạn không gia công được
-//   (`luongSanXuat.giaCongDuoc`: chỉ công đoạn In thường) ⇒ 422 `KHONG_GIA_CONG`, kiểm TRƯỚC mọi thao tác ghi (kể cả lưu
-//   Kế hoạch tạm). Gọi ở mọi đường đặt chuyền: Release 1 (phần in + phần ép, gồm Xác nhận KH tạm) · Gom đợt vải · Sửa KH
-//   tạm · Lập lại kế hoạch · release / KH tạm theo set (cũ).
-//   `rows` = [{ ma_phan, luong_sx, giai_doan? }] — `gd` mặc định cho dòng không mang `giai_doan`.
-function nemNeuKhongGiaCong(rows, gd) {
-  const sai = [...new Set(rows.filter((r) => !giaCongDuoc(r.luong_sx, r.giai_doan || gd)).map((r) => r.ma_phan))];
-  if (!sai.length) return;
-  throw new AppError(`${sai.join(', ')}: hàng in kiếng / ép-logo không đưa lên chuyền gia công — chọn chuyền trong xưởng`,
-    { status: 422, errorCode: 'KHONG_GIA_CONG', details: sai });
-}
-async function kiemKhongGiaCong(dotVaiIds, chuyenId, gd = GD_IN) {
-  if (!chuyenId || !dotVaiIds || !dotVaiIds.length) return;
-  if ((await repo.getChuyenLoai(chuyenId)) !== 'GIA_CONG') return;
-  nemNeuKhongGiaCong(await repo.luongPhanInTheoDot(dotVaiIds), gd);
-}
-async function kiemKhongGiaCongLenh(lenhId, chuyenId) {
-  if (!chuyenId || (await repo.getChuyenLoai(chuyenId)) !== 'GIA_CONG') return;
-  nemNeuKhongGiaCong(await repo.luongPhanInTheoLenh(lenhId), GD_IN);
-}
+// ⚠ MỌI CÔNG ĐOẠN ĐỀU GIA CÔNG ĐƯỢC (01/12/2026, người dùng: "hàng in kiếng hay công đoạn logo/ép đều chọn chuyền đi gia công
+//   được") — bỏ chặn 422 `KHONG_GIA_CONG` (14/11/2026). Lệnh trên chuyền gia công mang đúng `giai_doan` của công đoạn
+//   (`createGiaCongLenh`), về lại chuyền xưởng thì lệnh Ép/Logo vào thẳng Chờ chạy (`chuyenChangTheoChuyen`).
 
 // ⚠⚠ ĐỢT THEO CÔNG ĐOẠN (16/11/2026, người dùng chốt — luật `utils/luongSanXuat.dotGd`): đợt của phần in kiếng ủi chỉ thuộc 1
 //   công đoạn theo loaikd (4I ⇒ In kiếng, đợt khác ⇒ Ép). Lập kế hoạch đợt cho công đoạn kia ⇒ 422 `SAI_CONG_DOAN_DOT`, kiểm
@@ -489,7 +471,6 @@ async function releasePhanEp({ dotVaiIds, chuyenId, soLuongRelease, ngayKeHoach,
     throw new AppError(`${dangOGn.join(', ')} đang chờ Giao nhận sửa thông tin — chưa release được`,
       { status: 409, errorCode: 'DANG_O_GN', details: dangOGn });
   }
-  await kiemKhongGiaCong(dotVaiIds, chuyenId, GD_EP);
   const info = await repo.getDotVaiForCompose(dotVaiIds, GD_EP);
   const byId = Object.fromEntries(info.map((r) => [r.id, r]));
   const khongHaiCd = info.filter((r) => !laHaiCongDoan(r.luong_sx));
@@ -645,7 +626,6 @@ async function releasePhanIn({ dotVaiIds, chuyenId, soLuongRelease, ngayKeHoach,
   //   (Tạo đợt SX · Kế hoạch tạm xác nhận · Lập kế hoạch lại · Đổi chuyền ở Sản xuất) CỐ Ý KHÔNG
   //   chặn — nếu sau này muốn bịt thì gọi đúng khối này ở đó, đừng chép luật ra chỗ mới.
   await kiemPainVsChuyen(dotVaiIds, chuyenId);
-  await kiemKhongGiaCong(dotVaiIds, chuyenId, GD_IN); // in kiếng / Logo không gia công (14/11/2026)
 
   // KẾ HOẠCH TẠM (mig 058): tách đợt ĐÃ QC (Ready xong → release ngay) vs CHƯA QC (→ lưu kế hoạch tạm).
   const qcInfo = await repo.getDotVaiForCompose(dotVaiIds);
@@ -839,7 +819,6 @@ async function createDotSanXuat({ items, chuyenId, ngayKeHoach, tgBdKh, tgKtKh, 
   if (plan.length === 0) throw new AppError('Chọn ít nhất một đợt vải và nhập số lượng > 0', { status: 422, errorCode: 'NO_ITEM' });
 
   const ids = plan.map((p) => p.dotVaiId);
-  await kiemKhongGiaCong(ids, chuyenId, gd);
   const info = await repo.getDotVaiForCompose(ids, gd);
   const byId = Object.fromEntries(info.map((r) => [r.id, r]));
   kiemDotDungCongDoan(info, gd);
@@ -1019,7 +998,6 @@ async function releaseSet(setId, { chuyenId, soLuongRelease, ngayKeHoach, tgBdKh
 
   const version = await wf.getActiveVersion();
   const dotVaiIds = members.map((m) => m.dot_vai_id);
-  await kiemKhongGiaCong(dotVaiIds, chuyenId, GD_IN);
   const soLuong = soLuongRelease != null ? soLuongRelease : members.reduce((s, m) => s + (m.so_luong || 0), 0);
   // ⚠ GIA CÔNG: release SET lên chuyền loại `GIA_CONG` phải ra lệnh `trang_thai='GIA_CONG'` để ĐẬU Ở
   // màn Kế hoạch > Gia công — giống hệt đường release ĐỢT LẺ (`createRelease1`). Thiếu nhánh này thì
@@ -1799,7 +1777,6 @@ async function keHoachTamSet(setId, { chuyenId, ngayKeHoach, tgBdKh, tgKtKh }, a
   if (members.some((m) => m.da_release)) {
     throw new AppError('Có đợt vải trong set đã được release', { status: 409, errorCode: 'ALREADY_RELEASED' });
   }
-  await kiemKhongGiaCong(members.map((m) => m.dot_vai_id), chuyenId, GD_IN);
   for (const m of members) {
     await repo.upsertKeHoachTam({
       dotVaiId: m.dot_vai_id, phanInId: m.phan_in_id, chuyenId, ngayKeHoach,
@@ -1870,7 +1847,6 @@ async function updateKeHoachTam(id, { chuyenId, ngayKeHoach, soLuong, tgBdKh, tg
   if (!kt) throw new AppError('Kế hoạch tạm không tồn tại', { status: 404, errorCode: 'NOT_FOUND' });
   const sl = soLuong != null && soLuong !== '' ? Number(soLuong) : null;
   if (sl != null && !(sl > 0)) throw new AppError('Số lượng release phải lớn hơn 0', { status: 422, errorCode: 'INVALID_QTY' });
-  if (chuyenId) await kiemKhongGiaCong([kt.dot_vai_ve_id], chuyenId, chuanGd(kt.giai_doan));
   const guiGio = tgBdKh !== undefined || tgKtKh !== undefined;
   const thoMoi = thoIn !== undefined ? chuanHoaThoIn(thoIn) : undefined;
   const dmMoi = chuanHoaDinhMuc(dinhMuc); // undefined = giữ (mig 129)
@@ -2378,9 +2354,6 @@ async function replan(lenhId, { chuyenId, ngayKeHoach, lyDo, tgBdKh, tgKtKh, slR
   }
 
   const newChuyen = chuyenId || lenh.chuyen_id; // không gửi thì giữ chuyền cũ
-  // In kiếng / Ép-Logo không gia công (14/11/2026) — chỉ chặn khi ĐỔI sang chuyền gia công (lệnh đang gia công từ trước vẫn
-  //   dời ngày / chuyển về chuyền xưởng được).
-  if (chuyenId && chuyenId !== lenh.chuyen_id && !laGiaCong) await kiemKhongGiaCongLenh(lenhId, newChuyen);
 
   // ⚠⚠ ĐÃ NHẬN HÀNG VỀ RỒI THÌ KHÔNG ĐƯỢC RỜI KHỎI GIA CÔNG. Tem đã nhận đang đi tiếp sang OQC; đổi
   //   sang chuyền in trong xưởng sẽ kéo lệnh về `RELEASE_1`/`RELEASE_2` (xem `chuyenChangTheoChuyen`)

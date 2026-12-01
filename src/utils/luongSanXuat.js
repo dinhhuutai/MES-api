@@ -65,10 +65,6 @@ const boQuaTestRun = (luong, gd) => laLogo(luong) || chuanGd(gd) === GD_EP;
 const boQuaTestRunLenhSql = (ls = 'ls') => `(${ls}.giai_doan = '${GD_EP}' OR (EXISTS (SELECT 1 FROM lenh_sx_dot_vai zbq WHERE zbq.lenh_san_xuat_id = ${ls}.id)
   AND NOT EXISTS (SELECT 1 FROM lenh_sx_dot_vai zbq2 JOIN dot_vai_ve zbd ON zbd.id = zbq2.dot_vai_ve_id JOIN phan_in zbp ON zbp.id = zbd.phan_in_id
                    WHERE zbq2.lenh_san_xuat_id = ${ls}.id AND zbp.luong_sx IS DISTINCT FROM 'LOGO')))`;
-// GIA CÔNG THEO CÔNG ĐOẠN (14/11/2026, người dùng chốt: "in kiếng, logo/ép thì không có gia công"): chỉ công đoạn IN
-//   (in thường) đưa lên chuyền gia công được. Công đoạn ÉP/LOGO, phần in LOGO và công đoạn in của phần in KIẾNG ⇒ không.
-//   Nguồn DUY NHẤT — `planning.service kiemKhongGiaCong` gọi ở mọi đường đặt chuyền gia công.
-const giaCongDuoc = (luong, gd) => chuanGd(gd) === GD_IN && !laLogo(luong) && !laKieng(luong);
 // Luồng của phần in 2 công đoạn sau khi BỎ công đoạn `bo` ('IN' | 'EP_UI') — null nếu không phải 2 công đoạn.
 function luongSauKhiBo(luong, bo) {
   if (!laHaiCongDoan(luong)) return null;
@@ -226,7 +222,7 @@ async function luongTheoTinhChat(tinhChatIn) {
 
 module.exports = {
   LUONG_SX, MA_LUONG_SX, HAI_CONG_DOAN, GD_IN, GD_EP,
-  chuanLuong, laHaiCongDoan, laLogo, laKieng, laKiengSql, luongSauKhiBo, luongSauKhiThem, boQuaTestRun, boQuaTestRunLenhSql, giaCongDuoc,
+  chuanLuong, laHaiCongDoan, laLogo, laKieng, laKiengSql, luongSauKhiBo, luongSauKhiThem, boQuaTestRun, boQuaTestRunLenhSql,
   chuanGd, congDoanDau, laCongDoanDau, canNhapKieng, nhanCongDoan,
   gdSql, daRelSql, laPhanInSql, haiCongDoanSql, khtGdSql, khtLaGdSql, khtCoCotGd, PAIN_EP, paCongDoanSql,
   bangLuongTinhChat, luongTheoTinhChat, xoaNho, paCongDoanEp, PAIN_LOGO_CD,
