@@ -747,8 +747,20 @@ async function listOqcCandidates({ search, filters }) {
   await attachPrevConfirmer(rows, 'nguoi_kcs_sua'); // trạm trước của OQC = KCS hoặc Sửa (mới nhất)
   // "Ngày kiểm" theo nguồn (18/10/2026) — FE lọc khoảng ngày + hiện cột; xem `repo.tgKiemByTems`.
   if (rows.length) {
-    const tg = new Map((await repo.tgKiemByTems(rows.map((r) => r.tem_id))).map((x) => [x.tem_id, x]));
-    rows.forEach((r) => { const x = tg.get(r.tem_id) || {}; r.tg_kiem_kcs = x.tg_kcs || null; r.tg_kiem_sua = x.tg_sua || null; });
+    const ids = rows.map((r) => r.tem_id);
+    const [tgRows, xnRows] = await Promise.all([repo.tgKiemByTems(ids), repo.xacNhanLaiSauTraVe(ids)]);
+    const tg = new Map(tgRows.map((x) => [x.tem_id, x]));
+    // Badge "Đã xác nhận lại" (01/12/2026) — theo NGUỒN của dòng: `xac_nhan_lai_kcs` / `xac_nhan_lai_sua` (FE chọn theo dòng).
+    const xn = new Map(xnRows.map((x) => [`${x.tem_id}|${x.nguon}`, {
+      so_lan: x.so_lan, loai: x.loai, tg_tra_ve: x.tg_tra_ve, ly_do: x.ly_do, nguoi_tra_ve: x.nguoi_tra_ve,
+      tg_xac_nhan_lai: x.tg_xac_nhan_lai, nguoi_xac_nhan_lai: x.nguoi_xac_nhan_lai,
+    }]));
+    rows.forEach((r) => {
+      const x = tg.get(r.tem_id) || {};
+      r.tg_kiem_kcs = x.tg_kcs || null; r.tg_kiem_sua = x.tg_sua || null;
+      r.xac_nhan_lai_kcs = xn.get(`${r.tem_id}|KCS`) || null;
+      r.xac_nhan_lai_sua = xn.get(`${r.tem_id}|SUA`) || null;
+    });
   }
   return rows;
 }

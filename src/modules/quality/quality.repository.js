@@ -1329,6 +1329,53 @@ async function resolveReturnsMany(loai, ids) {
   for (const id of (ids || [])) await resolveReturns(loai, id);
 }
 
+// BADGE "ĐÃ XÁC NHẬN LẠI" Ở MÀN OQC (01/12/2026, người dùng: "đánh dấu badge ở ngay tem để biết tem nào đã được xác nhận
+//   lại khi bị trả về"): dòng OQC (tem × nguồn) từng bị OQC trả về, KCS / Sửa ĐÃ xác nhận lại (cờ `qc_tra_ve` đã xử lý —
+//   `resolveReturns` ở `recordKcs` / `recordSua`) và OQC CHƯA kiểm lại phần đó (không có lượt OQC chưa hủy cùng nguồn sau
+//   lúc xác nhận lại). Cờ trả về luôn nằm trên TEM GỐC ⇒ quy dòng về gốc + loại trả về đúng nguồn của dòng:
+//     · tem 15 nguồn KCS ⇒ 'OQC' · tem 15 nguồn SỬA (dữ liệu cũ) ⇒ 'OQC_SUA'
+//     · tem 17 giao trước (KCS một phần, `kcs_tach_id`) ⇒ 'OQC' của gốc · tem 17 sửa đạt ⇒ 'OQC_SUA' của gốc
+//       (tem 17 mang số ở `sl_kcs_dat` ⇒ dòng / lượt OQC của nó ghi nguồn 'KCS').
+//   Người xác nhận lại = người ghi lượt KCS / Sửa gần nhất của gốc tới lúc cờ tắt. Best-effort (lỗi ⇒ không badge).
+async function xacNhanLaiSauTraVe(temIds) {
+  if (!Array.isArray(temIds) || !temIds.length) return [];
+  const sql = `WITH r AS (
+      SELECT t.id AS tem_id, COALESCE(t.tem_goc_id, t.id) AS goc_id, n.nguon,
+             CASE WHEN t.tem_goc_id IS NULL THEN n.loai WHEN ${kcsTachIdSql('t')} IS NOT NULL THEN 'OQC' ELSE 'OQC_SUA' END AS loai
+        FROM tem t CROSS JOIN (VALUES ('KCS', 'OQC'), ('SUA', 'OQC_SUA')) n(nguon, loai)
+       WHERE t.id = ANY($1::uuid[]) AND (t.tem_goc_id IS NULL OR n.nguon = 'KCS')),
+    q AS (
+      SELECT r.tem_id, r.goc_id, r.nguon, r.loai, count(*)::int AS so_lan, max(q.created_date) AS tg_tra_ve,
+             max(COALESCE(q.updated_date, q.created_date)) AS tg_xac_nhan_lai,
+             (array_agg(q.ly_do ORDER BY q.created_date DESC))[1] AS ly_do,
+             (array_agg(nd.ho_ten ORDER BY q.created_date DESC))[1] AS nguoi_tra_ve
+        FROM r JOIN qc_tra_ve q ON q.tem_id = r.goc_id AND q.loai = r.loai AND q.da_xu_ly
+        LEFT JOIN nguoi_dung nd ON nd.id = q.created_by
+       GROUP BY r.tem_id, r.goc_id, r.nguon, r.loai)
+    SELECT q.tem_id, q.nguon, q.loai, q.so_lan, q.tg_tra_ve, q.tg_xac_nhan_lai, q.ly_do, q.nguoi_tra_ve,
+           xn.ho_ten AS nguoi_xac_nhan_lai
+      FROM q
+      LEFT JOIN LATERAL (
+        SELECT nd.ho_ten FROM (
+            SELECT k.created_by, k.created_date FROM kcs k
+             WHERE q.loai = 'OQC' AND k.tem_id = q.goc_id AND ${notCancelledQc('k', 'kcs')}
+            UNION ALL
+            SELECT s.created_by, s.created_date FROM sua s
+             WHERE q.loai = 'OQC_SUA' AND s.tem_id = q.goc_id AND ${notCancelledQc('s', 'sua')}) l
+          JOIN nguoi_dung nd ON nd.id = l.created_by
+         WHERE l.created_date <= q.tg_xac_nhan_lai + interval '1 minute'
+         ORDER BY l.created_date DESC LIMIT 1) xn ON true
+     WHERE NOT EXISTS (SELECT 1 FROM oqc o WHERE o.tem_id = q.tem_id AND o.nguon = q.nguon
+                         AND o.created_date > q.tg_xac_nhan_lai AND ${notCancelledQc('o', 'oqc')})`;
+  try {
+    const { rows } = await query(sql.replace(/\s+/g, ' ').trim(), [temIds]);
+    return rows;
+  } catch (e) {
+    console.error(`[oqc] ✗ đọc "đã xác nhận lại sau trả về" lỗi: ${e.message}`);
+    return [];
+  }
+}
+
 // Lịch sử QC trả về theo loại + ngày (giờ VN) — cho trang "Lịch sử QC trả về".
 // `loaiList` = 1 hoặc nhiều mã loại (tab OQC gộp cả 'OQC' → KCS và 'OQC_SUA' → Sửa).
 async function listQcTraVe(loaiList, date) {
@@ -1787,7 +1834,7 @@ module.exports = {
   khoaGuiErpKhiInTem17, temConSongCuaLuotKcs,
   // "Tem tồn từ KCS" ở màn Giao hàng (`delivery.repository.listTonKcs`, 14/10/2026) đọc chờ sửa bằng chính biểu thức này.
   CON_SUA,
-  insertQcTraVe, activeReturnsMap, resolveReturns, resolveReturnsMany, listQcTraVe, listTraVeChiTiet,
+  insertQcTraVe, activeReturnsMap, resolveReturns, resolveReturnsMany, xacNhanLaiSauTraVe, listQcTraVe, listTraVeChiTiet,
   listTemSua, listTemSuaDaHuy, getTemSuaRow, getTemSuaRows, applyTemSuaLedgerMany, logTemSuaMany,
   getTemsForMerge, addTemSoLuong, logGopTem,
   listCancelKcs, listCancelSua, listCancelOqc, getCancelKcsRow, getCancelSuaRow, getCancelOqcRow, logCancelQc,
