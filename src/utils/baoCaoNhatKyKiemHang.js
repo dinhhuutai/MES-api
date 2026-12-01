@@ -1,0 +1,84 @@
+'use strict';
+
+// ─── BÁO CÁO KIỂM HÀNG — NHẬT KÝ KIỂM HÀNG THEO TEM (01/12/2026) ───────────────────────────────────────────
+// Người dùng: "thêm 1 báo cáo kiểm hàng theo file SX_NhatKyKiemHang.xls (tờ ERP) rồi làm ra các số tổng như bên in: theo
+//   khu, khách hàng, ca, chuyền…" (báo cáo cũ cùng tên đổi thành "Báo cáo CLSP"). Hàm THUẦN — dữ liệu thô (đã cộng theo
+//   tem) đọc ở `modules/production/baoCaoNhatKyKiemHang.js`. 1 dòng = 1 TEM 15 (tem gốc, chưa HỦY, không gia công).
+//
+// LUẬT (người dùng chốt 01/12/2026 — ô "Nặng / Nhẹ" BỎ TRỐNG, chỉ Tổng sửa · "Vải hư" = vải hủy lúc in tem · "KCS nhận" =
+//   SL in tem trong kỳ). Kỳ = ngày SX [tuNgay 06:00 → denNgay+1 06:00) giờ VN; tem thuộc ngày theo `utils/ngaySxTem.js`.
+//   SỐ LƯỢNG HÀNG KIỂM:
+//     · KCS nhận = SL in của tem có ngày SX trong kỳ (= "SL in thực tế" của Báo cáo sản xuất cùng ngày).
+//     · Đã kiểm = đạt + hư (+ hủy ghi thẳng ở KCS — dữ liệu cũ) của các LƯỢT KCS THẬT trong kỳ · Kiểm đạt = đạt ·
+//       Không đạt = hư + hủy tại KCS · SL dư / thiếu = phần dương / âm của chênh lệch lượt · Mẫu = mẫu lượt.
+//     · Vải hư = vải hủy của tem nhập lúc in (tem in trong kỳ).
+//     · Tồn chưa kiểm (đầu / cuối) = SL in (tem đã in tới mốc) − Σ lượt tới mốc (kiểm − chênh lệch + mẫu đã trừ tổng) —
+//       đúng sổ cái `con_kcs` ⇒ Tồn cuối = Tồn đầu + Nhận − Đã kiểm + Dư − Thiếu − Mẫu.
+//   SỐ LƯỢNG HÀNG PHÂN LOẠI LỖI:
+//     · Nhận = Không đạt của kỳ. Tồn (đầu / cuối) = hư tới mốc − phần ĐÃ PHÂN LOẠI tới mốc (chưa phân loại).
+//     · Tổng sửa / Hủy = phần phân loại trong kỳ = chênh tổng sửa / hủy của phiếu Phân loại lỗi giữa 2 mốc (vết `audit_log`
+//       tem · PHAN_LOAI_LOI mỗi lần lưu; HUY_PHAN_LOAI_LOI ⇒ về 0) + hủy ghi thẳng ở KCS. %Sửa / %Hủy = ÷ Đã kiểm (như tờ ERP).
+//   ⚠ LƯỢT "HỆ THỐNG TỰ CHẠY ĐẾN GIAO" (`ghi_chu` mở đầu `[HỆ THỐNG` — script dọn tồn, không kiểm thật; 10.047/15.567 lượt
+//     prod 01/12) KHÔNG tính vào Đã kiểm / Nhận phân loại nhưng VẪN trừ tồn ⇒ dòng đó ghi chú "Hệ thống tự chốt N pcs" (cột
+//     `he_thong`), công thức tồn của dòng lệch đúng bằng số đó.
+
+const { nhomCuaLoai, NHOM } = require('./baoCaoSanXuat');
+const { dsThoCuaDong } = require('./thoIn');
+
+const NHAN_NHOM = Object.fromEntries([...NHOM, { key: 'KHAC', label: 'Khác' }].map((x) => [x.key, x.label]));
+const so = (v) => Math.round(Number(v) || 0);
+const tyLe = (tu, mau) => (mau > 0 ? tu / mau : null);
+
+// Các cột số (cộng được) — thứ tự = thứ tự cột tờ ERP (bỏ Nặng / Nhẹ — để trống).
+const COT_SO = [
+  'ton_dau', 'nhan', 'da_kiem', 'dat', 'khong_dat', 'du', 'thieu', 'mau', 'vai_hu', 'ton_cuoi',
+  'pl_ton_dau', 'pl_nhan', 'pl_sua', 'pl_huy', 'pl_ton_cuoi', 'he_thong', 'he_thong_hu',
+];
+const chotTyLe = (x) => ({ ...x, ty_le_sua: tyLe(x.pl_sua, x.da_kiem), ty_le_huy: tyLe(x.pl_huy, x.da_kiem) });
+
+function tongCua(rows) {
+  const t = Object.fromEntries(COT_SO.map((k) => [k, 0]));
+  (rows || []).forEach((r) => { COT_SO.forEach((k) => { t[k] += so(r[k]); }); });
+  return chotTyLe({ ...t, so_tem: (rows || []).length });
+}
+
+function dongCuaTem(r) {
+  const ht = so(r.ht_ra);
+  const htHu = so(r.ht_hu);
+  const ds = dsThoCuaDong(r);
+  const nhom = nhomCuaLoai(r.ma_loai_chuyen);
+  const x = {
+    id: String(r.tem_id), ma_tem: r.ma_tem, ngay_sx: r.ngay_sx || null, ngay_kiem: r.ngay_kiem || null,
+    khach: r.khach || null, ngc: r.ngc || null, po: r.po || null, ma_hang: r.ma_hang || null, ma_phan: r.ma_phan || null,
+    mau_vai: r.mau_vai || null, kich_vai: r.kich_vai || null, kich_phim: r.kich_phim || null, tinh_chat_in: r.tinh_chat_in || null,
+    ma_lenh_san_xuat: r.ma_lenh_san_xuat || null, ma_chuyen: r.ma_chuyen || null, ten_chuyen: r.ten_chuyen || null,
+    nhom, ten_nhom: NHAN_NHOM[nhom] || nhom, to: r.ma_to || null, ca: r.ca || null,
+    tho: ds[0], tho_ds: ds.join(', '),
+    ton_dau: so(r.ton_dau), nhan: so(r.nhan), da_kiem: so(r.da_kiem), dat: so(r.dat), khong_dat: so(r.khong_dat),
+    du: so(r.du), thieu: so(r.thieu), mau: so(r.mau), vai_hu: so(r.vai_hu), ton_cuoi: so(r.ton_cuoi),
+    pl_ton_dau: so(r.pl_ton_dau), pl_nhan: so(r.khong_dat), pl_sua: so(r.pl_sua), pl_huy: so(r.pl_huy),
+    pl_ton_cuoi: so(r.pl_ton_cuoi), he_thong: ht, he_thong_hu: htHu,
+  };
+  const ghi = [];
+  if (ht) ghi.push(`Hệ thống tự chốt ${ht} pcs (không kiểm thật)`);
+  if (htHu) ghi.push(`hư hệ thống ${htHu} pcs`);
+  x.ghi_chu = ghi.join(' · ') || null;
+  return chotTyLe(x);
+}
+
+const soTuNhien = (a, b) => String(a || '').localeCompare(String(b || ''), 'vi', { numeric: true, sensitivity: 'base' });
+
+/**
+ * @param {object} p
+ * @param {string} p.tuNgay  YYYY-MM-DD
+ * @param {string} p.denNgay YYYY-MM-DD
+ * @param {Array}  p.rows    1 dòng / tem (đã lọc tem có số ≠ 0) — xem câu đọc.
+ */
+function dungNhatKyKiemHang({ tuNgay, denNgay, rows = [] }) {
+  const chiTiet = rows.map(dongCuaTem)
+    .sort((a, b) => soTuNhien(a.khach, b.khach) || soTuNhien(a.po, b.po) || soTuNhien(a.ma_hang, b.ma_hang)
+      || soTuNhien(a.ma_tem, b.ma_tem));
+  return { tu_ngay: tuNgay, den_ngay: denNgay, tong: tongCua(chiTiet), chi_tiet: chiTiet };
+}
+
+module.exports = { dungNhatKyKiemHang, tongCua, COT_SO };

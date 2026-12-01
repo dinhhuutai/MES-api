@@ -140,6 +140,8 @@ router.put('/ds-release/chuyen-them', rbac('PROD_RUN', 'PROD_MONITOR'), c.luuChu
 router.get('/bao-cao-dung-chuyen', rbac('PROD_RUN', 'PROD_MONITOR'), c.baoCaoDungChuyen);
 // Báo cáo kết quả kiểm hàng (theo dây chuyền / chuyền / lượt KCS) — trang Sản xuất › Báo cáo kiểm hàng.
 router.get('/bao-cao-kiem-hang', rbac('PROD_RUN', 'PROD_MONITOR', 'KCS', 'PHAN_LOAI_LOI'), c.baoCaoKiemHang);
+// Báo cáo kiểm hàng — nhật ký theo tem (01/12/2026; route cũ phía trên nay là "Báo cáo CLSP").
+router.get('/nhat-ky-kiem-hang', rbac('PROD_RUN', 'PROD_MONITOR', 'KCS', 'PHAN_LOAI_LOI'), c.baoCaoNhatKyKiemHang);
 // Báo cáo sửa hàng (kết quả sửa · kiểm hàng sửa · tồn sửa · nghẽn theo dây chuyền) — trang Sản xuất › Báo cáo sửa hàng.
 router.get('/bao-cao-sua-hang', rbac('PROD_RUN', 'PROD_MONITOR', 'SUA', 'KCS', 'PHAN_LOAI_LOI'), c.baoCaoSuaHang);
 // Báo cáo phân loại lỗi (11/10/2026): mã lỗi × dây chuyền / chuyền / thợ in / khách hàng — sửa · hủy · % lỗi.
