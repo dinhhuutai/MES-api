@@ -777,22 +777,26 @@ async function recordOqc(temId, body, actorId) {
   if (ketQua === 'DAT' && dat < bocMau) {
     throw new AppError(`Mẫu có ${loi} pcs lỗi (đạt ${dat}/${bocMau}) — phải chọn Không đạt`, { status: 422, errorCode: 'DAT_THIEU' });
   }
-  const ownerChoGiaoId = body.ownerChoGiaoId || null;
-  const lyDoChoGiao = (body.lyDoChoGiao || '').trim() || null;
+  // ⚠⚠ NGƯỜI KIỂM OQC BẮT BUỘC (01/12/2026, người dùng: "chỗ xác nhận OQC cho thêm người kiểm") — cùng luật người kiểm KCS
+  //   (`chuanNguoiKiem`: tên bắt buộc, tài khoản tùy chọn), nhớ ở `audit_log` `oqc` · `NGUOI_KIEM_OQC` (không migration).
+  const nguoiKiem = chuanNguoiKiem(body.nguoiKiem, body.nguoiKiemId, 'Nhập người kiểm trước khi xác nhận OQC');
+  // Đạt ⇒ bỏ owner / lý do (FE luôn hiện 2 ô này — ghi vào lượt đạt là sai nghĩa "cho giao ngoại lệ").
+  const ownerChoGiaoId = ketQua === 'KHONG_DAT' ? (body.ownerChoGiaoId || null) : null;
+  const lyDoChoGiao = ketQua === 'KHONG_DAT' ? ((body.lyDoChoGiao || '').trim() || null) : null;
   const truongHopGiaoId = body.truongHopGiaoId || null;
   let choGiao = false;
   let next;
 
   if (ketQua === 'DAT') {
     next = 'OQC_DAT'; // đạt → sẵn sàng giao (cả lô nguồn)
-  } else if (ownerChoGiaoId) {
-    // Không đạt nhưng CHO GIAO NGOẠI LỆ — chỉ cần OWNER chịu trách nhiệm + LÝ DO.
-    // (Bỏ yêu cầu chọn "trường hợp giao đặc biệt"; cột truong_hop_giao_id giữ lại cho dữ liệu cũ.)
-    if (!lyDoChoGiao) throw new AppError('Cho giao ngoại lệ cần nhập lý do', { status: 422, errorCode: 'NO_LY_DO' });
+  } else {
+    // ⚠⚠ KHÔNG ĐẠT BẮT BUỘC OWNER + LÝ DO CHO GIAO (01/12/2026, người dùng: "nếu không đạt và chưa nhập owner và lý do cho
+    //   giao thì không cho bấm xác nhận") ⇒ bỏ nhánh "nằm lại OQC" (GIU_OQC): không cho giao thì dùng "Trả về KCS / Sửa".
+    //   (Bỏ yêu cầu chọn "trường hợp giao đặc biệt"; cột truong_hop_giao_id giữ lại cho dữ liệu cũ.)
+    if (!ownerChoGiaoId) throw new AppError('Không đạt: chọn owner cho giao (người chịu trách nhiệm)', { status: 422, errorCode: 'NO_OWNER' });
+    if (!lyDoChoGiao) throw new AppError('Không đạt: nhập lý do cho giao', { status: 422, errorCode: 'NO_LY_DO' });
     choGiao = true;
     next = 'CHO_GIAO_NGOAI_LE';
-  } else {
-    next = 'GIU_OQC'; // không đạt & chưa có owner cho giao → NẰM LẠI OQC (cả lô)
   }
 
   // ĐẠT / cho giao ngoại lệ → TOÀN BỘ phần chờ OQC của nguồn qua "chờ giao".
@@ -813,6 +817,7 @@ async function recordOqc(temId, body, actorId) {
       ketQua, choGiao, lyDoChoGiao, ownerChoGiaoId, truongHopGiaoId, ghiChu: body.ghiChu,
       nguon, slQuaGiao: quaGiao,
     }, actorId);
+    await repo.luuNguoiKiemOqc(client, oqcId, nguoiKiem, actorId);
     if (quaGiao > 0) await repo.addOqcLedger(client, temId, quaGiao, actorId, nguon === 'SUA');
     await repo.recomputeTemStage(client, temId, actorId);
   });
@@ -863,8 +868,10 @@ async function oqcHistory(date) {
     tg: r.tg, nguoi: r.nguoi || '—',
     hanh_dong: `OQC${r.ket_qua ? ' · ' + r.ket_qua : ''}`,
     doi_tuong: `${pre(r.nguon)}${r.ma_tem || ''}`, ma_phan: r.ma_phan || '',
-    // Thêm NGUỒN (KCS/Sửa) + SL từ nguồn đó chuyền qua giao (sl_qua_giao).
-    chi_tiet: `Nguồn ${src(r.nguon)} · Bốc mẫu ${q0(r.so_luong_kiem)} · Đạt ${q0(r.so_luong_dat)} · Qua giao ${q0(r.sl_qua_giao)}`,
+    // Thêm NGUỒN (KCS/Sửa) + SL từ nguồn đó chuyền qua giao (sl_qua_giao) + người kiểm / owner cho giao (01/12/2026).
+    chi_tiet: `Nguồn ${src(r.nguon)} · Bốc mẫu ${q0(r.so_luong_kiem)} · Đạt ${q0(r.so_luong_dat)} · Qua giao ${q0(r.sl_qua_giao)}`
+      + (r.nguoi_kiem ? ` · Người kiểm ${r.nguoi_kiem}` : '')
+      + (r.owner_cho_giao ? ` · Owner cho giao ${r.owner_cho_giao}${r.ly_do_cho_giao ? ` (${r.ly_do_cho_giao})` : ''}` : ''),
   })));
 }
 

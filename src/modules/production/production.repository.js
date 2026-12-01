@@ -951,7 +951,13 @@ async function listTemDaIn({
     p.push(mauTim(val));
     dk.push(bieuThuc(`$${p.length}`));
   };
-  them(search, (n) => `(t.ma_tem ~* ${n} OR ls.ma_lenh_san_xuat ~* ${n} OR ${lenhPhanInMatch('ls.id', n)})`);
+  // ⚠⚠ MỖI DÒNG = 1 TEM GỐC 15 (01/12/2026, người dùng: "MÃ TEM thì chỉ là tem 15 thôi") — tem 17 (con, `tem_goc_id`) KHÔNG
+  //   còn là dòng riêng: nó hiện trong cột Trạng thái của tem 15 (`utils/trangThaiNhanTem.js`). Gõ mã 17 / lọc trạng thái mà
+  //   chỉ tem 17 khớp ⇒ ra tem 15 gốc của nó (`conKhop`). Trang tem gia công giữ nguyên.
+  const conKhop = (dieuKien) => (laGiaCong ? 'FALSE'
+    : `EXISTS (SELECT 1 FROM tem tc WHERE tc.tem_goc_id = t.id AND tc.trang_thai <> 'HUY' AND ${dieuKien})`);
+  if (!laGiaCong) dk.push('t.tem_goc_id IS NULL');
+  them(search, (n) => `(t.ma_tem ~* ${n} OR ${conKhop(`tc.ma_tem ~* ${n}`)} OR ls.ma_lenh_san_xuat ~* ${n} OR ${lenhPhanInMatch('ls.id', n)})`);
   them(khach, (n) => `info.ten_khach_hang ~* ${n}`);
   them(don, (n) => `info.ma_don_hang ~* ${n}`);
   them(maHang, (n) => `info.ma_hang ~* ${n}`);
@@ -966,8 +972,14 @@ async function listTemDaIn({
   them(nhaGiaCong, (n) => `EXISTS (SELECT 1 FROM lenh_sx_dot_vai lsg JOIN dot_vai_ve dvg ON dvg.id = lsg.dot_vai_ve_id
     WHERE lsg.lenh_san_xuat_id = ls.id AND dvg.nha_gia_cong ~* ${n})`);
   if (maLo && await temCoCot('ma_lo')) them(maLo, (n) => `t.ma_lo ~* ${n}`);
-  if (Array.isArray(trangThai) && trangThai.length) { p.push(trangThai); dk.push(`t.trang_thai = ANY($${p.length}::text[])`); }
-  if (maTem) { p.push(`%${timTem(maTem)}%`); dk.push(`t.ma_tem ILIKE $${p.length}`); }
+  if (Array.isArray(trangThai) && trangThai.length) {
+    p.push(trangThai);
+    dk.push(`(t.trang_thai = ANY($${p.length}::text[]) OR ${conKhop(`tc.trang_thai = ANY($${p.length}::text[])`)})`);
+  }
+  if (maTem) {
+    p.push(`%${timTem(maTem)}%`);
+    dk.push(`(t.ma_tem ILIKE $${p.length} OR ${conKhop(`tc.ma_tem ILIKE $${p.length}`)})`);
+  }
   const VN2 = "AT TIME ZONE 'Asia/Ho_Chi_Minh'";
   if (ngayTu) { p.push(ngayTu); dk.push(`((t.created_date ${VN2})::date) >= $${p.length}::date`); }
   if (ngayDen) { p.push(ngayDen); dk.push(`((t.created_date ${VN2})::date) <= $${p.length}::date`); }

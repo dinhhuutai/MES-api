@@ -69,6 +69,7 @@ const TEM_CTX = `
   SELECT t.id AS tem_id, t.ma_tem, t.so_luong, t.trang_thai, t.da_qua_phoi, t.sl_chenh_lech, t.created_date AS ngay_in_tem,
          t.sl_kcs_dat, t.sl_kcs_sua, t.sl_kcs_huy, t.sl_sua_dat, t.sl_sua_huy, t.sl_oqc_dat, t.sl_da_giao,
          ${laTemSuaSql('t')} AS la_tem_sua, ${slKcsTachSql('t')} AS sl_kcs_tach,
+         (t.tem_goc_id IS NOT NULL AND ${kcsTachIdSql('t')} IS NOT NULL) AS la_tem_giao_truoc,
          ${CON_KCS} AS con_kcs, ${CON_SUA} AS con_sua, ${CON_OQC} AS con_oqc, ${CON_GIAO} AS con_giao,
          ${CON_OQC_KCS} AS con_oqc_kcs, ${CON_OQC_SUA} AS con_oqc_sua,
          ls.ma_lenh_san_xuat, cs.ma_chuyen, cs.ten_chuyen,
@@ -946,6 +947,7 @@ async function oqcHistoryByDate(lsIn) {
   const { rows } = await query(
     `SELECT x.id AS luot_id, t.id AS tem_id, x.created_date AS tg, nd.ho_ten AS nguoi, x.ket_qua,
             x.so_luong_dat, x.so_luong_loi, x.so_luong_kiem, x.nguon, x.sl_qua_giao, t.ma_tem,
+            ${NGUOI_KIEM_OQC_SQL('x')} AS nguoi_kiem, ${OWNER_CHO_GIAO_SQL('x')} AS owner_cho_giao, x.ly_do_cho_giao,
             ${LS.maPhanTemSql('t')} AS ma_phan
      FROM oqc x JOIN tem t ON t.id = x.tem_id
      LEFT JOIN nguoi_dung nd ON nd.id = x.created_by
@@ -1026,6 +1028,22 @@ async function luuNguoiKiemKcs(items, actorId, client = null) {
     [ids, items.map((x) => x.nguoiKiem), items.map((x) => x.nguoiKiemId), actorId || null]
   );
   return { ton_tai: rows[0].n, da_ghi: ghi.length, doi: ghi.map((r) => r.id_ban_ghi) };
+}
+
+// NGƯỜI KIỂM của 1 lượt OQC (01/12/2026) — cùng khuôn KCS, không migration: `audit_log` `ten_bang='oqc'`, `id_ban_ghi` = lượt
+//   OQC, `hanh_dong='NGUOI_KIEM_OQC'`, dòng mới nhất là giá trị. Ghi trong transaction của `recordOqc`.
+const NGUOI_KIEM_OQC_SQL = (x) => `(SELECT a.gia_tri_moi->>'nguoi_kiem' FROM audit_log a
+  WHERE a.ten_bang = 'oqc' AND a.id_ban_ghi = ${x}.id::text AND a.hanh_dong = 'NGUOI_KIEM_OQC'
+  ORDER BY a.thoi_gian DESC LIMIT 1)`;
+const OWNER_CHO_GIAO_SQL = (x) => `(SELECT ndo.ho_ten FROM nguoi_dung ndo WHERE ndo.id = ${x}.owner_cho_giao_id)`;
+async function luuNguoiKiemOqc(client, oqcId, { nguoiKiem, nguoiKiemId }, actorId) {
+  if (!oqcId) return;
+  await client.query(
+    `INSERT INTO audit_log (ten_bang, id_ban_ghi, hanh_dong, gia_tri_moi, nguoi_thuc_hien_id, thoi_gian, created_by)
+     VALUES ('oqc', $1, 'NGUOI_KIEM_OQC', jsonb_build_object('nguoi_kiem', $2::text, 'nguoi_kiem_id', $3::text), $4::uuid, CURRENT_TIMESTAMP, $4::uuid)`
+      .replace(/\s+/g, ' '),
+    [String(oqcId), nguoiKiem, nguoiKiemId || null, actorId || null]
+  );
 }
 
 // NGƯỜI KIỂM đang nhớ của 1 lượt KCS (dòng `NGUOI_KIEM_KCS` mới nhất) + MÃ SỐ NHÂN VIÊN của tài khoản đã chọn (nếu có) —
@@ -1110,6 +1128,7 @@ async function cotOqcThem() {
   return {
     cot: `, x.id AS luot_id, x.so_luong_loi AS sl_mau_loi, x.ket_qua, x.cho_giao, x.ghi_chu AS ghi_chu_oqc,
            x.lan_kiem_cua_phan, x.so_luong_dat AS sl_mau_dat,
+           ${NGUOI_KIEM_OQC_SQL('x')} AS nguoi_kiem, ${OWNER_CHO_GIAO_SQL('x')} AS owner_cho_giao, x.ly_do_cho_giao,
            (SELECT COALESCE(a.gia_tri_moi->>'id_mes', a.gia_tri_moi->'gui'->>'IDMES') FROM audit_log a
              WHERE a.ten_bang = 'oqc' AND a.id_ban_ghi = x.id::text AND a.hanh_dong = 'ERP_GUI_OQC'
              ORDER BY a.thoi_gian DESC LIMIT 1) AS id_mes,
@@ -1759,7 +1778,7 @@ module.exports = {
   nextMaTem, createChildTem, insertTemSplit, getTemForSplit,
   insertKcs, insertSua, nextOqcRound, insertOqc,
   kcsHistoryByDate, suaHistoryByDate, oqcHistoryByDate,
-  temDoneByDate, inlineDoneByDate, setNguoiSua, luuNguoiKiemKcs, nguoiKiemCuaLuot,
+  temDoneByDate, inlineDoneByDate, setNguoiSua, luuNguoiKiemKcs, nguoiKiemCuaLuot, luuNguoiKiemOqc,
   listInlineCandidates, getPhieuRun, nextInlineRound, insertQcInline, insertQcInlineLoi, inlineHistoryByDate,
   listLoaiLoiActive, listLoaiLoiAll, insertLoaiLoi, updateLoaiLoi, setLoaiLoiActive,
   listGiaoDacBietActive, listGiaoDacBietAll, insertGiaoDacBiet, updateGiaoDacBiet, setGiaoDacBietActive,
