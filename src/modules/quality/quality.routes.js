@@ -40,6 +40,8 @@ router.post('/sua/:temId', rbac('SUA'), c.recordSua);
 router.get('/oqc/candidates', rbac('OQC'), c.oqcCandidates);
 router.get('/oqc/history', rbac('OQC'), c.oqcHistory);
 router.get('/oqc/done', rbac('OQC'), c.oqcDone);
+// Danh mục lỗi ĐANG DÙNG cho ô "Lỗi cho giao" của OQC (01/12/2026) — cùng hàm QC in-line, mở theo quyền OQC.
+router.get('/oqc/loai-loi', rbac('OQC'), c.inlineLoaiLoi);
 // Danh sách finish: 29/10/2026 chuyển nút từ màn OQC sang Xác nhận chạy › "Danh sách & theo dõi" ⇒ mở cho Sản xuất.
 router.get('/oqc/finish-list', rbac('OQC', 'PROD_RUN', 'PROD_MONITOR'), c.oqcFinishList);
 // FINISH THEO 7 ĐIỀU KIỆN (18/11/2026, `utils/dieuKienFinish.js`): "Chuyển finish" ở modal (người thao tác Xác nhận chạy / OQC);

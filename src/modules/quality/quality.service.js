@@ -794,9 +794,16 @@ async function recordOqc(temId, body, actorId) {
     //   giao thì không cho bấm xác nhận") ⇒ bỏ nhánh "nằm lại OQC" (GIU_OQC): không cho giao thì dùng "Trả về KCS / Sửa".
     //   (Bỏ yêu cầu chọn "trường hợp giao đặc biệt"; cột truong_hop_giao_id giữ lại cho dữ liệu cũ.)
     if (!ownerChoGiaoId) throw new AppError('Không đạt: chọn owner cho giao (người chịu trách nhiệm)', { status: 422, errorCode: 'NO_OWNER' });
+    if (!body.loaiLoiChoGiaoId) throw new AppError('Không đạt: chọn lỗi cho giao', { status: 422, errorCode: 'NO_LOI_CHO_GIAO' });
     if (!lyDoChoGiao) throw new AppError('Không đạt: nhập lý do cho giao', { status: 422, errorCode: 'NO_LY_DO' });
     choGiao = true;
     next = 'CHO_GIAO_NGOAI_LE';
+  }
+  // ⚠ LỖI CHO GIAO (01/12/2026, người dùng: "thêm 1 ô nhập lỗi cho giao, chọn lỗi ở Danh mục lỗi") — bắt buộc khi Không đạt,
+  //   phải là lỗi ĐANG DÙNG của danh mục; lưu ở `audit_log` `oqc` · `LOI_CHO_GIAO_OQC` (không migration). Đạt ⇒ bỏ qua.
+  const loiChoGiao = ketQua === 'KHONG_DAT' ? await repo.getLoaiLoiDangDung(body.loaiLoiChoGiaoId) : null;
+  if (ketQua === 'KHONG_DAT' && !loiChoGiao) {
+    throw new AppError('Lỗi cho giao không có trong Danh mục lỗi (hoặc đã tắt) — chọn lại', { status: 422, errorCode: 'LOI_KHONG_HOP_LE' });
   }
 
   // ĐẠT / cho giao ngoại lệ → TOÀN BỘ phần chờ OQC của nguồn qua "chờ giao".
@@ -818,6 +825,7 @@ async function recordOqc(temId, body, actorId) {
       nguon, slQuaGiao: quaGiao,
     }, actorId);
     await repo.luuNguoiKiemOqc(client, oqcId, nguoiKiem, actorId);
+    await repo.luuLoiChoGiaoOqc(client, oqcId, loiChoGiao, actorId);
     if (quaGiao > 0) await repo.addOqcLedger(client, temId, quaGiao, actorId, nguon === 'SUA');
     await repo.recomputeTemStage(client, temId, actorId);
   });
@@ -871,7 +879,8 @@ async function oqcHistory(date) {
     // Thêm NGUỒN (KCS/Sửa) + SL từ nguồn đó chuyền qua giao (sl_qua_giao) + người kiểm / owner cho giao (01/12/2026).
     chi_tiet: `Nguồn ${src(r.nguon)} · Bốc mẫu ${q0(r.so_luong_kiem)} · Đạt ${q0(r.so_luong_dat)} · Qua giao ${q0(r.sl_qua_giao)}`
       + (r.nguoi_kiem ? ` · Người kiểm ${r.nguoi_kiem}` : '')
-      + (r.owner_cho_giao ? ` · Owner cho giao ${r.owner_cho_giao}${r.ly_do_cho_giao ? ` (${r.ly_do_cho_giao})` : ''}` : ''),
+      + (r.owner_cho_giao ? ` · Owner cho giao ${r.owner_cho_giao}${r.ly_do_cho_giao ? ` (${r.ly_do_cho_giao})` : ''}` : '')
+      + (r.ma_loi_cho_giao ? ` · Lỗi cho giao ${r.ma_loi_cho_giao} — ${r.ten_loi_cho_giao || ''}` : ''),
   })));
 }
 

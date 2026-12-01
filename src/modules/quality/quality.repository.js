@@ -948,6 +948,7 @@ async function oqcHistoryByDate(lsIn) {
     `SELECT x.id AS luot_id, t.id AS tem_id, x.created_date AS tg, nd.ho_ten AS nguoi, x.ket_qua,
             x.so_luong_dat, x.so_luong_loi, x.so_luong_kiem, x.nguon, x.sl_qua_giao, t.ma_tem,
             ${NGUOI_KIEM_OQC_SQL('x')} AS nguoi_kiem, ${OWNER_CHO_GIAO_SQL('x')} AS owner_cho_giao, x.ly_do_cho_giao,
+            ${LOI_CHO_GIAO_OQC_SQL('x', 'ma_loi')} AS ma_loi_cho_giao, ${LOI_CHO_GIAO_OQC_SQL('x', 'ten_loi')} AS ten_loi_cho_giao,
             ${LS.maPhanTemSql('t')} AS ma_phan
      FROM oqc x JOIN tem t ON t.id = x.tem_id
      LEFT JOIN nguoi_dung nd ON nd.id = x.created_by
@@ -1036,6 +1037,27 @@ const NGUOI_KIEM_OQC_SQL = (x) => `(SELECT a.gia_tri_moi->>'nguoi_kiem' FROM aud
   WHERE a.ten_bang = 'oqc' AND a.id_ban_ghi = ${x}.id::text AND a.hanh_dong = 'NGUOI_KIEM_OQC'
   ORDER BY a.thoi_gian DESC LIMIT 1)`;
 const OWNER_CHO_GIAO_SQL = (x) => `(SELECT ndo.ho_ten FROM nguoi_dung ndo WHERE ndo.id = ${x}.owner_cho_giao_id)`;
+// LỖI CHO GIAO của 1 lượt OQC không đạt (01/12/2026) — chọn từ Danh mục lỗi, không migration: `audit_log` `ten_bang='oqc'`,
+//   `hanh_dong='LOI_CHO_GIAO_OQC'`, `gia_tri_moi` = { loai_loi_id, ma_loi, ten_loi } (ẢNH CHỤP lúc xác nhận — đổi tên lỗi ở
+//   danh mục sau này không đổi lượt cũ). Dòng mới nhất là giá trị. `truong` = 'ma_loi' | 'ten_loi'.
+const LOI_CHO_GIAO_OQC_SQL = (x, truong) => `(SELECT a.gia_tri_moi->>'${truong}' FROM audit_log a
+  WHERE a.ten_bang = 'oqc' AND a.id_ban_ghi = ${x}.id::text AND a.hanh_dong = 'LOI_CHO_GIAO_OQC'
+  ORDER BY a.thoi_gian DESC LIMIT 1)`;
+async function luuLoiChoGiaoOqc(client, oqcId, loi, actorId) {
+  if (!oqcId || !loi) return;
+  await client.query(
+    `INSERT INTO audit_log (ten_bang, id_ban_ghi, hanh_dong, gia_tri_moi, nguoi_thuc_hien_id, thoi_gian, created_by)
+     VALUES ('oqc', $1, 'LOI_CHO_GIAO_OQC', jsonb_build_object('loai_loi_id', $2::text, 'ma_loi', $3::text, 'ten_loi', $4::text),
+             $5::uuid, CURRENT_TIMESTAMP, $5::uuid)`.replace(/\s+/g, ' '),
+    [String(oqcId), String(loi.id), loi.ma_loi, loi.ten_loi, actorId || null]
+  );
+}
+// 1 lỗi ĐANG DÙNG của danh mục (null nếu không có / đã tắt) — kiểm ô "Lỗi cho giao" của OQC.
+async function getLoaiLoiDangDung(id) {
+  if (!/^[0-9a-fA-F-]{36}$/.test(String(id || ''))) return null;
+  const { rows } = await query('SELECT id, ma_loi, ten_loi FROM loai_loi WHERE id = $1::uuid AND dang_hoat_dong = true', [id]);
+  return rows[0] || null;
+}
 async function luuNguoiKiemOqc(client, oqcId, { nguoiKiem, nguoiKiemId }, actorId) {
   if (!oqcId) return;
   await client.query(
@@ -1129,6 +1151,7 @@ async function cotOqcThem() {
     cot: `, x.id AS luot_id, x.so_luong_loi AS sl_mau_loi, x.ket_qua, x.cho_giao, x.ghi_chu AS ghi_chu_oqc,
            x.lan_kiem_cua_phan, x.so_luong_dat AS sl_mau_dat,
            ${NGUOI_KIEM_OQC_SQL('x')} AS nguoi_kiem, ${OWNER_CHO_GIAO_SQL('x')} AS owner_cho_giao, x.ly_do_cho_giao,
+           ${LOI_CHO_GIAO_OQC_SQL('x', 'ma_loi')} AS ma_loi_cho_giao, ${LOI_CHO_GIAO_OQC_SQL('x', 'ten_loi')} AS ten_loi_cho_giao,
            (SELECT COALESCE(a.gia_tri_moi->>'id_mes', a.gia_tri_moi->'gui'->>'IDMES') FROM audit_log a
              WHERE a.ten_bang = 'oqc' AND a.id_ban_ghi = x.id::text AND a.hanh_dong = 'ERP_GUI_OQC'
              ORDER BY a.thoi_gian DESC LIMIT 1) AS id_mes,
@@ -1778,7 +1801,7 @@ module.exports = {
   nextMaTem, createChildTem, insertTemSplit, getTemForSplit,
   insertKcs, insertSua, nextOqcRound, insertOqc,
   kcsHistoryByDate, suaHistoryByDate, oqcHistoryByDate,
-  temDoneByDate, inlineDoneByDate, setNguoiSua, luuNguoiKiemKcs, nguoiKiemCuaLuot, luuNguoiKiemOqc,
+  temDoneByDate, inlineDoneByDate, setNguoiSua, luuNguoiKiemKcs, nguoiKiemCuaLuot, luuNguoiKiemOqc, luuLoiChoGiaoOqc, getLoaiLoiDangDung,
   listInlineCandidates, getPhieuRun, nextInlineRound, insertQcInline, insertQcInlineLoi, inlineHistoryByDate,
   listLoaiLoiActive, listLoaiLoiAll, insertLoaiLoi, updateLoaiLoi, setLoaiLoiActive,
   listGiaoDacBietActive, listGiaoDacBietAll, insertGiaoDacBiet, updateGiaoDacBiet, setGiaoDacBietActive,
