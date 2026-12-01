@@ -25,6 +25,8 @@
 //   ⚠ TRỪ SF0 của tem ĐANG CHỜ HỦY (26/11/2026, `utils/erpChoHuy.js`): tem hủy lúc lượt in còn lỗi / đang chạy ⇒ VẪN gửi
 //   lại tới khi thành công (timeout có thể đã tạo phiếu bên ERP), thành công thì báo hủy ngay (`erpApiLog` → hàng chờ).
 //   Cuối mỗi lượt còn quét hàng chờ hủy (`erpChoHuy.quetHangCho`) — lưới an toàn cho lượt báo hủy lỗi / bị bỏ lỡ.
+// ⚠ Rồi DỌN PHIẾU TRÙNG sau timeout (01/12/2026, `utils/erpDonTrung.js`): IDMES in tem từng timeout mà lần gửi cuối THÀNH
+//   CÔNG (tập khác hàng đợi — hàng đợi chỉ lấy lần cuối LỖI) ⇒ vài phút sau gửi lại 1 lần lúc ERP rảnh.
 // ⚠ CHỈ 1 MÁY CHẠY: mặc định chỉ chạy khi PGHOST là chính máy này (backend production nối DB qua 127.0.0.1) — máy dev
 //   trỏ DB production từ xa mà cũng chạy là 2 máy cùng gửi 1 IDMES song song (đúng ca "ERP ra 2 phiếu", `erpThuLai`).
 // ─────────────────────────────────────────────────────────────────────────────
@@ -34,6 +36,7 @@ const repo = require('../modules/caidatapi/caidatapi.repository');
 const { apiBat } = require('../utils/caiDatApi');
 const { chayTuGuiLai } = require('../utils/erpApiLog');
 const erpChoHuy = require('../utils/erpChoHuy');
+const erpDonTrung = require('../utils/erpDonTrung');
 
 // Kênh đưa vào hàng đợi — các kênh đẩy dữ liệu theo TEM (gửi lại theo IDMES là ghi đè). Release 1 / hủy vải / báo hủy
 //   không đưa vào (không phải dữ liệu tem; gửi lại thân cũ của kế hoạch đã bị thay là sai).
@@ -160,6 +163,20 @@ async function run() {
     } catch (e) {
       kq.cho_huy = { loi: e.message };
       console.error('[erp-tu-gui-lai] Lỗi hàng chờ hủy in tem:', e.message);
+    }
+    // Dọn phiếu TRÙNG bên ERP sau timeout (01/12/2026, `utils/erpDonTrung.js`): IDMES từng timeout mà lần gửi cuối thành công
+    //   khi lượt kẹt bên ERP có thể còn chạy ⇒ gửi lại 1 lần lúc ERP rảnh (proc xóa hết phiếu cùng soctcu rồi chèn 1).
+    try {
+      // ≤ 10 lượt / chu kỳ — nhẹ cho proc SF0 (lúc mới bật có cả tồn 48 giờ, đo prod 01/12: 59 IDMES).
+      kq.don_trung = await erpDonTrung.chayDonTrung({ moiLuot: Math.min(10, env.erp.tuGuiLaiMoiLuot), lyDoBoQua });
+      const d = kq.don_trung;
+      if (d.da_gui || d.bo_qua || d.hoan_vi_erp_cham) {
+        console.log(`[erp-tu-gui-lai] dọn trùng sau timeout: gửi ${d.da_gui} (${d.thanh_cong} thành công · ${d.con_loi} lỗi) · `
+          + `bỏ qua ${d.bo_qua} · ứng viên ${d.ung_vien}${d.hoan_vi_erp_cham ? ' · HOÃN vì ERP đang chậm' : ''}`);
+      }
+    } catch (e) {
+      kq.don_trung = { loi: e.message };
+      console.error('[erp-tu-gui-lai] Lỗi dọn trùng sau timeout:', e.message);
     }
   } catch (e) {
     tt.lan_cuoi = { tg: new Date().toISOString(), loi: e.message };

@@ -237,7 +237,8 @@ async function lichSu(phanInId) {
         id: `a${a.id}`, tg: a.thoi_gian, nhom: 'ERP', ma: a.hanh_dong,
         tieu_de: `Gửi ERP ${KENH_ERP[ma] || ma} — ${ok ? 'thành công' : 'LỖI'}`,
         chi_tiet: [m.id_mes && `IDMES ${m.id_mes}`, m.nguon && `Nguồn ${m.nguon}`, m.so_luong != null && `SL ${fmtSo(m.so_luong)}`,
-          m.tu_gui_lai && `hàng đợi tự gửi lại lần ${m.tu_gui_lai.lan || ''}`, m.sua_tay && 'sửa & gửi tay',
+          m.tu_gui_lai && (m.tu_gui_lai.don_trung ? 'tự gửi lại dọn phiếu trùng sau timeout'
+            : `hàng đợi tự gửi lại lần ${m.tu_gui_lai.lan || ''}`), m.sua_tay && 'sửa & gửi tay',
           !ok && (m.erp_message || m.loi)].filter(Boolean).join(' · '),
         doi_tuong: doiTuongAudit(a) || (m.ma_tem ? String(m.ma_tem) : ''), nguoi: nguoi(a.nguoi_thuc_hien_id),
         tu_dong: !a.nguoi_thuc_hien_id || !!m.tu_gui_lai, loi: !ok, moi: rutGon(m),

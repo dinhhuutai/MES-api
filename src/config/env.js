@@ -193,6 +193,13 @@ const env = {
     tuGuiLaiSoNgay: Math.min(90, Math.max(1, parseInt(process.env.ERP_TU_GUI_LAI_SO_NGAY || '30', 10) || 30)),
     tuGuiLaiToiDa: Math.min(10, Math.max(2, parseInt(process.env.ERP_TU_GUI_LAI_TOI_DA || '5', 10) || 5)),
     tuGuiLaiMoiLuot: Math.min(200, Math.max(1, parseInt(process.env.ERP_TU_GUI_LAI_MOI_LUOT || '30', 10) || 30)),
+    // DỌN PHIẾU TRÙNG SAU TIMEOUT (01/12/2026, `utils/erpDonTrung.js`, chạy trong job tự gửi lại): `donTrungPhutCho` = chờ bao
+    //   lâu sau lần timeout cuối mới gửi dọn (cho lượt kẹt bên ERP chạy xong) · `donTrungSoGio` = chỉ xét lượt trong N giờ ·
+    //   `donTrungToiDa` = số lần dọn tối đa / IDMES. `ERP_DON_TRUNG_ENABLED=false` ⇒ tắt hẳn bước dọn.
+    donTrungEnabled: String(process.env.ERP_DON_TRUNG_ENABLED || 'true').toLowerCase() === 'true',
+    donTrungPhutCho: Math.min(120, Math.max(3, parseInt(process.env.ERP_DON_TRUNG_PHUT_CHO || '5', 10) || 5)),
+    donTrungSoGio: Math.min(168, Math.max(1, parseInt(process.env.ERP_DON_TRUNG_SO_GIO || '48', 10) || 48)),
+    donTrungToiDa: Math.min(5, Math.max(1, parseInt(process.env.ERP_DON_TRUNG_TOI_DA || '3', 10) || 3)),
   },
 };
 
