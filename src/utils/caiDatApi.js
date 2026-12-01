@@ -239,6 +239,20 @@ const DANH_MUC_API = [
   },
 ];
 
+// THỨ TỰ HIỆN ở trang Cài đặt API (01/12/2026, người dùng chốt): lấy mã tem 15 · 17 · 13 · ID phiếu giao ⇒ gửi dữ liệu theo dòng chảy
+//   (in tem · kiểm KCS · phân loại lỗi · nhận sửa · sửa đạt · OQC · phiếu giao · Release 1 · tem gia công) ⇒ hủy (đợt READY · kế hoạch ·
+//   chứng từ) ⇒ kéo về / đồng bộ ⇒ hàng đợi tự gửi lại. Sắp TẠI CHỖ lúc nạp ⇒ mọi chỗ đọc danh mục cùng thứ tự; API mới chưa khai
+//   ở đây ⇒ xuống cuối (không mất).
+const THU_TU_HIEN = [
+  'ERP_BARCODE_TEM', 'ERP_BARCODE_TEM_17', 'ERP_BARCODE_TEM_13', 'ERP_LAY_ID_PHIEU_GIAO',
+  'ERP_GHI_IN_TEM', 'ERP_GUI_KIEM_PHAM', 'ERP_GUI_PHAN_LOAI_LOI', 'ERP_GUI_NHAN_SUA', 'ERP_GUI_SUA_DAT', 'ERP_GUI_OQC',
+  'ERP_GUI_PHIEU_GIAO', 'ERP_GUI_RELEASE_1', 'ERP_GUI_TEM_GIA_CONG',
+  'ERP_GUI_DS_HUY_VAI', 'ERP_GUI_HUY_RELEASE_1', 'ERP_GUI_HUY_IDMES',
+  'ERP_DS_SUA_THONG_TIN', 'ERP_DONG_BO_VAI', 'ERP_TU_GUI_LAI',
+];
+const viTriHien = (ma) => { const i = THU_TU_HIEN.indexOf(ma); return i < 0 ? THU_TU_HIEN.length : i; };
+DANH_MUC_API.sort((a, b) => viTriHien(a.ma) - viTriHien(b.ma));
+
 const MA_HOP_LE = new Set(DANH_MUC_API.map((x) => x.ma));
 const TTL_MS = 30000;
 
