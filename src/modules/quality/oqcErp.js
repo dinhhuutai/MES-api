@@ -62,29 +62,29 @@ async function dotVaiCuaTem(temId) {
 }
 
 /**
- * Gửi 1 lượt OQC. Trả { ok, bo_qua?, ly_do?, error?, id_mes? }.
- * `opts` = { guiLai, idMes, ngayCt, ngayCa } — nút "Gửi lại ERP" ở Cài đặt API › Lịch sử: bỏ chặn "đã gửi", DÙNG LẠI IDMES cũ,
- * giữ Ngày CT + mã ngày ca của lần gửi trước (dòng cũ không có Ngày CT ⇒ ngày của lượt OQC).
+ * DỰNG THÂN QO6 của 1 lượt OQC (01/12/2026 — tách ra để `guiOqc` và script SQL Server `taoSqlServerQo6.js` dùng CHUNG, không
+ * chép luật). Trả `{ payload, idMes, o, r }` khi dựng được; còn lại `{ bo_qua, ly_do }` / `{ chua_co_ma, r }` / `{ loi }`.
+ * `opts` như `guiOqc` + `layIdMes` (mặc định cấp số mới) — gọi SAU mọi guard (mỗi lần cấp là tiêu 1 số của dãy dùng chung).
  */
-async function guiOqc(oqcId, actorId = null, opts = {}) {
-  if (!oqcId) return { ok: false, bo_qua: true, ly_do: 'THIEU_DU_LIEU' };
+async function dungThanQo6(oqcId, opts = {}) {
+  if (!oqcId) return { bo_qua: true, ly_do: 'THIEU_DU_LIEU' };
   const o = await repo.getCancelOqcRow(oqcId);
-  if (!o) return { ok: false, bo_qua: true, ly_do: 'NOT_FOUND' };
-  if (o.da_huy) return { ok: false, bo_qua: true, ly_do: 'DA_HUY' };
+  if (!o) return { bo_qua: true, ly_do: 'NOT_FOUND' };
+  if (o.da_huy) return { bo_qua: true, ly_do: 'DA_HUY' };
   const quaGiao = Number(o.sl_qua_giao) || 0;
-  if (quaGiao <= 0) return { ok: false, bo_qua: true, ly_do: 'KHONG_QUA_GIAO' };
-  if (!opts.guiLai && await daGuiThanhCong(oqcId)) return { ok: true, bo_qua: true, ly_do: 'DA_GUI' };
+  if (quaGiao <= 0) return { bo_qua: true, ly_do: 'KHONG_QUA_GIAO' };
+  if (!opts.guiLai && await daGuiThanhCong(oqcId)) return { bo_qua: true, ly_do: 'DA_GUI', ok: true };
 
   const moc = await mocXacNhanOqc(oqcId);
   const ngayCt = opts.guiLai ? (opts.ngayCt || ngayCtDaGui(moc)) : null;
   const [r] = await prodRepo.duLieuGhiInTem([{ temId: o.tem_id, dotVaiId: await dotVaiCuaTem(o.tem_id) }], ngayCt);
-  if (!r) return { ok: false, bo_qua: true, ly_do: 'KHONG_DU_LIEU' };
+  if (!r) return { bo_qua: true, ly_do: 'KHONG_DU_LIEU' };
   // Chờ có mã tem ERP cấp mới gửi (30/09/2026).
-  if (!laMaTemErp(r.ma_tem)) return ghiChuaCoMaErp(MA_API, { idBanGhi: oqcId, maTem: r.ma_tem, actorId });
+  if (!laMaTemErp(r.ma_tem)) return { chua_co_ma: true, r };
 
   // ⚠ Cấp IDMES SAU mọi guard — mỗi lần cấp là tiêu 1 số của dãy dùng chung.
-  const idMes = opts.idMes != null ? opts.idMes : await capIdMes('gui-erp-oqc');
-  if (idMes == null) return { ok: false, error: 'Không cấp được IDMES' };
+  const idMes = opts.idMes != null ? opts.idMes : await (opts.layIdMes || (() => capIdMes('gui-erp-oqc')))();
+  if (idMes == null) return { loi: 'Không cấp được IDMES' };
 
   const payload = taoPayload(r, { idMes, soLuong: quaGiao, soLuongHuy: Number(o.so_luong_loi) || 0 });
   payload.BarcodeIn = maTemNhan(r.ma_tem, o.nguon === 'SUA' ? 17 : 15, null, r.la_tem_sua);
@@ -92,6 +92,20 @@ async function guiOqc(oqcId, actorId = null, opts = {}) {
   if (!payload.Tugio) payload.Tugio = moc;
   if (!payload.Dengio) payload.Dengio = moc;
   if (!payload.Ngayct) payload.Ngayct = moc ? moc.slice(0, 10) : null;
+  return { payload, idMes, o, r };
+}
+
+/**
+ * Gửi 1 lượt OQC. Trả { ok, bo_qua?, ly_do?, error?, id_mes? }.
+ * `opts` = { guiLai, idMes, ngayCt, ngayCa } — nút "Gửi lại ERP" ở Cài đặt API › Lịch sử: bỏ chặn "đã gửi", DÙNG LẠI IDMES cũ,
+ * giữ Ngày CT + mã ngày ca của lần gửi trước (dòng cũ không có Ngày CT ⇒ ngày của lượt OQC).
+ */
+async function guiOqc(oqcId, actorId = null, opts = {}) {
+  const t = await dungThanQo6(oqcId, opts);
+  if (t.bo_qua) return { ok: !!t.ok, bo_qua: true, ly_do: t.ly_do };
+  if (t.chua_co_ma) return ghiChuaCoMaErp(MA_API, { idBanGhi: oqcId, maTem: t.r.ma_tem, actorId });
+  if (t.loi) return { ok: false, error: t.loi };
+  const { payload, idMes } = t;
 
   const kq = await ghiInTem(payload, { maApi: MA_API });
   if (kq.bo_qua) return { ok: false, bo_qua: true, ly_do: 'API_DANG_TAT' };
@@ -122,4 +136,4 @@ function guiNgam(oqcId, actorId) {
   });
 }
 
-module.exports = { guiOqc, guiNgam, daGuiThanhCong, MA_API };
+module.exports = { guiOqc, guiNgam, daGuiThanhCong, dungThanQo6, MA_API };
