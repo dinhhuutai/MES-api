@@ -909,7 +909,6 @@ async function checkpointOwnersActive() {
 //   tem rải nhiều trạm mà `dotStageCase` chỉ trả 1. Kèm cờ "đang trả về Giao nhận" (`traVeGn.CHO_GN_SQL` — phần in tạm
 //   rời mọi màn, hay là lý do "không thấy"). Tối đa 10 phần in; khớp CHÍNH XÁC code phần / mã TDTHĐH thì chỉ trả bản đó.
 async function timViTriPhanIn(q) {
-  const { dotSource } = require('../../utils/stage');
   const { CHO_GN_SQL } = require('../../utils/traVeGn');
   // Mã TDTHĐH (`phan_in.barcode`) CÓ THỂ LÀ DANH SÁCH ngăn dấu phẩy (prod 26/10: 2.152/7.697 phần in) ⇒ so TỪNG mã.
   const { sqlKhopMa } = require('../../utils/maPhanIn');
@@ -950,17 +949,38 @@ async function timViTriPhanIn(q) {
   ds = ds.slice(0, 10);
   if (!ds.length) return { ds: [], qua_nhieu: false, tem_tim: temTim ? { ...temTim, pin_ids: undefined } : null };
   const ids = ds.map((p) => p.phan_in_id);
+  // ⚠⚠ PHẦN IN 2 CÔNG ĐOẠN (02/12/2026, người dùng: "GL-2610-018-A06-F01-C01 công đoạn In ở Test Run, công đoạn Logo ở chờ chạy
+  //   mà tìm chỉ thấy ở Sản xuất"): `dotSource` chọn 1 lệnh / đợt (ưu tiên công đoạn CUỐI) ⇒ công đoạn kia biến mất. Ở đây mỗi
+  //   đợt tách 1 dòng / CÔNG ĐOẠN của đợt (`dotGdSql`: đợt 1 công đoạn ⇒ 1 dòng, đợt cả hai ⇒ In + Ép/Logo), mỗi dòng lấy lệnh
+  //   MỚI NHẤT của đúng công đoạn đó (`gdSql`) rồi chấm bằng CHÍNH `dotStageCase` — công đoạn chưa có lệnh ⇒ READY / Release 1.
+  //   Phần in 1 công đoạn: 1 dòng / đợt, lệnh như `dotSource`. Đánh số đợt TRƯỚC khi tách (Đợt x/y đếm đợt, không đếm dòng).
+  const L = require('../../utils/luongSanXuat');
+  const lenhCd = (col) => `(SELECT ls.${col} FROM lenh_sx_dot_vai lsd JOIN lenh_san_xuat ls ON ls.id = lsd.lenh_san_xuat_id
+      WHERE lsd.dot_vai_ve_id = dot.id AND ls.trang_thai <> 'HUY' AND (x.gd IS NULL OR ${L.gdSql('ls')} = x.gd)
+      ORDER BY ls.la_cong_doan_dau, ls.created_date DESC LIMIT 1)`;
+  const gdDot = L.dotGdSql('dot', 'p.luong_sx');
   const [dots, tems] = await Promise.all([
     query(
-      `SELECT s.phan_in_id, d.ma_dot_vai, d.so_luong_vai_ve AS sl, d.han_giao_hang,
-              row_number() OVER (PARTITION BY s.phan_in_id ORDER BY d.created_date, d.id)::int AS thu_tu,
-              count(*) OVER (PARTITION BY s.phan_in_id)::int AS so_dot,
+      `WITH dot AS (
+         SELECT d.*, row_number() OVER (PARTITION BY d.phan_in_id ORDER BY d.created_date, d.id)::int AS thu_tu,
+                count(*) OVER (PARTITION BY d.phan_in_id)::int AS so_dot
+           FROM dot_vai_ve d
+          WHERE d.phan_in_id = ANY($1::uuid[]) AND d.trang_thai NOT IN ('DA_GOP','DA_HUY') AND d.tg_chuyen_ready IS NOT NULL),
+       s AS (
+         SELECT dot.id, dot.phan_in_id, dot.tg_chuyen_ready, dot.created_date, dot.thu_tu, dot.so_dot, dot.ma_dot_vai,
+                dot.so_luong_vai_ve, dot.han_giao_hang, p.luong_sx, p.tinh_chat_in, x.gd,
+                ${lenhCd('id')} AS lenh_id, ${lenhCd('trang_thai')} AS lenh_tt
+           FROM dot JOIN phan_in p ON p.id = dot.phan_in_id
+           CROSS JOIN LATERAL unnest(CASE WHEN ${L.haiCongDoanSql('p')}
+               THEN (CASE WHEN ${gdDot} IS NULL THEN ARRAY['${L.GD_IN}','${L.GD_EP}'] ELSE ARRAY[${gdDot}] END)
+               ELSE ARRAY[NULL::text] END) AS x(gd))
+       SELECT s.phan_in_id, s.ma_dot_vai, s.so_luong_vai_ve AS sl, s.han_giao_hang, s.thu_tu, s.so_dot,
+              s.gd, s.luong_sx, s.tinh_chat_in,
               ls.ma_lenh_san_xuat AS ma_lenh, cs.ma_chuyen, (${dotStageCase('s')}) AS stage
-         FROM (${dotSource('ANY($1::uuid[])')}) s
-         JOIN dot_vai_ve d ON d.id = s.id
+         FROM s
          LEFT JOIN lenh_san_xuat ls ON ls.id = s.lenh_id
          LEFT JOIN chuyen_san_xuat cs ON cs.id = ls.chuyen_id
-        ORDER BY s.phan_in_id, thu_tu`.replace(/\s+/g, ' '),
+        ORDER BY s.phan_in_id, s.thu_tu, (s.gd = '${L.GD_EP}')`.replace(/\s+/g, ' '),
       [ids]
     ),
     query(
@@ -988,7 +1008,16 @@ async function timViTriPhanIn(q) {
       [ids]
     ),
   ]);
-  const dotTheo = new Map(); dots.rows.forEach((d) => { if (!dotTheo.has(d.phan_in_id)) dotTheo.set(d.phan_in_id, []); dotTheo.get(d.phan_in_id).push(d); });
+  // Nhãn công đoạn của dòng (In / In kiếng / Ép / Logo — `nhanCongDoan`, PA ép theo tính chất in); phần in 1 công đoạn ⇒ null.
+  const paEp = new Map();
+  for (const d of dots.rows) {
+    if (d.gd && !paEp.has(d.phan_in_id)) paEp.set(d.phan_in_id, await L.paCongDoanEp(d.tinh_chat_in).catch(() => null)); // eslint-disable-line no-await-in-loop
+  }
+  const dotTheo = new Map();
+  dots.rows.forEach(({ luong_sx: luong, tinh_chat_in: _tc, gd, ...d }) => {
+    if (!dotTheo.has(d.phan_in_id)) dotTheo.set(d.phan_in_id, []);
+    dotTheo.get(d.phan_in_id).push({ ...d, cong_doan: gd ? L.nhanCongDoan(L.chuanLuong(luong), gd, paEp.get(d.phan_in_id)) : null });
+  });
   const temTheo = new Map(tems.rows.map((t) => [t.phan_in_id, t]));
   return {
     qua_nhieu: quaNhieu,
