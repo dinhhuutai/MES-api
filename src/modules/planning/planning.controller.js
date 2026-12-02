@@ -144,6 +144,9 @@ const replanDetail = asyncHandler(async (req, res) =>
 //   (`release1Erp.xepHang` nguồn REPLAN).
 const releaseListSuaKeHoach = asyncHandler(async (req, res) =>
   ok(res, await service.suaKeHoachTuDsRelease(req.params.lenhId, req.body || {}, req.user.id), 'Đã sửa kế hoạch — đang báo ERP (hủy kế hoạch cũ, gửi kế hoạch mới)'));
+// Hủy kế hoạch đã gộp vào lệnh đang chạy, GIỮ sản xuất (02/12/2026) — dòng "kế hoạch gốc" của Danh sách release; body { lyDo }.
+const releaseListHuyKeHoachGop = asyncHandler(async (req, res) =>
+  ok(res, await service.huyKeHoachGop(req.params.lenhId, req.body || {}, req.user.id), 'Đã hủy kế hoạch — lệnh đang chạy giữ nguyên'));
 
 // Cùng bộ tham số lọc với Lập kế hoạch lại (`f_<khóa>` + `tuNgay`/`denNgay`).
 const giaCongList = dsChung('planning.giacong',
@@ -285,8 +288,9 @@ const today = () => ngayHomNayVN();
 const release1Done = asyncHandler(async (req, res) => ok(res, await service.release1Done(req.query.date || today())));
 const release2Done = asyncHandler(async (req, res) => ok(res, await service.release2Done(req.query.date || today())));
 const replanDone = asyncHandler(async (req, res) => ok(res, await service.replanDone(req.query.date || today())));
-const testCnspDone = asyncHandler(async (req, res) => ok(res, await service.testCnspDone(req.query.date || today())));
-const testQaDone = asyncHandler(async (req, res) => ok(res, await service.testQaDone(req.query.date || today())));
+// Có ngày ⇒ theo ngày; không ngày + `q` ⇒ tìm mọi ngày theo mã lệnh / code phần (`utils/lichSuTim`, 02/12/2026).
+const testCnspDone = asyncHandler(async (req, res) => ok(res, await service.testCnspDone(thamSoLichSu(req.query))));
+const testQaDone = asyncHandler(async (req, res) => ok(res, await service.testQaDone(thamSoLichSu(req.query))));
 
 const listCaTuan = asyncHandler(async (req, res) => ok(res, await service.listCaTuan()));
 const upsertCaTuan = asyncHandler(async (req, res) =>
@@ -306,7 +310,7 @@ module.exports = {
   testRunCandidates, lenhDetail, recordTestRun,
   confirmCNSP, confirmQA, ownerChoIn, cancelCNSP, cancelQA, confirmCNSPBatch, confirmQABatch,
   release2Candidates, approveRelease2, approveRelease2Batch, skipTestRun, testRunHistory,
-  replanCandidates, replanIds, replanMaQuet, replan, replanDetail, replanBatch, planHistory, releaseListSuaKeHoach,
+  replanCandidates, replanIds, replanMaQuet, replan, replanDetail, replanBatch, planHistory, releaseListSuaKeHoach, releaseListHuyKeHoachGop,
   giaCongList, giaCongToOqc, giaCongHistory, giaCongTemCancelable, giaCongTemHuy, giaCongTraLai,
   keHoachTamList, keHoachTamSet, keHoachTamConfirm, keHoachTamUpdate, keHoachTamDelete, keHoachTamHistory, keHoachTamDone, keHoachTamTheoDoi,
   keHoachTamHuyCandidates, keHoachTamHuy,

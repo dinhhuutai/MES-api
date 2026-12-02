@@ -86,7 +86,18 @@ const suaKeHoachLenh = asyncHandler(async (req, res) => {
 const suaKeHoachTam = asyncHandler(async (req, res) =>
   ok(res, await service.suaKeHoachTam(req.params.phanInId, req.params.ktId, req.body || {}, req.user.id), 'Đã sửa kế hoạch tạm'));
 
+// Rút 1 đợt khỏi lệnh (đang chạy) · tách 1 kế hoạch đã gộp ra để hủy (02/12/2026) — body { lyDo, huyDot? }.
+const rutDot = asyncHandler(async (req, res) => {
+  const r = await service.rutDot(req.params.phanInId, req.params.lenhId, req.params.dotVaiId, req.body || {}, req.user.id);
+  return ok(res, r, `Đã rút đợt ${r.ma_dot_vai} khỏi lệnh ${r.ma_lenh} (SL release ${r.sl_release_cu} → ${r.sl_release_moi})`
+    + (req.body && req.body.huyDot ? (r.da_huy_dot ? ' · đã hủy đợt vải' : ` · CHƯA hủy được đợt: ${r.huy_loi || 'lỗi'}`) : ''));
+});
+const tachGop = asyncHandler(async (req, res) => {
+  const r = await service.tachGop(req.params.phanInId, req.params.lenhId, req.params.nguonId, req.body || {}, req.user.id);
+  return ok(res, r, `Đã tách ${r.tach} (${r.sl_tach}) khỏi lệnh ${r.goc} — SL release ${r.sl_release_cu} → ${r.sl_release_moi}`);
+});
+
 module.exports = {
   traCuu, chiTiet, suaPhanIn, suaDotVai, datKhoaErp, datLuongSx, boCongDoan, themCongDoan, themDotVai, datGiaiDoan, luiVe, huyLe, luuPhanCong, huyPhanIn, moPhanIn,
-  huyDotVai, moDotVai, huyMucReady, xemKeHoachLenh, suaKeHoachLenh, suaKeHoachTam,
+  huyDotVai, moDotVai, huyMucReady, xemKeHoachLenh, suaKeHoachLenh, suaKeHoachTam, rutDot, tachGop,
 };

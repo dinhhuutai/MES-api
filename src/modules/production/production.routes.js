@@ -21,6 +21,7 @@ router.post('/phieu/:phieuId/tem', rbac('PROD_RUN'), c.printTem);
 // In tem nhiều phần in 1 lượt (lệnh GOM SET) — mỗi đợt vải 1 số lượng, in liên tiếp
 router.post('/phieu/:phieuId/tem-batch', rbac('PROD_RUN'), c.printTemBatch);
 router.post('/phieu/:phieuId/finish', rbac('PROD_RUN'), c.finish);
+router.post('/phieu/:phieuId/mo-lai-phan', rbac('PROD_RUN'), c.moLaiPhan);
 router.post('/tem/:temId/in-lai', rbac('PROD_RUN'), c.reprintTem);
 // ⚠ Route TĨNH `/tem/danh-sach` PHẢI đứng TRƯỚC `/tem/:temId/...` — Express khớp theo thứ tự.
 // Danh sách tem đã in của SẢN XUẤT (tem 15/16) — trang *Sản xuất › Danh sách tem in*.

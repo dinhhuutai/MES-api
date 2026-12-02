@@ -107,8 +107,15 @@ const printTemBatch = asyncHandler(async (req, res) => {
   return ok(res, data, `Đã in ${data.tems_in.length} tem`);
 });
 
-const finish = asyncHandler(async (req, res) =>
-  ok(res, await service.finishRun(req.params.phieuId, req.user.id), 'Đã hoàn tất chạy'));
+// body `{ phan: 'SL' | 'BS' }` (tùy chọn, 02/12/2026) = Chạy hoàn tất 1 PHẦN của lệnh lẫn số lượng + bổ sung.
+const finish = asyncHandler(async (req, res) => {
+  const phan = req.body && req.body.phan ? req.body.phan : null;
+  const data = await service.finishRun(req.params.phieuId, req.user.id, { phan });
+  return ok(res, data, phan && !data.hoan_tat_ca_phieu ? 'Đã hoàn tất phần' : 'Đã hoàn tất chạy');
+});
+// Mở lại 1 phần đã hoàn tất: body `{ phan, lyDo }`.
+const moLaiPhan = asyncHandler(async (req, res) =>
+  ok(res, await service.moLaiPhanChay(req.params.phieuId, req.body?.phan, req.body?.lyDo, req.user.id), 'Đã mở lại phần'));
 
 const reprintTem = asyncHandler(async (req, res) =>
   ok(res, await service.reprintTem(req.params.temId, req.body.lyDo, req.user.id), 'Đã in lại tem'));
@@ -394,7 +401,7 @@ const luuChuyenThem = asyncHandler(async (req, res) => {
 
 module.exports = {
   dsReleaseSx, nhatKyIn, luuDongDsRelease, docChuyenThem, luuChuyenThem,
-  candidates, getRun, start, startBatch, chayDacBietCandidates, chayDacBiet, printTem, printTemBatch, reprintTem, temLabel, temLogs, finish, monitor,
+  candidates, getRun, start, startBatch, chayDacBietCandidates, chayDacBiet, printTem, printTemBatch, reprintTem, temLabel, temLogs, finish, moLaiPhan, monitor,
   theoDoiTo,
   xePhoi, temChoPhoi, themTem, adjustPhoi, drying, confirmDry, kiemTruocKho, redry,
   stopLine, resumeLine, ngungChoHuy, huyNgungChuyen, addVaiHuy, xemVaiTem, suaVaiTheoTem, suaTem, temBoSung, gopLenh, tachLenhNgc, dsGopCuaLenh, tachLenhGop, savePhanCong, vuotSanXuat,

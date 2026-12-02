@@ -182,8 +182,13 @@ async function thongTinTonKcs(temIds = []) {
   if (!temIds.length) return [];
   // Ngày chứng từ (luật DUY NHẤT `production.repository NGAY_CT_TEM_SQL`) — nạp lười để khỏi vòng require.
   const { NGAY_CT_TEM_SQL } = require('../production/production.repository');
+  // `ma_loai_chuyen` (02/12/2026 — cột "Khu chuyền" của Excel tồn KCS) = loại chuyền của CHUYỀN THẬT của tem (`chuyenTemSql`, cùng
+  //   chuyền cột Máy/Bàn của dòng).
+  const chTem = await chuyenTemSql({ ls: null });
   const { rows } = await query(
     `SELECT t.id AS tem_id, to_char(t.ngay_ca, 'YYYY-MM-DD') AS ngay_ca, info.mau_in, info.tinh_chat_in, info.do_in,
+            (SELECT lcx.ma_loai FROM chuyen_san_xuat csx JOIN loai_chuyen lcx ON lcx.id = csx.loai_chuyen_id
+              WHERE csx.id = COALESCE(${chTem}, (SELECT lsx.chuyen_id FROM lenh_san_xuat lsx WHERE lsx.id = ps.lenh_san_xuat_id))) AS ma_loai_chuyen,
             left(${NGAY_CT_TEM_SQL}, 10) AS ngay_ct,
             to_char(t.created_date AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD') AS ngay_in_vn,
             to_char(t.created_date AT TIME ZONE 'Asia/Ho_Chi_Minh', 'HH24:MI') AS gio_in_vn,
@@ -480,11 +485,23 @@ async function addGiaoLedger(client, temId, qty, actorId) {
   );
 }
 // OQC trả về KCS: đưa phần chờ OQC (đạt KCS — tem 15-) quay lại "chưa kiểm" (giảm sl_kcs_dat → tăng con_kcs).
+// (Luồng OQC trả về hiện đi PHÂN LOẠI LỖI — `datKcsSangHu`; hàm này còn cho hủy xác nhận / đường cũ.)
 async function reduceKcsDat(client, temId, qty, actorId) {
   await client.query(
     `UPDATE tem SET sl_kcs_dat = GREATEST(sl_kcs_dat-$2,0), updated_by=$3, updated_date=CURRENT_TIMESTAMP WHERE id=$1`,
     [temId, qty, actorId]
   );
+}
+// OQC TRẢ VỀ ⇒ PHÂN LOẠI LỖI (02/12/2026, người dùng: "OQC trả về KCS thì những tem đó đưa tới phân loại lỗi để phân loại lỗi
+//   lại, không phải tới KCS"): phần đạt KCS đang chờ OQC thành HƯ — `sl_kcs_dat −= n`, `sl_kcs_sua += n` (như KCS nhập hư: dồn
+//   vào sửa, Phân loại lỗi chia lại sửa / hủy). Tổng đã kiểm giữ nguyên ⇒ `con_kcs` KHÔNG tăng (tem không về KCS). Trả số đã chuyển.
+async function datKcsSangHu(client, temId, qty, actorId) {
+  const { rows } = await client.query(
+    `UPDATE tem SET sl_kcs_sua = sl_kcs_sua + LEAST($2::int, sl_kcs_dat), sl_kcs_dat = sl_kcs_dat - LEAST($2::int, sl_kcs_dat),
+       updated_by=$3, updated_date=CURRENT_TIMESTAMP WHERE id=$1 RETURNING sl_kcs_sua`.replace(/\s+/g, ' '),
+    [temId, Math.max(0, Number(qty) || 0), actorId]
+  );
+  return rows[0] || null;
 }
 // ─── OQC TRẢ VỀ KCS ⇒ ĐIỀU CHỈNH CÁC LƯỢT KCS CŨ (11/10/2026) ────────────────────────────────
 // Lỗi "tem bị đúp 2 lần" (ca thật 09/10/2026, tem `152608073848`: KCS 218 đạt → OQC trả về → KCS lại 218 đạt):
@@ -549,6 +566,49 @@ async function dieuChinhKcsSauTraVe(client, temId, { dat = 0, hu = 0, maTem = nu
         }), actorId]);
     }
     out.push({ id: r.id, da_huy: daHuy, ...moi, so_luong_chenh_lech: n(r.so_luong_chenh_lech), tra_dat: x, tra_hu: y });
+  }
+  return out;
+}
+
+// ─── OQC TRẢ VỀ ⇒ PHÂN LOẠI LỖI: LƯỢT KCS CŨ CHUYỂN ĐẠT → HƯ (02/12/2026) ──────────────────────────────
+// Gương sổ cái `datKcsSangHu` trên chính các lượt KCS đã ghi phần đạt đó (mới nhất trước): `so_luong_dat −= x`,
+//   `so_luong_loi += x`, `so_luong_kiem` GIỮ NGUYÊN (lượt không bao giờ về 0 ⇒ không hủy lượt). Giữ bất biến "lượt KCS = sổ cái"
+//   để Hủy xác nhận KCS / Mở lại / Báo cáo kiểm hàng / ERP Sh6 vẫn đúng. Số cũ ở audit `kcs` · `OQC_TRA_VE_PLL` (`gia_tri_cu`).
+//   `chiLuotId` = trả về chính tem 17 giao trước ⇒ chỉ lượt đã sinh ra nó; không có ⇒ bỏ lượt có phần đạt nằm ở tem 17 còn sống
+//   (cùng luật `dieuChinhKcsSauTraVe`). Chạy TRONG transaction của lần trả về.
+// Trả [{ id, da_huy: false, so_luong_kiem, so_luong_dat, so_luong_loi, so_luong_chenh_lech, sang_hu }].
+async function kcsDatSangHuSauTraVe(client, temId, { so = 0, maTem = null, lyDo = null, chiLuotId = null } = {}, actorId) {
+  let con = Math.max(0, Number(so) || 0);
+  if (con <= 0) return [];
+  const dkTach = !chiLuotId && await coKcsTach()
+    ? "EXISTS (SELECT 1 FROM tem tc WHERE tc.kcs_tach_id = x.id AND tc.trang_thai <> 'HUY')"
+    : 'false';
+  const { rows } = await client.query(
+    `SELECT x.id, x.so_luong_kiem, x.so_luong_dat, x.so_luong_loi, x.so_luong_chenh_lech, ${dkTach} AS dat_o_tem_con
+       FROM kcs x WHERE x.tem_id = $1 AND ${notCancelledQc('x', 'kcs')} ${chiLuotId ? 'AND x.id = $2' : ''}
+      ORDER BY x.created_date DESC, x.id DESC FOR UPDATE OF x`.replace(/\s+/g, ' '),
+    chiLuotId ? [temId, chiLuotId] : [temId]);
+  const out = [];
+  const n = (v) => Number(v) || 0;
+  for (const r of rows) {
+    if (con <= 0) break;
+    const x = r.dat_o_tem_con ? 0 : Math.min(con, n(r.so_luong_dat));
+    if (x <= 0) continue;
+    con -= x;
+    const moi = { so_luong_kiem: n(r.so_luong_kiem), so_luong_dat: n(r.so_luong_dat) - x, so_luong_loi: n(r.so_luong_loi) + x };
+    // eslint-disable-next-line no-await-in-loop
+    await client.query(
+      `UPDATE kcs SET so_luong_dat = $2, so_luong_loi = $3, ket_qua = 'CO_LOI',
+              updated_by = $4, updated_date = CURRENT_TIMESTAMP WHERE id = $1`.replace(/\s+/g, ' '),
+      [r.id, moi.so_luong_dat, moi.so_luong_loi, actorId]);
+    // eslint-disable-next-line no-await-in-loop
+    await client.query(
+      `INSERT INTO audit_log (ten_bang, id_ban_ghi, hanh_dong, gia_tri_cu, gia_tri_moi, nguoi_thuc_hien_id, thoi_gian, created_by)
+       VALUES ('kcs', $1, 'OQC_TRA_VE_PLL', $2::jsonb, $3::jsonb, $4, CURRENT_TIMESTAMP, $4)`.replace(/\s+/g, ' '),
+      [String(r.id),
+        JSON.stringify({ so_luong_kiem: n(r.so_luong_kiem), so_luong_dat: n(r.so_luong_dat), so_luong_loi: n(r.so_luong_loi) }),
+        JSON.stringify({ ...moi, tem_id: temId, ma_tem: maTem, sang_hu: x, ly_do: lyDo || null }), actorId]);
+    out.push({ id: r.id, da_huy: false, ...moi, so_luong_chenh_lech: n(r.so_luong_chenh_lech), sang_hu: x });
   }
   return out;
 }
@@ -1052,14 +1112,31 @@ const OWNER_CHO_GIAO_SQL = (x) => `(SELECT ndo.ho_ten FROM nguoi_dung ndo WHERE 
 const LOI_CHO_GIAO_OQC_SQL = (x, truong) => `(SELECT a.gia_tri_moi->>'${truong}' FROM audit_log a
   WHERE a.ten_bang = 'oqc' AND a.id_ban_ghi = ${x}.id::text AND a.hanh_dong = 'LOI_CHO_GIAO_OQC'
   ORDER BY a.thoi_gian DESC LIMIT 1)`;
+// 02/12/2026 (chọn NHIỀU lỗi / tem): `loi` = 1 lỗi hoặc MẢNG lỗi ⇒ `gia_tri_moi` = { ds: [{ loai_loi_id, ma_loi, ten_loi }],
+//   loai_loi_id: lỗi đầu, ma_loi / ten_loi: NỐI ", " theo thứ tự chọn } — 2 trường nối giữ nguyên cách đọc của `LOI_CHO_GIAO_OQC_SQL`
+//   (Lịch sử · Đã hoàn thành · Excel QCO hiện "L01, L05" / "Tróc, Lem"), `ds` để tách từng lỗi khi cần.
 async function luuLoiChoGiaoOqc(client, oqcId, loi, actorId) {
-  if (!oqcId || !loi) return;
+  const ds = (Array.isArray(loi) ? loi : [loi]).filter(Boolean);
+  if (!oqcId || !ds.length) return;
+  const giaTri = {
+    loai_loi_id: String(ds[0].id),
+    ma_loi: ds.map((l) => l.ma_loi).join(', '),
+    ten_loi: ds.map((l) => l.ten_loi).join(', '),
+    ds: ds.map((l) => ({ loai_loi_id: String(l.id), ma_loi: l.ma_loi, ten_loi: l.ten_loi })),
+  };
   await client.query(
     `INSERT INTO audit_log (ten_bang, id_ban_ghi, hanh_dong, gia_tri_moi, nguoi_thuc_hien_id, thoi_gian, created_by)
-     VALUES ('oqc', $1, 'LOI_CHO_GIAO_OQC', jsonb_build_object('loai_loi_id', $2::text, 'ma_loi', $3::text, 'ten_loi', $4::text),
-             $5::uuid, CURRENT_TIMESTAMP, $5::uuid)`.replace(/\s+/g, ' '),
-    [String(oqcId), String(loi.id), loi.ma_loi, loi.ten_loi, actorId || null]
+     VALUES ('oqc', $1, 'LOI_CHO_GIAO_OQC', $2::jsonb, $3::uuid, CURRENT_TIMESTAMP, $3::uuid)`.replace(/\s+/g, ' '),
+    [String(oqcId), JSON.stringify(giaTri), actorId || null]
   );
+}
+// Nhiều lỗi ĐANG DÙNG theo đúng thứ tự `ids` (id sai dạng / không có / đã tắt ⇒ bị bỏ ⇒ bên gọi so số lượng để chặn).
+async function getLoaiLoiDangDungNhieu(ids) {
+  const hop = (ids || []).map(String).filter((id) => /^[0-9a-fA-F-]{36}$/.test(id));
+  if (!hop.length) return [];
+  const { rows } = await query('SELECT id, ma_loi, ten_loi FROM loai_loi WHERE id = ANY($1::uuid[]) AND dang_hoat_dong = true', [hop]);
+  const theoId = new Map(rows.map((r) => [String(r.id), r]));
+  return hop.map((id) => theoId.get(id)).filter(Boolean);
 }
 // 1 lỗi ĐANG DÙNG của danh mục (null nếu không có / đã tắt) — kiểm ô "Lỗi cho giao" của OQC.
 async function getLoaiLoiDangDung(id) {
@@ -1276,9 +1353,11 @@ async function inlineDoneByDate(date) {
 // `qc_tra_ve.loai` là VARCHAR tự do ⇒ thêm loại mới KHÔNG cần migration; chỉ cần khai cột đối tượng ở đây.
 // OQC_GIA_CONG gắn ở mức LỆNH (không phải tem) vì tem gia công bị HỦY khi trả về — cờ phải sống tiếp
 // trên lệnh để màn Kế hoạch > Gia công biết "đang chờ trả lại nhà gia công".
+// 'OQC_PLL' (02/12/2026) = OQC trả hàng đạt KCS (tem 15 / tem 17 giao trước) về PHÂN LOẠI LỖI — cờ trên TEM GỐC, tắt khi lưu
+//   phân loại lỗi của tem (`phanloailoi.service luu`). 'OQC' (→ KCS) chỉ còn cờ cũ trước ngày này — KCS vẫn đọc + tắt nó.
 const RETURN_COL = {
   READY: 'phan_in_id', RELEASE1: 'phan_in_id', TEST_RUN_KT: 'phan_in_id',
-  TEST_RUN: 'dot_vai_ve_id', OQC: 'tem_id', OQC_SUA: 'tem_id',
+  TEST_RUN: 'dot_vai_ve_id', OQC: 'tem_id', OQC_SUA: 'tem_id', OQC_PLL: 'tem_id',
   OQC_GIA_CONG: 'lenh_san_xuat_id',
   // Test Run trả về KẾ HOẠCH, GIỮ lệnh (07/10/2026, `utils/traVeKeHoach.js`) — cờ mức LỆNH.
   TEST_RUN_KH: 'lenh_san_xuat_id',
@@ -1345,6 +1424,7 @@ async function resolveReturnsMany(loai, ids) {
 //     · tem 15 nguồn KCS ⇒ 'OQC' · tem 15 nguồn SỬA (dữ liệu cũ) ⇒ 'OQC_SUA'
 //     · tem 17 giao trước (KCS một phần, `kcs_tach_id`) ⇒ 'OQC' của gốc · tem 17 sửa đạt ⇒ 'OQC_SUA' của gốc
 //       (tem 17 mang số ở `sl_kcs_dat` ⇒ dòng / lượt OQC của nó ghi nguồn 'KCS').
+//     · 02/12/2026: cờ 'OQC_PLL' (OQC trả về Phân loại lỗi — hàng đi tiếp Nhận sửa → Sửa → tem 17 sửa đạt) tính như 'OQC_SUA'.
 //   Người xác nhận lại = người ghi lượt KCS / Sửa gần nhất của gốc tới lúc cờ tắt. Best-effort (lỗi ⇒ không badge).
 async function xacNhanLaiSauTraVe(temIds) {
   if (!Array.isArray(temIds) || !temIds.length) return [];
@@ -1358,7 +1438,8 @@ async function xacNhanLaiSauTraVe(temIds) {
              max(COALESCE(q.updated_date, q.created_date)) AS tg_xac_nhan_lai,
              (array_agg(q.ly_do ORDER BY q.created_date DESC))[1] AS ly_do,
              (array_agg(nd.ho_ten ORDER BY q.created_date DESC))[1] AS nguoi_tra_ve
-        FROM r JOIN qc_tra_ve q ON q.tem_id = r.goc_id AND q.loai = r.loai AND q.da_xu_ly
+        FROM r JOIN qc_tra_ve q ON q.tem_id = r.goc_id AND q.da_xu_ly
+         AND (q.loai = r.loai OR (r.loai = 'OQC_SUA' AND q.loai = 'OQC_PLL'))
         LEFT JOIN nguoi_dung nd ON nd.id = q.created_by
        GROUP BY r.tem_id, r.goc_id, r.nguon, r.loai)
     SELECT q.tem_id, q.nguon, q.loai, q.so_lan, q.tg_tra_ve, q.tg_xac_nhan_lai, q.ly_do, q.nguoi_tra_ve,
@@ -1838,7 +1919,7 @@ module.exports = {
   conKcsSql,
   // Hành trình gia công (`orders.repository.giaCongHanhTrinhData`) đọc sổ cái tem bằng CHÍNH 2 biểu thức
   // này (alias `t.`) + luật bỏ lượt OQC đã hủy xác nhận — không viết lại công thức ở module khác.
-  CON_OQC, CON_GIAO, notCancelledQc, dieuChinhKcsSauTraVe, idMesKcsDaHuy, lanGuiKcsGanNhat,
+  CON_OQC, CON_GIAO, notCancelledQc, dieuChinhKcsSauTraVe, kcsDatSangHuSauTraVe, datKcsSangHu, idMesKcsDaHuy, lanGuiKcsGanNhat,
   // Tem 17 của lượt KCS một phần gửi SK6 khi in lần đầu (08/11/2026).
   khoaGuiErpKhiInTem17, temConSongCuaLuotKcs,
   // "Tem tồn từ KCS" ở màn Giao hàng (`delivery.repository.listTonKcs`, 14/10/2026) đọc chờ sửa bằng chính biểu thức này.
@@ -1857,7 +1938,7 @@ module.exports = {
   nextMaTem, createChildTem, insertTemSplit, getTemForSplit,
   insertKcs, insertSua, nextOqcRound, insertOqc,
   kcsHistoryByDate, suaHistoryByDate, oqcHistoryByDate,
-  temDoneByDate, inlineDoneByDate, setNguoiSua, luuNguoiKiemKcs, nguoiKiemCuaLuot, luuNguoiKiemOqc, luuLoiChoGiaoOqc, getLoaiLoiDangDung,
+  temDoneByDate, inlineDoneByDate, setNguoiSua, luuNguoiKiemKcs, nguoiKiemCuaLuot, luuNguoiKiemOqc, luuLoiChoGiaoOqc, getLoaiLoiDangDung, getLoaiLoiDangDungNhieu,
   listInlineCandidates, getPhieuRun, nextInlineRound, insertQcInline, insertQcInlineLoi, inlineHistoryByDate,
   listLoaiLoiActive, listLoaiLoiAll, insertLoaiLoi, updateLoaiLoi, setLoaiLoiActive,
   listGiaoDacBietActive, listGiaoDacBietAll, insertGiaoDacBiet, updateGiaoDacBiet, setGiaoDacBietActive,

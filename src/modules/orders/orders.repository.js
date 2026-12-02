@@ -1076,10 +1076,12 @@ async function searchDotVaiForCancel(q, stage = '') {
 // ⚠ `ke_hoach_tam` CỐ Ý GIỮ NGUYÊN: `listKeHoachTamRows` đã lọc `dv.trang_thai <> 'DA_HUY'` nên nó không
 // hiện ở đâu cả, mà giữ lại thì mở đợt ra là kế hoạch của người lập còn nguyên (xóa đi phải nhập lại).
 async function softDeleteDotVaiTx(client, dotVaiId, actorId) {
+  // "Đã release" = còn dòng `lenh_sx_dot_vai` CÓ SL ở lệnh chưa hủy — dòng về 0 (đợt đã rút khỏi lệnh: Sửa kế hoạch đợt = 0 / Quản trị
+  //   phần in "Rút đợt" / tách lệnh gộp — 02/12/2026) không tính.
   const { rows } = await client.query(
     `SELECT dv.id, dv.ma_dot_vai, dv.trang_thai, pin.ma_phan,
             EXISTS (SELECT 1 FROM lenh_sx_dot_vai lsd JOIN lenh_san_xuat ls ON ls.id=lsd.lenh_san_xuat_id
-                     WHERE lsd.dot_vai_ve_id=dv.id AND ls.trang_thai <> 'HUY') AS da_release
+                     WHERE lsd.dot_vai_ve_id=dv.id AND ls.trang_thai <> 'HUY' AND COALESCE(lsd.so_luong, 1) > 0) AS da_release
        FROM dot_vai_ve dv JOIN phan_in pin ON pin.id=dv.phan_in_id
       WHERE dv.id=$1`.replace(/\s+/g, ' '), [dotVaiId]);
   const dv = rows[0];

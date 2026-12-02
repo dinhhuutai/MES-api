@@ -20,11 +20,19 @@ const { query } = require('../config/db');
 
 const xuLySql = (t = 't') => `(${t}.sl_sua_dat + ${t}.sl_sua_huy)`;
 
+// ── OQC TRẢ VỀ ⇒ PHÂN LOẠI LỖI (02/12/2026) ──
+// Tem có cờ `qc_tra_ve` 'OQC_PLL' CHƯA xử lý (OQC vừa trả phần đạt về thành hư, `quality.service returnOqcToKcs`) ⇒ phần hư
+//   chưa nằm trong phiếu phân loại (= hư hiện tại − `phan_loai_loi.sl_hu_luc_luu`; chưa có phiếu ⇒ cả phần hư) CHƯA được vào
+//   Chờ nhận sửa — phải phân loại lại trước. Lưu phân loại lỗi tắt cờ ⇒ về 0. Không cờ ⇒ 0 (luật cũ giữ nguyên).
+//   Chỉ trừ ở CHỜ NHẬN; phần đã nhận / đang sửa của tem không đổi.
+const coOqcPllSql = (t = 't') => `EXISTS (SELECT 1 FROM qc_tra_ve zq WHERE zq.tem_id = ${t}.id AND zq.loai = 'OQC_PLL' AND zq.da_xu_ly = false)`;
+const huChoPhanLoaiSql = (t = 't') => `(CASE WHEN ${coOqcPllSql(t)} THEN GREATEST((${t}.sl_kcs_sua + ${t}.sl_kcs_huy) - COALESCE((SELECT zpl3.sl_hu_luc_luu FROM phan_loai_loi zpl3 WHERE zpl3.tem_id = ${t}.id), 0), 0) ELSE 0 END)`;
+
 // ── Bản theo cờ `co` (đã có cột — lấy từ `await coNhanSua()`) ──
 const nhanCot = (t, co) => (co ? `${t}.sl_nhan_sua` : `${t}.sl_kcs_sua`);
 const daNhanSql = (t = 't', co = true) => `LEAST(GREATEST(${nhanCot(t, co)}, ${xuLySql(t)}), ${t}.sl_kcs_sua)`;
 const dangSuaSql = (t = 't', co = true) => `GREATEST(${daNhanSql(t, co)} - ${xuLySql(t)}, 0)`;
-const choNhanSql = (t = 't', co = true) => `GREATEST(${t}.sl_kcs_sua - ${daNhanSql(t, co)}, 0)`;
+const choNhanSql = (t = 't', co = true) => `GREATEST(${t}.sl_kcs_sua - ${huChoPhanLoaiSql(t)} - ${daNhanSql(t, co)}, 0)`;
 
 // ── Bản TĨNH (to_jsonb) cho câu không async ──
 const nhanJ = (t = 't') => `COALESCE((to_jsonb(${t})->>'sl_nhan_sua')::int, ${t}.sl_kcs_sua)`;
@@ -59,6 +67,6 @@ async function coNhanSua() {
 }
 
 module.exports = {
-  xuLySql, daNhanSql, dangSuaSql, choNhanSql, nhanJ, dangSuaJ, tgNhanJ,
+  xuLySql, daNhanSql, dangSuaSql, choNhanSql, nhanJ, dangSuaJ, tgNhanJ, coOqcPllSql, huChoPhanLoaiSql,
   vaoSuaDuocSql, mocVaoSuaSql, mocVaoLoSuaSql, coNhanSua,
 };

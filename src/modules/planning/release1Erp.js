@@ -97,7 +97,10 @@ const SQL_DONG = `
                          FROM hskt_phan_in hp JOIN ho_so_ky_thuat h ON h.id = hp.hskt_id AND h.dang_hoat_dong
                         WHERE hp.phan_in_id = pin.id AND hp.dang_hoat_dong LIMIT 1) hs ON TRUE
    WHERE ls.id = ANY($1::uuid[]) AND ls.trang_thai <> 'HUY' AND ls.giai_doan IS DISTINCT FROM 'EP_UI'
+     AND COALESCE(lsd.so_luong, ls.so_luong_release, 0) > 0
    ORDER BY array_position($1::uuid[], ls.id), pin.ma_phan, dv.ma_dot_vai`.replace(/\s+/g, ' ').trim();
+// ⚠ 02/12/2026: bỏ dòng đợt SL 0 (đợt đã rút khỏi lệnh — Sửa kế hoạch cho đợt = 0 / Tách lệnh gộp) — gửi lại kế hoạch là hủy lượt
+//   cũ bên ERP rồi gửi lượt mới, đợt 0 không còn thuộc kế hoạch.
 // ⚠ Mig 126: lệnh ÉP ỦI (phần in 2 công đoạn) KHÔNG gửi ERP Release 1 — ERP chưa phân biệt công đoạn, gửi là ERP nhận 2 lần
 //   release cho cùng đợt vải. Chờ ERP thêm tham số công đoạn rồi mới mở.
 

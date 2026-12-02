@@ -57,6 +57,7 @@ const HANH_DONG = {
   GOP_LENH_SX: ['SAN_XUAT', 'Gộp lệnh khác vào lệnh này (chạy chung)'], GOP_VAO_LENH: ['SAN_XUAT', 'Lệnh được gộp vào lệnh khác (chạy chung)'],
   TACH_LENH_NGC: ['SAN_XUAT', 'Tách lệnh theo nhà gia công'],
   TACH_LENH_GOP: ['KE_HOACH', 'Tách 1 lệnh ra khỏi lệnh gộp (chạy chung)', 't'],
+  HUY_KE_HOACH_GOP: ['KE_HOACH', 'Hủy kế hoạch đã gộp vào lệnh đang chạy (giữ sản xuất)', 'h'],
   HUY_LENH: ['KE_HOACH', 'Hủy lệnh sản xuất', 'h'], HUY_LAN_TEST: ['TEST_RUN', 'Hủy lần test', 'h'],
   TRA_VE_KY_THUAT_TEST_RUN: ['TRA_VE', 'Test Run trả về Kỹ thuật', 't'],
   TRA_VE_KY_THUAT_RELEASE_2: ['TRA_VE', 'Release 2 trả về Kỹ thuật', 't'],
@@ -84,6 +85,7 @@ const HANH_DONG = {
   MO_LAI_PHAN_LOAI_LOI: ['CHAT_LUONG', 'Mở lại phân loại lỗi'],
   TICH_GIAO: ['GIAO_HANG', 'Giao nhận tích tem'], BO_TICH_GIAO: ['GIAO_HANG', 'Bỏ tích tem giao', 'h'],
   OQC_TRA_VE_KCS: ['TRA_VE', 'OQC trả về — trừ lượt KCS', 't'], GUI_ERP_KHI_IN_TEM_17: ['ERP', 'Đã gửi SK6 khi in tem 17', 'a'],
+  OQC_TRA_VE_PLL: ['TRA_VE', 'OQC trả về Phân loại lỗi — lượt KCS chuyển đạt sang hư', 't'],
   IN_KHONG_DAT: ['TEST_RUN', 'Test Run: in không đạt — owner cho in'],
   // giao
   HUY_PHIEU_GIAO: ['GIAO_HANG', 'Hủy phiếu giao', 'h'], SUA_GIAO_HANG_TAI: ['GIAO_HANG', 'Sửa "Giao hàng tại"'],
@@ -109,7 +111,8 @@ const KENH_ERP = {
 const LOAI_TRA_VE = {
   READY: 'QC READY trả về Kỹ thuật', RELEASE1: 'Release 1 trả về Kỹ thuật', TEST_RUN: 'Test Run không đạt (đợt)',
   TEST_RUN_KT: 'Trả về Kỹ thuật (Test Run / Release 2)', TEST_RUN_KH: 'Test Run trả về Kế hoạch', OQC: 'OQC trả về KCS',
-  OQC_SUA: 'OQC trả về Sửa', OQC_GIA_CONG: 'OQC hàng gia công trả về Kế hoạch', TRA_VE_GN: 'Trả về Giao nhận',
+  OQC_SUA: 'OQC trả về Sửa', OQC_PLL: 'OQC trả về Phân loại lỗi', OQC_GIA_CONG: 'OQC hàng gia công trả về Kế hoạch',
+  TRA_VE_GN: 'Trả về Giao nhận',
 };
 const KQ_TEST = { DAT: 'Đạt', CO_LOI: 'Có lỗi (không đạt)', KHONG_DAT_CHO_IN: 'In không đạt — owner cho in', HUY: 'Lượt test đã hủy' };
 

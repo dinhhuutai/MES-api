@@ -467,6 +467,21 @@ async function toanCanh(phanInId) {
   return { lenh, phieu, tem, kcs, sua, oqc, pll, giao, test, ke_hoach_tam: keHoachTam };
 }
 
+// Dòng đợt CÒN SL của các lệnh (02/12/2026 — khối lệnh Quản trị phần in: rút 1 đợt khỏi lệnh đang chạy).
+async function dotCuaLenh(lenhIds) {
+  if (!lenhIds || !lenhIds.length) return [];
+  const { rows } = await query(
+    `SELECT lsd.lenh_san_xuat_id::text AS lenh_id, lsd.dot_vai_ve_id::text AS dot_vai_ve_id, dv.ma_dot_vai, dv.trang_thai,
+            pin.ma_phan, ldv.ma_loai AS ma_loai_dot_vai, COALESCE(lsd.so_luong, 0)::int AS so_luong
+       FROM lenh_sx_dot_vai lsd
+       JOIN dot_vai_ve dv ON dv.id = lsd.dot_vai_ve_id
+       JOIN phan_in pin ON pin.id = dv.phan_in_id
+       LEFT JOIN loai_dot_vai ldv ON ldv.id = dv.loai_dot_vai_id
+      WHERE lsd.lenh_san_xuat_id = ANY($1::uuid[]) AND COALESCE(lsd.so_luong, 0) > 0
+      ORDER BY pin.ma_phan, dv.created_date`.replace(/\s+/g, ' '), [lenhIds]);
+  return rows;
+}
+
 async function danhMucLoaiDotVai() {
   const { rows } = await query(
     'SELECT id, ma_loai, ten_loai FROM loai_dot_vai WHERE dang_hoat_dong ORDER BY ten_loai'
@@ -476,7 +491,7 @@ async function danhMucLoaiDotVai() {
 
 module.exports = {
   traCuu, getPhanIn, getReady, getDotVaiList, getDotVaiRaw,
-  updatePhanIn, updateDotVai, mucToiThieuDotVai, congDoanDangDungCuaDot, ghiAudit, danhMucLoaiDotVai, toanCanh,
+  updatePhanIn, updateDotVai, mucToiThieuDotVai, congDoanDangDungCuaDot, ghiAudit, danhMucLoaiDotVai, toanCanh, dotCuaLenh,
   lenhTheoCongDoan, keHoachTamTheoCongDoan, phanInCungHskt, datLuongPhanInTx, datCongDoanLenhTx, nhaTemCongDoanDauTx,
   doiKeHoachTamSangInTx, lenhEpDaDoiConSong,
   doiKeHoachTamGdTx, doiGdLenhTx, dotChoThemCongDoan,

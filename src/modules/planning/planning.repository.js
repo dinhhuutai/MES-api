@@ -2288,9 +2288,13 @@ async function setLenhTrangThai(client, lenhId, trangThai, actorId) {
 async function testRunHistoryByDate(lsIn) {
   const ls = LS.chuan(lsIn);
   const khop = `ls.ma_lenh_san_xuat ~* $1 OR ${LS.lenhKhop('ls.id', '$1')}`;
+  // `sl_test` (02/12/2026, người dùng: "thêm cột số lượng test run") = Σ SL các lần test (bỏ lượt HỦY) của lệnh TÍNH TỚI lượt xác
+  //   nhận đó (lần test ghi cùng lúc xác nhận — đo prod 10 ngày lệch 0 s ⇒ chừa 1 phút). Dòng "Không test run" ⇒ NULL.
   const sql = `
     SELECT l.tg_thuc_hien AS tg, nd.ho_ten AS nguoi, l.ly_do AS hanh_dong,
-           ls.ma_lenh_san_xuat AS doi_tuong, kq.gia_tri_text AS chi_tiet, ${LS.maPhanLenhSql('ls.id')} AS ma_phan
+           ls.ma_lenh_san_xuat AS doi_tuong, kq.gia_tri_text AS chi_tiet, ${LS.maPhanLenhSql('ls.id')} AS ma_phan,
+           (SELECT COALESCE(SUM(tr.so_luong), 0) FROM test_run tr WHERE tr.lenh_san_xuat_id = ls.id
+               AND tr.ket_qua IS DISTINCT FROM 'HUY' AND tr.created_date <= l.tg_thuc_hien + interval '1 minute')::int AS sl_test
     FROM lich_su_trang_thai l
     JOIN ket_qua_checkpoint kq ON kq.id = l.ket_qua_checkpoint_id
     JOIN checkpoint cp ON cp.id = kq.checkpoint_id
@@ -2306,7 +2310,7 @@ async function testRunHistoryByDate(lsIn) {
            NULLIF(concat_ws(' · ', 'Lý do: ' || NULLIF(a.gia_tri_moi->>'ly_do', ''),
              'Cộng vào lệnh đang chạy ' || NULLIF(a.gia_tri_moi->>'cong_vao_lenh', ''),
              CASE WHEN COALESCE(a.gia_tri_moi->>'cong_vao_lenh', '') = '' THEN 'Vào chờ sản xuất' END), '') AS chi_tiet,
-           ${LS.maPhanLenhSql('ls.id')} AS ma_phan
+           ${LS.maPhanLenhSql('ls.id')} AS ma_phan, NULL::int AS sl_test
       FROM audit_log a
       JOIN lenh_san_xuat ls ON ls.id = (CASE WHEN a.id_ban_ghi ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
                                             THEN a.id_ban_ghi::uuid END)
@@ -2375,11 +2379,18 @@ async function planDoneByDate(date, hanhDong) {
 }
 
 // Test Run CNSP / QA: lệnh được xác nhận (lich_su_trang_thai) trong ngày theo checkpoint.
-async function testDoneByDate(date, maCheckpoint) {
+// `lsIn` = ngày HOẶC { date, tim } (`utils/lichSuTim`, 02/12/2026 — người dùng: "nhập code phần ở Đã hoàn thành mà không chọn
+//   ngày thì không tìm được"): không ngày ⇒ tìm MỌI NGÀY theo mã lệnh / code phần / TDTHĐH (≤ 500 lượt mới nhất).
+// `sl_test` = Σ SL các lần test (bỏ lượt HỦY) của lệnh — cột "SL test run".
+async function testDoneByDate(lsIn, maCheckpoint) {
+  const ls = LS.chuan(lsIn);
+  const khop = `ls.ma_lenh_san_xuat ~* $1 OR ${LS.lenhKhop('ls.id', '$1')}`;
   const sql = `
     SELECT l.tg_thuc_hien AS tg, nd.ho_ten AS nguoi, ls.ma_lenh_san_xuat AS ma, ls.id AS lenh_id,
            ${SO_PHAN_IN_SQL},
-           ls.so_luong_release AS so_luong, cs.ten_chuyen, ${DONE_INFO}
+           ls.so_luong_release AS so_luong, cs.ten_chuyen, ${DONE_INFO},
+           (SELECT COALESCE(SUM(tr.so_luong), 0) FROM test_run tr
+             WHERE tr.lenh_san_xuat_id = ls.id AND tr.ket_qua IS DISTINCT FROM 'HUY')::int AS sl_test
     FROM lich_su_trang_thai l
     JOIN ket_qua_checkpoint kq ON kq.id = l.ket_qua_checkpoint_id
     JOIN checkpoint cp ON cp.id = kq.checkpoint_id
@@ -2388,9 +2399,9 @@ async function testDoneByDate(date, maCheckpoint) {
     LEFT JOIN nguoi_dung nd ON nd.id = l.nguoi_thuc_hien_id
     ${PHAN_INFO_LATERAL}
     WHERE cp.ma_checkpoint = $2
-      AND (l.tg_thuc_hien AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = $1::date
-    ORDER BY l.tg_thuc_hien DESC`;
-  const { rows } = await query(sql.replace(/\s+/g, ' ').trim(), [date, maCheckpoint]);
+      AND ${LS.ngayHoacTim(ls, 'l.tg_thuc_hien', '$1', khop)}
+    ORDER BY l.tg_thuc_hien DESC${LS.gioiHan(ls)}`;
+  const { rows } = await query(sql.replace(/\s+/g, ' ').trim(), [LS.giaTri(ls), maCheckpoint]);
   return rows;
 }
 
@@ -2627,6 +2638,57 @@ async function dongReleaseTheoLenh(ids) {
   return docDongRelease('ls.id = ANY($1::uuid[])', [ids], { tinhGiaiDoan: true });
 }
 
+// ─── HỦY KẾ HOẠCH ĐÃ GỘP, GIỮ SẢN XUẤT (02/12/2026 — `planning.service huyKeHoachGop`) ─────────────────────────────
+// Lần gộp MỚI NHẤT của lệnh `id` (`GOP_VAO_LENH`): { thoi_gian, vao_lenh_id } | null.
+async function gopMoiNhatTx(client, id) {
+  const { rows } = await client.query(
+    `SELECT a.thoi_gian, a.gia_tri_moi->>'vao_lenh_id' AS vao_lenh_id FROM audit_log a
+      WHERE a.ten_bang = 'lenh_san_xuat' AND a.id_ban_ghi = $1 AND a.hanh_dong = 'GOP_VAO_LENH'
+      ORDER BY a.thoi_gian DESC LIMIT 1`.replace(/\s+/g, ' '), [String(id)]);
+  return rows[0] || null;
+}
+// Khóa lệnh NGUỒN rồi đọc: kế hoạch của nó (ngày / giờ / chuyền / SL = Σ dòng đợt — lệnh HỦY vì gộp giữ nguyên dòng đợt), lần gộp
+//   mới nhất, và vết tách / hủy kế hoạch SAU lần gộp đó (`sau_gop`).
+async function docNguonGopTx(client, id) {
+  const { rows } = await client.query(
+    `SELECT ls.id::text AS id, ls.ma_lenh_san_xuat, ls.trang_thai, ls.ngay_ke_hoach, ls.tg_bd_kh, ls.tg_kt_kh,
+            (SELECT cs.ma_chuyen FROM chuyen_san_xuat cs WHERE cs.id = ls.chuyen_id) AS ma_chuyen,
+            COALESCE((SELECT SUM(COALESCE(x.so_luong,0)) FROM lenh_sx_dot_vai x WHERE x.lenh_san_xuat_id = ls.id),0)::int AS sl
+       FROM lenh_san_xuat ls WHERE ls.id = $1 FOR UPDATE OF ls`.replace(/\s+/g, ' '), [id]);
+  const s = rows[0];
+  if (!s) return null;
+  s.gop = await gopMoiNhatTx(client, id);
+  s.sau_gop = null;
+  if (s.gop) {
+    const { rows: sau } = await client.query(
+      `SELECT a.hanh_dong FROM audit_log a WHERE a.ten_bang = 'lenh_san_xuat' AND a.id_ban_ghi = $1
+          AND a.hanh_dong IN ('TACH_LENH_GOP', 'HUY_KE_HOACH_GOP') AND a.thoi_gian > $2
+        ORDER BY a.thoi_gian DESC LIMIT 1`.replace(/\s+/g, ' '), [String(id), s.gop.thoi_gian]);
+    s.sau_gop = sau[0] ? sau[0].hanh_dong : null;
+  }
+  return s;
+}
+// Đi theo chuỗi gộp từ `id` tới lệnh CÒN SỐNG (không HUY) — lệnh đang mang SL: { id, ma_lenh_san_xuat, trang_thai } | null.
+async function lenhSongTheoGopTx(client, id) {
+  let x = id ? String(id) : null;
+  for (let i = 0; i < 20 && x; i += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    const r = (await client.query('SELECT id::text AS id, ma_lenh_san_xuat, trang_thai FROM lenh_san_xuat WHERE id = $1', [x])).rows[0];
+    if (!r) return null;
+    if (r.trang_thai !== 'HUY') return r;
+    // eslint-disable-next-line no-await-in-loop
+    const g = await gopMoiNhatTx(client, x);
+    x = g ? g.vao_lenh_id : null;
+  }
+  return null;
+}
+async function ghiHuyKeHoachGopTx(client, id, cu, moi, actorId) {
+  await client.query(
+    `INSERT INTO audit_log (ten_bang, id_ban_ghi, hanh_dong, gia_tri_cu, gia_tri_moi, nguoi_thuc_hien_id, thoi_gian, created_by)
+     VALUES ('lenh_san_xuat', $1, 'HUY_KE_HOACH_GOP', $2::jsonb, $3::jsonb, $4, clock_timestamp(), $4)`.replace(/\s+/g, ' '),
+    [String(id), JSON.stringify(cu), JSON.stringify(moi), actorId]);
+}
+
 // Audit gộp lệnh + sửa kế hoạch của các lệnh `ids` (`planning/keHoachGoc.js`).
 async function auditGopLenh(ids, hanhDong) {
   if (!ids || !ids.length) return [];
@@ -2806,6 +2868,7 @@ module.exports = {
   // Mảnh SQL thông tin phần in đại diện của lệnh (alias `ls`) — dùng lại ở `production/theoDoiTo.js` (21/10/2026).
   PHAN_INFO_LATERAL,
   releaseListByDate, daInGiaoTheoPhanIn, lenhGopTheoNgay, dongReleaseTheoLenh, auditGopLenh, slLenhTheoId,
+  docNguonGopTx, lenhSongTheoGopTx, ghiHuyKeHoachGopTx,
   phanInIdByDotVai, dotVaiReleasedOne, auditTraVeKyThuat,
   listCaTuan, caModeMap, upsertCaTuan, caTuanCoLoaiChuyen, caTuanCoCaDem,
   listRelease1Candidates, phanInDangOGnTheoDot, release1HistoryByDate, nextMaLenh, nextMaLenhTx, createLenh,

@@ -17,6 +17,7 @@ const { timTem } = require('../../utils/temPrefix');
 const { dkTrang } = require('../../utils/phuongAnIn');
 // Dùng CHUNG biểu thức `con_kcs` với quality.repository (kẹp về 0 cho TEM CON — mig 091).
 const { conKcsSql } = require('./quality.repository');
+const { coOqcPllSql, huChoPhanLoaiSql } = require('../../utils/choSua');
 
 // Thông tin phần in / đơn hàng của 1 tem — cùng khuôn `TEM_INFO_LATERAL` của quality.repository.
 const INFO = `
@@ -50,6 +51,11 @@ const CHI_SO = `
 //     Tem KCS đạt hết (hư = 0) không có gì để phân loại ⇒ không hiện.
 //   · `tinhTrang`: '' tất cả · 'CHUA' chưa phân loại · 'DA' đã phân loại.
 // ⚠ Chỉ tem GỐC (`tem_goc_id IS NULL`) — tem 17 (sửa đạt) không mang SL hư.
+// ⚠ 02/12/2026 — OQC TRẢ VỀ ⇒ PHÂN LOẠI LỖI (`quality.service returnOqcToKcs`, cờ `qc_tra_ve` 'OQC_PLL' chưa xử lý = `otv.co`):
+//   tem có cờ là "CHƯA phân loại" kể cả đã có phiếu (phải phân loại lại phần OQC trả về), hiện ở MỌI ngày (khối "OQC trả về" trên
+//   đầu màn — ngày KCS của nó thường là ngày cũ) và đứng đầu danh sách. `co_phieu` = có phiếu (mở panel sửa phiếu, không tích
+//   nhiều tem được); `sl_cho_phan_loai` = phần hư chưa nằm trong phiếu (`utils/choSua.js huChoPhanLoaiSql`).
+const OTV_LAT = `CROSS JOIN LATERAL (SELECT ${coOqcPllSql('t')} AS co) otv`;
 async function listTheoNgay({ ngay = '', search = '', tinhTrang = '', page = 1, limit = 20 } = {}) {
   const dkPain = await dkTrang('SX_PHAN_LOAI_LOI', 'phieu', 't.phieu_san_xuat_id');
   const params = []; const conds = [dkPain, 'k.tg_kcs IS NOT NULL', 't.tem_goc_id IS NULL',
@@ -57,11 +63,12 @@ async function listTheoNgay({ ngay = '', search = '', tinhTrang = '', page = 1, 
   // Ô tìm là MÃ TEM (9–12 số — quét / gõ nhãn 15 · 16 · 17, 20/11/2026) ⇒ bỏ lọc ngày: tem nào cũng ra, không phải chọn đúng ngày KCS.
   if (ngay && !/^\d{9,12}$/.test(String(search || '').trim())) {
     params.push(ngay);
-    conds.push(`(k.tg_kcs AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = $${params.length}::date`);
+    conds.push(`((k.tg_kcs AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = $${params.length}::date OR otv.co)`);
   }
   // Điều kiện tình trạng CHỈ áp cho câu lấy dữ liệu; câu ĐẾM trả đủ 3 con số cho dải chip (đếm trên
   // CÙNG ngày + ô tìm nhưng KHÔNG áp chính chip — quy ước chung của `ChipTabs`).
-  const dkTinhTrang = tinhTrang === 'CHUA' ? ' AND pl.id IS NULL' : tinhTrang === 'DA' ? ' AND pl.id IS NOT NULL' : '';
+  const CHUA = '(pl.id IS NULL OR otv.co)';
+  const dkTinhTrang = tinhTrang === 'CHUA' ? ` AND ${CHUA}` : tinhTrang === 'DA' ? ` AND NOT ${CHUA}` : '';
   if (search) {
     params.push(mauTim(timTem(search)));
     const i = params.length;
@@ -79,7 +86,8 @@ async function listTheoNgay({ ngay = '', search = '', tinhTrang = '', page = 1, 
       FROM kcs kc WHERE kc.tem_id = t.id) k ON true`;
   const sql = `
     SELECT t.id, t.id AS tem_id, pl.id AS phieu_id, pl.ghi_chu, pl.created_date, nd.ho_ten AS nguoi,
-           k.tg_kcs, (pl.id IS NOT NULL) AS da_phan_loai,
+           k.tg_kcs, NOT ${CHUA} AS da_phan_loai, (pl.id IS NOT NULL) AS co_phieu, otv.co AS oqc_tra_ve,
+           ${huChoPhanLoaiSql('t')} AS sl_cho_phan_loai,
            (COALESCE(t.sl_sua_dat, 0) + COALESCE(t.sl_sua_huy, 0)) AS sl_da_xac_nhan_sua,
            t.ma_tem, ${CHI_SO},
            ls.ma_lenh_san_xuat, cs.ten_chuyen,
@@ -90,6 +98,7 @@ async function listTheoNgay({ ngay = '', search = '', tinhTrang = '', page = 1, 
               JOIN loai_loi ll ON ll.id = ct.loai_loi_id WHERE ct.phan_loai_loi_id = pl.id) AS cac_loi
     FROM tem t
     ${KCS_LAT}
+    ${OTV_LAT}
     LEFT JOIN phan_loai_loi pl ON pl.tem_id = t.id
     JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id
     JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
@@ -97,11 +106,12 @@ async function listTheoNgay({ ngay = '', search = '', tinhTrang = '', page = 1, 
     LEFT JOIN nguoi_dung nd ON nd.id = pl.created_by
     ${INFO}
     ${where}${dkTinhTrang}
-    ORDER BY (pl.id IS NOT NULL), k.tg_kcs DESC
+    ORDER BY otv.co DESC, (pl.id IS NOT NULL), k.tg_kcs DESC
     LIMIT $${params.length - 1} OFFSET $${params.length}`;
   const countSql = `
-    SELECT count(*)::int AS tat_ca, count(*) FILTER (WHERE pl.id IS NULL)::int AS chua, count(*) FILTER (WHERE pl.id IS NOT NULL)::int AS da FROM tem t
+    SELECT count(*)::int AS tat_ca, count(*) FILTER (WHERE ${CHUA})::int AS chua, count(*) FILTER (WHERE NOT ${CHUA})::int AS da FROM tem t
     ${KCS_LAT}
+    ${OTV_LAT}
     LEFT JOIN phan_loai_loi pl ON pl.tem_id = t.id
     JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id
     JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
@@ -130,6 +140,7 @@ async function timTemDePhanLoai(dsMa) {
        ORDER BY array_position($1::text[], t0.ma_tem) LIMIT 1
     )
     SELECT t.id AS tem_id, t.ma_tem, t.trang_thai, t.created_date AS tg_in, ${CHI_SO},
+           ${coOqcPllSql('t')} AS oqc_tra_ve, ${huChoPhanLoaiSql('t')} AS sl_cho_phan_loai,
            ls.ma_lenh_san_xuat, cs.ten_chuyen, ps.id AS phieu_id,
            info.ten_khach_hang, info.ma_don_hang, info.ma_hang, info.ma_phan,
            info.mau_vai, info.kich_vai, info.kich_phim, info.tinh_chat_in, info.han_giao_hang

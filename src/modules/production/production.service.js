@@ -100,7 +100,10 @@ async function getRun(lenhId) {
   // Vải HỦY đã ghi sổ của lệnh (28/11/2026, người dùng: "Chạy hoàn tất phải tính luôn SL hủy") — FE xét
   //   đã in + hủy ≥ 50% SL release. Sổ có dòng chênh lệch âm ⇒ cộng thẳng; bỏ dòng gắn tem đã HỦY (như `printed`).
   const printedHuy = Math.max(0, vaiHuy.reduce((s, v) => s + (v.loai === 'HUY' && v.tt_tem !== 'HUY' ? (Number(v.so_luong) || 0) : 0), 0));
-  return { lenh, phieu, tems, printed, printed_btp: printedBtp, printed_huy: printedHuy, ngung_list: ngungList, ngung_active: ngungActive,
+  // Số TỪNG PHẦN số lượng / bổ sung (02/12/2026 — Chạy hoàn tất từng phần, `finishRunPhan`). Lỗi đọc ⇒ null ⇒ FE giữ luật cả lệnh.
+  const phanSlBs = await repo.soPhanSlBs(lenhId).catch(() => null);
+  return { lenh, phieu, tems, printed, printed_btp: printedBtp, printed_huy: printedHuy, phan_sl_bs: phanSlBs,
+           ngung_list: ngungList, ngung_active: ngungActive,
            dot_vai: dotVai, vai_huy: vaiHuy, vai_cho_tem: vaiTrong(vaiCho) ? null : vaiCho,
            // Phân công đầu ca của chuyền CHỈ đè khi phiếu ĐANG CHẠY (lượt in kế tiếp sẽ áp nó). Phiếu đã xong ⇒ hiện đúng phân
            //   công THẬT của phiếu (đã dùng cho các tem đã in) — 24/11/2026.
@@ -1827,7 +1830,9 @@ async function temLogs(phieuId) {
   return repo.listTemLogByPhieu(phieuId);
 }
 
-async function finishRun(phieuId, actorId) {
+// `opts.phan` ('SL' | 'BS', 02/12/2026) = Chạy hoàn tất 1 PHẦN của lệnh lẫn số lượng + bổ sung — xem `finishRunPhan`.
+async function finishRun(phieuId, actorId, opts = {}) {
+  if (opts && opts.phan) return finishRunPhan(phieuId, opts.phan, actorId);
   const phieu = await repo.getPhieuById(phieuId);
   if (!phieu) throw new AppError('Phiếu sản xuất không tồn tại', { status: 404, errorCode: 'NOT_FOUND' });
   await repo.finishPhieu(phieuId, actorId);
@@ -1837,6 +1842,84 @@ async function finishRun(phieuId, actorId) {
     .catch((e) => console.error(`[production] ✗ Ghi vết Chạy hoàn tất phiếu ${phieuId}: ${e.message}`));
   const epUi = await sauChayHoanTat(phieu.lenh_san_xuat_id, actorId);
   return { ...(await getRun(phieu.lenh_san_xuat_id)), ep_ui_activated: epUi ? epUi.ma_lenh_san_xuat : null };
+}
+
+// ─── CHẠY HOÀN TẤT TỪNG PHẦN — lệnh lẫn SỐ LƯỢNG + BỔ SUNG (02/12/2026) ─────────────────────────────────────────────
+// Người dùng: "in bổ sung xong mà không hoàn tất được vì bị số lượng ảnh hưởng — tách ra cho chạy hoàn tất không bị ảnh hưởng bởi
+//   số lượng hoặc bổ sung khác" (ca LSX11375: SL 1.200 chưa in + BS 42 đã in ⇒ cả lệnh 42 / 1.242 < 50%). Lệnh vẫn 1 lệnh 1 phiếu
+//   (26/11 người dùng chốt "1 lệnh, 2 dòng làm riêng"); mỗi phần hoàn tất RIÊNG theo số CỦA PHẦN (`repo.soPhanSlBs`):
+//   · Ngưỡng = đã in + vải hủy của phần ≥ 50% SL release của phần (cùng ngưỡng nút cả lệnh — FE `RunPanel minFinish`).
+//   · Phần kia CHƯA hoàn tất ⇒ chỉ ghi vết `lenh_san_xuat` · HOAN_TAT_PHAN: phiếu vẫn ĐANG CHẠY cho phần kia, dòng của phần này
+//     rời bảng Đang chạy (`monitorRunning.phan_hoan_tat`). Phần kia ĐÃ hoàn tất ⇒ Chạy hoàn tất cả phiếu như nút thường.
+//   · Đọc lại + kiểm TRONG transaction sau khi khóa lệnh (2 người bấm cùng lúc).
+const TEN_PHAN = { SL: 'số lượng', BS: 'bổ sung' };
+function chuanPhan(phan) {
+  const p = String(phan || '').trim().toUpperCase();
+  if (!TEN_PHAN[p]) throw new AppError('Phần phải là SL (số lượng) hoặc BS (bổ sung)', { status: 422, errorCode: 'PHAN_SAI' });
+  return p;
+}
+async function docPhanTx(client, phieuId) {
+  const phieu = (await client.query(
+    `SELECT ps.id, ps.trang_thai, ps.lenh_san_xuat_id, ls.ma_lenh_san_xuat FROM phieu_san_xuat ps
+       JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id WHERE ps.id = $1`.replace(/\s+/g, ' '), [phieuId])).rows[0];
+  if (!phieu) throw new AppError('Phiếu sản xuất không tồn tại', { status: 404, errorCode: 'NOT_FOUND' });
+  await client.query('SELECT 1 FROM lenh_san_xuat WHERE id = $1 FOR UPDATE', [phieu.lenh_san_xuat_id]);
+  const tt = (await client.query('SELECT trang_thai FROM phieu_san_xuat WHERE id = $1', [phieuId])).rows[0];
+  if (!tt || tt.trang_thai !== 'DANG_CHAY') {
+    throw new AppError('Phiếu không còn đang chạy — tải lại', { status: 409, errorCode: 'DA_DOI' });
+  }
+  const so = await repo.soPhanSlBs(phieu.lenh_san_xuat_id, client);
+  if (!so || !so.la_mix) {
+    throw new AppError('Lệnh không lẫn số lượng + bổ sung — dùng Chạy hoàn tất cả lệnh', { status: 409, errorCode: 'KHONG_LAN_SL_BS' });
+  }
+  return { phieu, so };
+}
+
+async function finishRunPhan(phieuId, phan, actorId) {
+  const p = chuanPhan(phan);
+  const khac = p === 'BS' ? 'SL' : 'BS';
+  let ctx = null;
+  await withTransaction(async (client) => {
+    const { phieu, so } = await docPhanTx(client, phieuId);
+    const x = so[p.toLowerCase()];
+    if (x.hoan_tat) {
+      throw new AppError(`Phần ${TEN_PHAN[p]} đã chạy hoàn tất rồi — tải lại`, { status: 409, errorCode: 'DA_HOAN_TAT_PHAN' });
+    }
+    const toiThieu = Math.ceil(x.release * 0.5);
+    if (x.da_in + x.huy < toiThieu) {
+      throw new AppError(`Phần ${TEN_PHAN[p]} cần đã in + vải hủy tối thiểu 50% SL release của phần (${toiThieu}) — mới ${x.da_in + x.huy}`,
+        { status: 422, errorCode: 'CHUA_DU_PHAN' });
+    }
+    await repo.ghiVetPhanTx(client, phieu.lenh_san_xuat_id, 'HOAN_TAT_PHAN', {
+      phan: p, phieu_id: phieuId, ma_lenh: phieu.ma_lenh_san_xuat, sl_release: x.release, da_in: x.da_in, vai_huy: x.huy,
+    }, actorId);
+    ctx = { lenhId: phieu.lenh_san_xuat_id, xongCa: so[khac.toLowerCase()].hoan_tat };
+  });
+  // Phần kia đã xong ⇒ hết việc trên phiếu ⇒ Chạy hoàn tất CẢ phiếu như nút thường (vết CHAY_HOAN_TAT + Lịch sử hoàn tất).
+  if (ctx.xongCa) return { ...(await finishRun(phieuId, actorId)), phan_vua_hoan_tat: p, hoan_tat_ca_phieu: true };
+  sockets.emit('production:updated', { lenhId: ctx.lenhId, action: 'finish-phan', phan: p });
+  sockets.emit('dashboard:refresh', {});
+  return { ...(await getRun(ctx.lenhId)), phan_vua_hoan_tat: p, hoan_tat_ca_phieu: false };
+}
+
+// Mở lại 1 phần đã hoàn tất (bấm nhầm) — phiếu phải còn đang chạy; lý do bắt buộc. Vết MO_LAI_HOAN_TAT_PHAN (dòng mới nhất thắng).
+async function moLaiPhanChay(phieuId, phan, lyDo, actorId) {
+  const p = chuanPhan(phan);
+  const ly = String(lyDo || '').trim();
+  if (!ly) throw new AppError('Nhập lý do mở lại phần', { status: 422, errorCode: 'NO_LY_DO' });
+  let lenhId = null;
+  await withTransaction(async (client) => {
+    const { phieu, so } = await docPhanTx(client, phieuId);
+    if (!so[p.toLowerCase()].hoan_tat) {
+      throw new AppError(`Phần ${TEN_PHAN[p]} chưa chạy hoàn tất — tải lại`, { status: 409, errorCode: 'CHUA_HOAN_TAT_PHAN' });
+    }
+    await repo.ghiVetPhanTx(client, phieu.lenh_san_xuat_id, 'MO_LAI_HOAN_TAT_PHAN',
+      { phan: p, phieu_id: phieuId, ma_lenh: phieu.ma_lenh_san_xuat, ly_do: ly }, actorId);
+    lenhId = phieu.lenh_san_xuat_id;
+  });
+  sockets.emit('production:updated', { lenhId, action: 'mo-lai-phan', phan: p });
+  sockets.emit('dashboard:refresh', {});
+  return getRun(lenhId);
 }
 
 // Việc SAU khi phiếu đã HOAN_TAT (dùng chung `finishRun` + `traVeKeHoachSx`): IN KIẾNG (điểm 16) — đợt vừa hoàn tất là
@@ -2056,7 +2139,8 @@ async function listTemDaIn(q, laGiaCong = false) {
 
 // KHÓA / MỞ KHÓA TAY THEO TỪNG TEM (18/11/2026, người dùng: "khóa theo từng tem, và mở khóa lại theo từng tem") — CHỈ ADMIN
 //   (controller kiểm `laAdmin`). Mỗi tem đổi trạng thái = 1 dòng `audit_log` `tem_khoa` · `KHOA_TEM` | `MO_KHOA_TEM`
-//   (dòng mới nhất là giá trị — `utils/khoaTem.js temDaKhoaSql`). Mở khóa giữ tới khi admin khóa lại. Tem gia công (13)
+//   (dòng mới nhất là giá trị — `utils/khoaTem.js temDaKhoaSql`). Mở khóa hiệu lực 1 ngày rồi tự khóa lại (02/12/2026) —
+//   tem đã tự khóa lại vẫn mang dòng MO_KHOA_TEM ⇒ bấm Mở khóa lần nữa ghi dòng mới (`da_khoa` lệch). Tem gia công (13)
 //   không thuộc luật khóa ⇒ 409. Tem đang đúng trạng thái muốn đặt ⇒ bỏ qua (không ghi dòng thừa).
 const KHOA_TOI_DA = 200;
 async function datKhoaTem({ temIds, khoa, lyDo } = {}, actorId) {
@@ -2461,7 +2545,7 @@ async function vuotSanXuat(phieuId, soLuong, actorId) {
 }
 
 module.exports = {
-  listCandidates, getRun, startProduction, startProductionBatch, startProductionSpecial, printTem, printTemBatch, reprintTem, temLabel, temLogs, finishRun, monitor, vuotSanXuat,
+  listCandidates, getRun, startProduction, startProductionBatch, startProductionSpecial, printTem, printTemBatch, reprintTem, temLabel, temLogs, finishRun, moLaiPhanChay, monitor, vuotSanXuat,
   getXePhoi, listTemChoPhoi, addToXe, adjustPhoi, listDrying, confirmDry, listKiemTruocKho, redry,
   stopLine, resumeLine, listNgungChoHuy, huyNgungChuyen, addVaiHuy, xemVaiTem, suaVaiTheoTem, suaTem, gopLenhCungPhan, tachLenhTheoNgc, dsGopCuaLenh, tachLenhGop, savePhanCong, suaPhanCongPhieuXong,
   dsLyDoNgung, taoLyDoNgung, suaLyDoNgung, doiTrangThaiLyDoNgung,

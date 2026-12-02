@@ -16,10 +16,14 @@
 //   phần của chính lệnh trước, thiếu mới trừ phần gộp vào sau cùng.
 // Tách 1 lệnh ra khỏi lệnh gộp (`production.tachLenhGop`, audit `TACH_LENH_GOP` trên cả đích `tach_lenh_id` lẫn nguồn
 //   `tu_lenh_id`) SAU lần gộp ⇒ cặp (đích, nguồn) đó không còn là phần chạy chung (gộp lại lần nữa sau đó thì tính lại).
+// HỦY KẾ HOẠCH GIỮ SẢN XUẤT (02/12/2026, người dùng: "vẫn giữ đợt sản xuất, chỉ hủy kế hoạch thôi" — ca SL-2610-001-A24-F05-C01:
+//   kế hoạch 3/12 + 4/12 bị gộp vào lệnh đang chạy LSX15276): audit `HUY_KE_HOACH_GOP` trên NGUỒN (`vao_lenh_id` = đích) sau lần
+//   gộp ⇒ cặp đó cũng thôi là phần riêng (như tách) — NHƯNG SL vẫn nằm trong lệnh đích ⇒ dồn vào phần của đích (`cacPhan`):
+//   ngày của nguồn hết dòng kế hoạch, lệnh đang chạy giữ nguyên SL. Gộp lại lần nữa sau đó thì tính lại.
 // ─────────────────────────────────────────────────────────────────────────────
 const repo = require('./planning.repository');
 
-const HD_GOP = ['GOP_LENH_SX', 'GOP_VAO_LENH', 'TACH_LENH_GOP'];
+const HD_GOP = ['GOP_LENH_SX', 'GOP_VAO_LENH', 'TACH_LENH_GOP', 'HUY_KE_HOACH_GOP'];
 const HD_DAT_LAI = ['REPLAN', 'QUAN_TRI_SUA_KE_HOACH'];
 const TOI_DA_VONG = 6;
 
@@ -37,13 +41,15 @@ function mocDatLai(auditDatLai) {
   return moc;
 }
 
-// Mốc tách mới nhất của từng cặp `<đích>|<nguồn>` (đọc từ dòng của đích lẫn dòng của nguồn).
+// Mốc tách mới nhất của từng cặp `<đích>|<nguồn>` (đọc từ dòng của đích lẫn dòng của nguồn). `HUY_KE_HOACH_GOP` (trên nguồn,
+//   `vao_lenh_id` = đích) cũng là 1 mốc "thôi là phần riêng" của cặp.
 function mocTach(auditGop) {
   const m = new Map();
-  auditGop.filter((a) => a.hanh_dong === 'TACH_LENH_GOP').forEach((a) => {
+  auditGop.filter((a) => a.hanh_dong === 'TACH_LENH_GOP' || a.hanh_dong === 'HUY_KE_HOACH_GOP').forEach((a) => {
     const v = a.gia_tri_moi || {};
     let cap = null;
-    if (v.tach_lenh_id) cap = `${a.lenh_id}|${v.tach_lenh_id}`;
+    if (a.hanh_dong === 'HUY_KE_HOACH_GOP') cap = v.vao_lenh_id ? `${v.vao_lenh_id}|${a.lenh_id}` : null;
+    else if (v.tach_lenh_id) cap = `${a.lenh_id}|${v.tach_lenh_id}`;
     else if (v.tu_lenh_id) cap = `${v.tu_lenh_id}|${a.lenh_id}`;
     if (cap) m.set(cap, Math.max(m.get(cap) || 0, tg(a.thoi_gian)));
   });
@@ -199,4 +205,56 @@ async function tachKeHoachGoc(rows, date, mode) {
   });
 }
 
-module.exports = { tachKeHoachGoc, cacPhan, nguonHieuLuc, mocDatLai };
+// CÂY GỘP của các lệnh SỐNG `gocIds` (02/12/2026 — Quản trị phần in "Tách kế hoạch đã gộp ra để hủy"): Map gốc → danh sách nguồn
+//   CÒN HIỆU LỰC (cùng luật `nguonHieuLuc` của Danh sách release — đã tách / đã hủy kế hoạch / kế hoạch đặt lại SL thì không còn),
+//   đi đệ quy cả gộp nhiều lớp. Mỗi nguồn: { id, ma_lenh, ngay_ke_hoach, sl (Σ dòng đợt của nguồn), la_la (không còn nguồn nào
+//   gộp vào nó), duong: [đích trực tiếp, …, gốc] } — SL của nguồn nằm trong dòng đợt của MỌI lệnh trên `duong`.
+async function cayGop(gocIds) {
+  const out = new Map();
+  const ds0 = [...new Set((gocIds || []).map(String))];
+  if (!ds0.length) return out;
+  const ho = new Set(ds0);
+  const daDoc = new Set();
+  const auditGop = [];
+  for (let vong = 0; vong < TOI_DA_VONG; vong += 1) {
+    const moi = [...ho].filter((x) => !daDoc.has(x));
+    if (!moi.length) break;
+    moi.forEach((x) => daDoc.add(x));
+    // eslint-disable-next-line no-await-in-loop
+    const ds = await repo.auditGopLenh(moi, HD_GOP);
+    auditGop.push(...ds);
+    ds.forEach((a) => {
+      if (a.hanh_dong === 'GOP_LENH_SX') ((a.gia_tri_moi || {}).tu_lenh_ids || []).forEach((s) => ho.add(String(s)));
+    });
+  }
+  if (!auditGop.length) return out;
+  const hoIds = [...ho];
+  const [auditDatLai, slRows] = await Promise.all([repo.auditGopLenh(hoIds, HD_DAT_LAI), repo.slLenhTheoId(hoIds)]);
+  const lenhTheoId = new Map(slRows.map((l) => [l.id, l]));
+  const vaoLenh = new Map();
+  auditGop.filter((a) => a.hanh_dong === 'GOP_VAO_LENH').forEach((a) => {
+    const v = a.gia_tri_moi || {};
+    if (v.vao_lenh_id) vaoLenh.set(a.lenh_id, String(v.vao_lenh_id));
+  });
+  const nguon = nguonHieuLuc(auditGop, auditDatLai, vaoLenh);
+  for (const goc of ds0) {
+    const ds = [];
+    const daQua = new Set([goc]);
+    const di = (id, duong) => {
+      (nguon.get(id) || []).slice().sort((a, b) => a.tg - b.tg).forEach((s) => {
+        if (daQua.has(s.id)) return;
+        daQua.add(s.id);
+        const l = lenhTheoId.get(s.id) || {};
+        const duongS = [id, ...duong];
+        ds.push({ id: s.id, ma_lenh: l.ma_lenh_san_xuat || '', ngay_ke_hoach: l.ngay_ke_hoach || null, sl: l.sl || 0,
+                  la_la: !(nguon.get(s.id) || []).length, duong: duongS, tg_gop: s.tg });
+        di(s.id, duongS);
+      });
+    };
+    di(goc, []);
+    if (ds.length) out.set(goc, ds);
+  }
+  return out;
+}
+
+module.exports = { tachKeHoachGoc, cacPhan, nguonHieuLuc, mocDatLai, cayGop };

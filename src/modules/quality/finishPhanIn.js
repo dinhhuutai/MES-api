@@ -16,7 +16,8 @@ const AppError = require('../../utils/AppError');
 const sockets = require('../../sockets');
 const { chuyenTemSql } = require('../../utils/temChuyen');
 const { nhoDoc } = require('../../utils/cacheDoc');
-const { vaoSuaDuocSql } = require('../../utils/choSua');
+// `coOqcPllSql` (02/12/2026): tem OQC trả về Phân loại lỗi chưa phân loại lại ⇒ cũng là "chưa phân loại".
+const { vaoSuaDuocSql, coOqcPllSql } = require('../../utils/choSua');
 const { sqlKhopMa } = require('../../utils/maPhanIn');
 const { AUDIT_FINISH, danhGiaFinish, ghiChuThieu } = require('../../utils/dieuKienFinish');
 const { soNgay } = require('../../utils/danhSachFinish');
@@ -81,7 +82,7 @@ async function sqlFinish(ung) {
     ag AS (
       SELECT t.phan_in_id, count(*)::int AS so_tem, sum(COALESCE(t.so_luong, 0))::int AS slin,
         sum(GREATEST(${conKcsSql('t.')}, 0))::int AS con_kcs,
-        count(*) FILTER (WHERE t.tem_goc_id IS NULL AND (t.sl_kcs_sua + t.sl_kcs_huy) > 0 AND NOT ${vaoSuaDuocSql('t')})::int AS chua_phan_loai,
+        count(*) FILTER (WHERE t.tem_goc_id IS NULL AND (t.sl_kcs_sua + t.sl_kcs_huy) > 0 AND (NOT ${vaoSuaDuocSql('t')} OR ${coOqcPllSql('t')}))::int AS chua_phan_loai,
         sum(GREATEST(t.sl_kcs_sua - t.sl_sua_dat - t.sl_sua_huy, 0))::int AS con_sua,
         sum(GREATEST(${CON_OQC}, 0))::int AS con_oqc,
         count(*) FILTER (WHERE COALESCE(t.sl_oqc_dat, 0) > 0 AND NOT t.da_tich_giao)::int AS chua_tich,

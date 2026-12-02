@@ -144,6 +144,73 @@ const slInBsSql = (coBs, dk) => (coBs
        WHERE ${dk} AND tb.trang_thai <> 'HUY' AND tb.tem_goc_id IS NULL)`
   : '0');
 
+// ─── CHẠY HOÀN TẤT TỪNG PHẦN — lệnh lẫn SỐ LƯỢNG + BỔ SUNG (02/12/2026) ─────────────────────────────────────────────
+// Người dùng: "in bổ sung xong rồi mà không xác nhận hoàn tất được — tách ra cho chạy hoàn tất mà không bị ảnh hưởng bởi số
+//   lượng hoặc bổ sung khác" (ca LSX11375 SL-2609-001-A02-F02-C05: đợt SO_LUONG 1.200 chưa in + đợt BO_SUNG 42 đã in, gộp lúc
+//   Xác nhận chạy). Mỗi phần ('SL' | 'BS') hoàn tất RIÊNG: vết `audit_log` `lenh_san_xuat` · `HOAN_TAT_PHAN` / `MO_LAI_HOAN_TAT_PHAN`
+//   (`gia_tri_moi.phan`). Phần ĐÃ hoàn tất ⟺ dòng MỚI NHẤT của phần đó là HOAN_TAT_PHAN và sau nó không có lượt Mở lại phiếu
+//   (`MO_LAI_LENH_SX` của bất kỳ phiếu nào của lệnh — mở lại phiếu đã hoàn tất = chạy tiếp cả lệnh). Alias lệnh `ls`; ra text[].
+const PHAN_HOAN_TAT_SQL = `(SELECT COALESCE(array_agg(x.phan ORDER BY x.phan), '{}'::text[]) FROM (
+    SELECT DISTINCT ON (a.gia_tri_moi->>'phan') a.gia_tri_moi->>'phan' AS phan, a.hanh_dong, a.thoi_gian
+      FROM audit_log a
+     WHERE a.ten_bang = 'lenh_san_xuat' AND a.id_ban_ghi = ls.id::text
+       AND a.hanh_dong IN ('HOAN_TAT_PHAN', 'MO_LAI_HOAN_TAT_PHAN')
+     ORDER BY a.gia_tri_moi->>'phan', a.thoi_gian DESC) x
+   WHERE x.hanh_dong = 'HOAN_TAT_PHAN'
+     AND NOT EXISTS (SELECT 1 FROM phieu_san_xuat p9
+                       JOIN audit_log m9 ON m9.ten_bang = 'phieu_san_xuat' AND m9.id_ban_ghi = p9.id::text AND m9.hanh_dong = 'MO_LAI_LENH_SX'
+                      WHERE p9.lenh_san_xuat_id = ls.id AND m9.thoi_gian > x.thoi_gian))`;
+
+// Số TỪNG PHẦN của 1 lệnh — MỌI phiếu chưa HỦY của lệnh (lệnh ngừng rồi chạy lại vẫn đủ số):
+//   · release: SL release cả lệnh / phần BS = Σ đợt mã loại `BO_SUNG` (kẹp ≤ cả lệnh) / phần SL = phần còn lại.
+//   · đã in: Σ SL tem chưa HỦY / phần BS = Σ SL bổ sung (công ty + khách) CỦA TEM (kẹp ≤ đã in) / phần SL = phần còn lại.
+//   · vải hủy: `vai_huy` loại HUY (bỏ dòng gắn tem đã HỦY — như `getRun.printed_huy`), chia theo LOẠI ĐỢT của dòng; dòng không
+//     gắn đợt ⇒ phần SL.
+//   `la_mix` = 1 phần in, có cả 2 phần ⇒ hoàn tất từng phần được. `client` (tùy chọn) = đọc TRONG transaction.
+async function soPhanSlBs(lenhId, client = null) {
+  const [coBs, coTem] = await Promise.all([temCoCotBoSung(), vaiHuyCoCotTem()]);
+  const PHIEU_LENH = "SELECT p.id FROM phieu_san_xuat p WHERE p.lenh_san_xuat_id = ls.id AND p.trang_thai <> 'HUY'";
+  const huy = (dk) => `GREATEST(0, (SELECT COALESCE(SUM(vh.so_luong), 0) FROM vai_huy vh
+      LEFT JOIN dot_vai_ve dvh ON dvh.id = vh.dot_vai_ve_id LEFT JOIN loai_dot_vai ldh ON ldh.id = dvh.loai_dot_vai_id
+      ${coTem ? 'LEFT JOIN tem tvh ON tvh.id = vh.tem_id' : ''}
+     WHERE vh.lenh_san_xuat_id = ls.id AND COALESCE(vh.loai, 'HUY') = 'HUY'
+       ${coTem ? "AND tvh.trang_thai IS DISTINCT FROM 'HUY'" : ''} AND ${dk}))::int`;
+  const { rows } = await (client || { query }).query(
+    `SELECT COALESCE(ls.so_luong_release, 0)::int AS release, ${SL_RELEASE_BS_LENH} AS release_bs,
+            (SELECT count(DISTINCT dvp.phan_in_id) FROM lenh_sx_dot_vai lsp JOIN dot_vai_ve dvp ON dvp.id = lsp.dot_vai_ve_id
+              WHERE lsp.lenh_san_xuat_id = ls.id)::int AS so_phan_in,
+            (SELECT COALESCE(SUM(t.so_luong), 0) FROM tem t
+              WHERE t.phieu_san_xuat_id IN (${PHIEU_LENH}) AND t.trang_thai <> 'HUY')::int AS da_in,
+            ${slInBsSql(coBs, `tb.phieu_san_xuat_id IN (${PHIEU_LENH})`)} AS da_in_bs,
+            ${huy("ldh.ma_loai = 'BO_SUNG'")} AS huy_bs,
+            ${huy("ldh.ma_loai IS DISTINCT FROM 'BO_SUNG'")} AS huy_sl,
+            ${PHAN_HOAN_TAT_SQL} AS hoan_tat
+       FROM lenh_san_xuat ls WHERE ls.id = $1`.replace(/\s+/g, ' '),
+    [lenhId]
+  );
+  const r = rows[0];
+  if (!r) return null;
+  const releaseBs = Math.min(r.release_bs, r.release);
+  const daInBs = Math.min(r.da_in_bs, r.da_in);
+  const hoanTat = Array.isArray(r.hoan_tat) ? r.hoan_tat : [];
+  return {
+    la_mix: r.so_phan_in <= 1 && releaseBs > 0 && releaseBs < r.release,
+    hoan_tat: hoanTat,
+    sl: { release: r.release - releaseBs, da_in: r.da_in - daInBs, huy: r.huy_sl, hoan_tat: hoanTat.includes('SL') },
+    bs: { release: releaseBs, da_in: daInBs, huy: r.huy_bs, hoan_tat: hoanTat.includes('BS') },
+  };
+}
+
+// Vết hoàn tất / mở lại 1 phần (`hanhDong` 'HOAN_TAT_PHAN' | 'MO_LAI_HOAN_TAT_PHAN') — `clock_timestamp()` để 2 lượt trong cùng
+//   transaction không trùng mốc (dòng mới nhất thắng).
+async function ghiVetPhanTx(client, lenhId, hanhDong, giaTri, actorId) {
+  await client.query(
+    `INSERT INTO audit_log (ten_bang, id_ban_ghi, hanh_dong, gia_tri_moi, nguoi_thuc_hien_id, thoi_gian, created_by)
+     VALUES ('lenh_san_xuat', $1, $2, $3::jsonb, $4, clock_timestamp(), $4)`.replace(/\s+/g, ' '),
+    [String(lenhId), hanhDong, JSON.stringify(giaTri), actorId]
+  );
+}
+
 async function listProductionCandidates({ search = '', offset = 0, limit = 20 }) {
   const tim = mauTim(search);
   const dkPain = await dkTrang('SX_CHO_CHAY', 'lenh', 'ls.id');
@@ -1254,7 +1321,8 @@ async function docDichTachGop(lenhId, client = null) {
 }
 
 // Lệnh nguồn CÒN ĐANG GỘP trong đích `dichId`: id nằm trong `GOP_LENH_SX.tu_lenh_ids` của đích, đang HUY, lần gộp MỚI
-//   NHẤT (`GOP_VAO_LENH`) trỏ về đích, chưa có `TACH_LENH_GOP` sau lần gộp đó. `cu_gop` = ảnh chụp nguồn lúc gộp
+//   NHẤT (`GOP_VAO_LENH`) trỏ về đích, chưa có `TACH_LENH_GOP` / `HUY_KE_HOACH_GOP` (kế hoạch đã hủy, giữ sản xuất —
+//   `planning.huyKeHoachGop`) sau lần gộp đó. `cu_gop` = ảnh chụp nguồn lúc gộp
 //   (`phieu_id` có ⇒ nguồn đang chạy, tem đã chuyển sang phiếu đích). `nguonId` lọc 1 lệnh; có `client` ⇒ khóa nguồn.
 async function nguonDangGop(dichId, { client = null, nguonId = null } = {}) {
   const sql = `SELECT s.id::text AS id, s.ma_lenh_san_xuat, s.trang_thai, s.ngay_ke_hoach, s.tg_bd_kh, s.tg_kt_kh,
@@ -1268,7 +1336,7 @@ async function nguonDangGop(dichId, { client = null, nguonId = null } = {}) {
                       WHERE a2.ten_bang = 'lenh_san_xuat' AND a2.id_ban_ghi = $1::text AND a2.hanh_dong = 'GOP_LENH_SX')
         AND s.trang_thai = 'HUY' AND g.gia_tri_moi->>'vao_lenh_id' = $1::text
         AND NOT EXISTS (SELECT 1 FROM audit_log t WHERE t.ten_bang = 'lenh_san_xuat' AND t.id_ban_ghi = s.id::text
-                         AND t.hanh_dong = 'TACH_LENH_GOP' AND t.thoi_gian > g.thoi_gian)
+                         AND t.hanh_dong IN ('TACH_LENH_GOP', 'HUY_KE_HOACH_GOP') AND t.thoi_gian > g.thoi_gian)
         AND ($2::uuid IS NULL OR s.id = $2::uuid)
       ORDER BY s.ngay_ke_hoach NULLS LAST, s.tg_bd_kh NULLS LAST, s.ma_lenh_san_xuat${client ? ' FOR UPDATE OF s' : ''}`.replace(/\s+/g, ' ');
   const { rows } = await (client || { query }).query(sql, [String(dichId), nguonId]);
@@ -2329,6 +2397,7 @@ async function monitorRunning() {
             ${slInBsSql(coBs, 'tb.phieu_san_xuat_id = ps.id')} AS printed_bs,
             ${coBs ? `(SELECT count(*) FROM tem tb WHERE tb.phieu_san_xuat_id = ps.id AND tb.trang_thai <> 'HUY'
                AND tb.tem_goc_id IS NULL AND COALESCE(tb.sl_bo_sung_cty, 0) + COALESCE(tb.sl_bo_sung_khach, 0) > 0)::int` : '0'} AS so_tem_bs,
+            ${PHAN_HOAN_TAT_SQL} AS phan_hoan_tat,
             EXISTS (SELECT 1 FROM ngung_chuyen n WHERE n.phieu_san_xuat_id=ps.id AND n.trang_thai='DANG_NGUNG') AS dang_ngung,
             (SELECT COALESCE(SUM(
                CASE WHEN n.trang_thai='DA_HOAT_DONG_LAI' THEN COALESCE(n.so_phut,0)
@@ -3129,7 +3198,7 @@ module.exports = {
   docDichTachGop, nguonDangGop, dongDotCacLenh, tachLenhGopTx,
   listReopenableTem, getTemForReopen, reopenTem, logTemReopen, dongGhiInTemCuoi, luotErpSauInCuaTem,
   listReopenCandidates, getPhieuFull, reopenPhieuTx, logReopenProduction, logPauseLenhChay,
-  listLichSuHoanTat, docMoLaiPhieuTx, logChayHoanTat,
+  listLichSuHoanTat, docMoLaiPhieuTx, logChayHoanTat, soPhanSlBs, ghiVetPhanTx,
   cancelPhieuStart, logUndoStart, logChayDacBiet,
   listTemLogByPhieu, nextReprint, logReprint,
   nextMaTem, nextMaTemNhieu, createTem, goiYTemMeta, logTemPrint, finishPhieu, docTraVeKeHoachTx, logTraVeKeHoachSx,

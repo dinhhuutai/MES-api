@@ -31,6 +31,8 @@ router.post('/:phanInId/bo-cong-doan', c.boCongDoan); // 11/11/2026 — bỏ cô
 router.post('/:phanInId/them-cong-doan', c.themCongDoan); // 19/11/2026 — thêm 1 công đoạn + đặt vào màn đích (body.xemTruoc)
 router.post('/:phanInId/them-dot-vai', c.themDotVai); // 19/11/2026 — ERP lỗi thiếu đợt: tạo đợt vải tay (mọi luồng) + đặt màn (body.xemTruoc)
 router.post('/:phanInId/lenh/:lenhId/lui-ve', c.luiVe);
+router.post('/:phanInId/lenh/:lenhId/rut-dot/:dotVaiId', c.rutDot); // 02/12/2026 — rút 1 đợt khỏi lệnh (đang chạy), body.huyDot
+router.post('/:phanInId/lenh/:lenhId/tach-gop/:nguonId', c.tachGop); // 02/12/2026 — tách 1 kế hoạch đã gộp ra để hủy
 router.post('/:phanInId/huy-le', c.huyLe);
 router.post('/:phanInId/phieu/:phieuId/phan-cong', c.luuPhanCong);
 // 26/10/2026: sửa kế hoạch lệnh (cả lệnh đã chạy) · sửa kế hoạch tạm của đợt chưa Ready.

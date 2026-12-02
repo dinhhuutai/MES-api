@@ -15,6 +15,7 @@ const AppError = require('../../utils/AppError');
 const { query, withTransaction } = require('../../config/db');
 const khoaErp = require('../../utils/khoaErp');
 const { LUONG_SX } = require('../../utils/luongSanXuat');
+const { cayGop } = require('../planning/keHoachGoc'); // cây kế hoạch đã gộp vào lệnh (tách ra để hủy — 02/12/2026)
 
 // ─────────────────────────────────────────────────────────────────────────────
 // QUẢN TRỊ PHẦN IN — một chỗ gỡ rối mọi thứ của 1 phần in.
@@ -49,6 +50,15 @@ async function chiTiet(phanInId) {
   const paEp = haiCd ? await L.paCongDoanEp(pin.tinh_chat_in).catch(() => null) : null;
   const dots = dotVai.map((d) => ({ ...d, cong_doan_dot: L.chuanCdDot(d.cong_doan_dot_dat),
     cong_doan_ten: tenCongDoanDot(L, luong, d.ma_loai_dot_vai, d.cong_doan_dot_dat, paEp) }));
+  // 02/12/2026 — khối lệnh: đợt còn SL trong từng lệnh (rút đợt) + cây kế hoạch đã gộp vào từng lệnh (tách ra để hủy).
+  //   Phụ — lỗi đọc thì khối lệnh chỉ thiếu 2 bảng này.
+  const lenhIds = (toanCanh.lenh || []).map((l) => l.id);
+  const [lenhDot, cay] = await Promise.all([
+    repo.dotCuaLenh(lenhIds).catch(() => []),
+    cayGop(lenhIds).catch(() => new Map()),
+  ]);
+  toanCanh.lenh_dot = lenhDot;
+  toanCanh.gop = Object.fromEntries([...cay.entries()]);
   return {
     phan_in: pin, ready, dot_vai: dots, loai_dot_vai: loaiDotVai, toan_canh: toanCanh, khoa_erp: khoa, dich_lui: DICH_LUI, luong_sx: LUONG_SX,
     cong_doan_dot_chon: haiCd ? luaChonCongDoan(L, luong, paEp).map((c) => ({ id: c.ma, ten: c.ten })) : [],
@@ -1271,6 +1281,141 @@ async function huyLe(phanInId, { loai, id, lyDo } = {}, actorId) {
   return { loai, id, ket_qua: kq || null };
 }
 
+// ═════════════════════════════════════════════════════════════════════════════
+// RÚT ĐỢT / TÁCH KẾ HOẠCH ĐÃ GỘP KHỎI LỆNH ĐANG CHẠY ĐỂ HỦY (02/12/2026, người dùng: "đã xác nhận chạy hoặc đang chạy thì cho admin
+// hủy đợt vải hoặc lệnh sản xuất từ Release 1; nhiều đợt vải gộp vào hay nhiều lệnh sản xuất thì cho tách ra để hủy luôn — làm trong
+// Quản trị phần in"). Cả lệnh về Release 1 đã có sẵn ở "Lùi về trạm → Release 1" (`luiVe`). Hai thao tác dưới chỉ rút MỘT PHẦN, lệnh
+// vẫn chạy tiếp với phần còn lại (tem giữ nguyên — SL release mới không được thấp hơn SL đã in, `planningRepo.updateReleaseTx`):
+//   · `rutDot`  — 1 đợt vải khỏi lệnh (dòng `lenh_sx_dot_vai` về 0 ở lại — không có quyền DELETE) ⇒ đợt có lại "còn release" ở
+//                 Release 1; `huyDot` ⇒ hủy luôn đợt vải (`orders.softDeleteDotVai`, chặn nếu đợt còn ở lệnh khác).
+//   · `tachGop` — 1 kế hoạch (lệnh) đã bị gộp vào lệnh đang chạy (cả gộp nhiều lớp — `keHoachGoc.cayGop`): trừ SL của nó khỏi dòng
+//                 đợt của MỌI lệnh trên chuỗi gộp tới lệnh sống, ghi `TACH_LENH_GOP` (huy_luon) trên cặp (đích, nguồn) ⇒ Danh sách
+//                 release hết dòng kế hoạch đó, đợt có lại "còn release" ở Release 1. Lệnh nguồn vẫn HỦY. Chỉ nguồn LÁ (không còn kế
+//                 hoạch nào gộp vào nó) — nguồn trung gian phải tách lá trước.
+//   Lưu xong báo ERP kế hoạch mới của lệnh đang chạy (`release1Erp` REPLAN — hủy lượt cũ rồi gửi lượt mới).
+// ═════════════════════════════════════════════════════════════════════════════
+async function lenhCuaPhanIn(phanInId, lenhId) {
+  const tc = await repo.toanCanh(phanInId);
+  const l = (tc.lenh || []).find((x) => x.id === lenhId);
+  if (!l) throw new AppError('Lệnh không thuộc phần in này (hoặc đã hủy)', { status: 404, errorCode: 'NOT_FOUND' });
+  return l;
+}
+const SL_IN_LENH_SQL = `SELECT COALESCE(SUM(t.so_luong), 0)::int AS v FROM phieu_san_xuat ps JOIN tem t ON t.phieu_san_xuat_id = ps.id
+   WHERE ps.lenh_san_xuat_id = $1 AND ps.trang_thai <> 'HUY' AND t.trang_thai <> 'HUY'`.replace(/\s+/g, ' ');
+
+async function rutDot(phanInId, lenhId, dotVaiId, { lyDo, huyDot = false } = {}, actorId) {
+  const ly = String(lyDo || '').trim();
+  if (!ly) throw new AppError('Phải nhập lý do', { status: 422, errorCode: 'NO_LY_DO' });
+  const lenh = await lenhCuaPhanIn(phanInId, lenhId);
+  let kq = null;
+  await withTransaction(async (client) => {
+    await client.query('SELECT 1 FROM lenh_san_xuat WHERE id = $1 FOR UPDATE', [lenhId]);
+    const dong = (await client.query(
+      `SELECT lsd.dot_vai_ve_id::text AS dot_id, COALESCE(lsd.so_luong, 0)::int AS sl, dv.ma_dot_vai
+         FROM lenh_sx_dot_vai lsd JOIN dot_vai_ve dv ON dv.id = lsd.dot_vai_ve_id
+        WHERE lsd.lenh_san_xuat_id = $1`.replace(/\s+/g, ' '), [lenhId])).rows;
+    const d = dong.find((x) => x.dot_id === dotVaiId);
+    if (!d || d.sl <= 0) throw new AppError('Đợt vải không còn SL trong lệnh này — tải lại', { status: 409, errorCode: 'DA_DOI' });
+    const con = dong.filter((x) => x.dot_id !== dotVaiId).reduce((a, x) => a + x.sl, 0);
+    if (con <= 0) {
+      throw new AppError(`Đợt ${d.ma_dot_vai} là đợt duy nhất của lệnh ${lenh.ma_lenh_san_xuat} — muốn bỏ thì dùng "Lùi về trạm → Release 1" (hủy cả lệnh)`,
+        { status: 409, errorCode: 'CHI_CON_1_DOT' });
+    }
+    const slCu = dong.reduce((a, x) => a + x.sl, 0);
+    // Cùng hàm ghi SL release của Sửa / Lập lại kế hoạch: tự chặn SL mới < SL đã in (409 BELOW_PRINTED) + tính lại tổng lệnh.
+    const slMoi = await planningRepo.updateReleaseTx(client, lenhId, [{ dotVaiId, soLuong: 0 }], actorId);
+    await client.query(
+      `INSERT INTO audit_log (ten_bang, id_ban_ghi, hanh_dong, gia_tri_cu, gia_tri_moi, nguoi_thuc_hien_id, thoi_gian, created_by)
+       VALUES ('lenh_san_xuat', $1, 'QUAN_TRI_RUT_DOT', $2::jsonb, $3::jsonb, $4, clock_timestamp(), $4)`.replace(/\s+/g, ' '),
+      [lenhId, JSON.stringify({ so_luong_release: slCu, dot_vai_ve_id: dotVaiId, ma_dot_vai: d.ma_dot_vai, so_luong: d.sl }),
+        JSON.stringify({ so_luong_release: slMoi, ma_lenh: lenh.ma_lenh_san_xuat, phan_in_id: phanInId, huy_dot: !!huyDot, ly_do: ly }), actorId]);
+    kq = { lenh_id: lenhId, ma_lenh: lenh.ma_lenh_san_xuat, ma_dot_vai: d.ma_dot_vai, sl_rut: d.sl, sl_release_cu: slCu, sl_release_moi: slMoi };
+  });
+  let huy = null;
+  if (huyDot) {
+    huy = await ordersService.softDeleteDotVai([dotVaiId], LY(ly), actorId).catch((e) => ({ count: 0, loi: [{ ly_do: e.message }] }));
+  }
+  release1Erp.xepHang([lenhId], actorId, 'REPLAN');
+  sockets.emit('production:updated', { lenhId, action: 'quan-tri-rut-dot' });
+  sockets.emit('workflow:updated', { lenhId, stage: 'RELEASE_1' });
+  sockets.emit('dashboard:refresh', {});
+  return { ...kq, da_huy_dot: !!(huy && huy.count), huy_loi: huy && huy.loi && huy.loi[0] ? huy.loi[0].ly_do : null };
+}
+
+async function tachGop(phanInId, gocId, nguonId, { lyDo } = {}, actorId) {
+  const ly = String(lyDo || '').trim();
+  if (!ly) throw new AppError('Phải nhập lý do', { status: 422, errorCode: 'NO_LY_DO' });
+  const goc = await lenhCuaPhanIn(phanInId, gocId);
+  const cay = await cayGop([gocId]);
+  const n = (cay.get(gocId) || []).find((x) => x.id === nguonId);
+  if (!n) {
+    throw new AppError(`Kế hoạch này không còn nằm trong lệnh ${goc.ma_lenh_san_xuat} (đã tách / đã hủy kế hoạch / kế hoạch đã đặt lại SL) — tải lại`,
+      { status: 409, errorCode: 'KHONG_DANG_GOP' });
+  }
+  if (!n.la_la) {
+    throw new AppError(`Kế hoạch ${n.ma_lenh} còn kế hoạch khác gộp vào nó — tách các kế hoạch đó trước`, { status: 409, errorCode: 'CON_NGUON_CON' });
+  }
+  let kq = null;
+  await withTransaction(async (client) => {
+    // Khóa mọi lệnh trên chuỗi (theo id — cùng thứ tự mọi lượt, tránh khóa chéo).
+    const khoa = [...new Set([nguonId, ...n.duong])].sort();
+    await client.query('SELECT 1 FROM lenh_san_xuat WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [khoa]);
+    const tt = (await client.query('SELECT trang_thai FROM lenh_san_xuat WHERE id = $1', [gocId])).rows[0];
+    if (!tt || tt.trang_thai === 'HUY') throw new AppError('Lệnh đang chạy vừa bị hủy — tải lại', { status: 409, errorCode: 'DA_DOI' });
+    const dong = (await client.query(
+      'SELECT dot_vai_ve_id::text AS dot_id, COALESCE(so_luong, 0)::int AS sl FROM lenh_sx_dot_vai WHERE lenh_san_xuat_id = $1 AND COALESCE(so_luong, 0) > 0',
+      [nguonId])).rows;
+    if (!dong.length) throw new AppError(`Kế hoạch ${n.ma_lenh} không còn SL để tách`, { status: 409, errorCode: 'KHONG_CON_SL' });
+    const slTach = dong.reduce((a, x) => a + x.sl, 0);
+    const slCu = {};
+    for (const L of n.duong) {
+      // eslint-disable-next-line no-await-in-loop
+      slCu[L] = (await client.query('SELECT COALESCE(SUM(so_luong), 0)::int AS v FROM lenh_sx_dot_vai WHERE lenh_san_xuat_id = $1', [L])).rows[0].v;
+      for (const d of dong) {
+        // eslint-disable-next-line no-await-in-loop
+        const up = await client.query(
+          `UPDATE lenh_sx_dot_vai SET so_luong = COALESCE(so_luong, 0) - $3, updated_date = CURRENT_TIMESTAMP, updated_by = $4
+            WHERE lenh_san_xuat_id = $1 AND dot_vai_ve_id = $2 AND COALESCE(so_luong, 0) >= $3`.replace(/\s+/g, ' '),
+          [L, d.dot_id, d.sl, actorId]);
+        if (!up.rowCount) {
+          throw new AppError(`SL của lệnh trên chuỗi gộp đã bị sửa giảm sau khi gộp — không còn đủ phần của ${n.ma_lenh} để tách`,
+            { status: 409, errorCode: 'THIEU_SL_DICH' });
+        }
+      }
+      // eslint-disable-next-line no-await-in-loop
+      await client.query(
+        `UPDATE lenh_san_xuat SET so_luong_release = (SELECT COALESCE(SUM(so_luong), 0) FROM lenh_sx_dot_vai WHERE lenh_san_xuat_id = $1),
+                updated_date = CURRENT_TIMESTAMP, updated_by = $2 WHERE id = $1`.replace(/\s+/g, ' '), [L, actorId]);
+    }
+    const slGocMoi = slCu[gocId] - slTach;
+    const daIn = (await client.query(SL_IN_LENH_SQL, [gocId])).rows[0].v;
+    if (slGocMoi < daIn) {
+      throw new AppError(`Lệnh ${goc.ma_lenh_san_xuat} đã in ${daIn} — tách ${slTach} xong chỉ còn ${slGocMoi}, nhỏ hơn số đã in`,
+        { status: 409, errorCode: 'BELOW_PRINTED' });
+    }
+    if (slGocMoi <= 0) {
+      throw new AppError(`Tách xong lệnh ${goc.ma_lenh_san_xuat} còn 0 — dùng "Lùi về trạm → Release 1" để hủy cả lệnh`, { status: 409, errorCode: 'TONG_SL_0' });
+    }
+    const dich = n.duong[0];
+    const ghi = (id, cu, moi) => client.query(
+      `INSERT INTO audit_log (ten_bang, id_ban_ghi, hanh_dong, gia_tri_cu, gia_tri_moi, nguoi_thuc_hien_id, thoi_gian, created_by)
+       VALUES ('lenh_san_xuat', $1, 'TACH_LENH_GOP', $2::jsonb, $3::jsonb, $4, clock_timestamp(), $4)`.replace(/\s+/g, ' '),
+      [id, JSON.stringify(cu), JSON.stringify(moi), actorId]);
+    const chung = { huy_luon: true, ly_do: ly, nguon: 'QUAN_TRI_PHAN_IN', lenh_chay_id: gocId, lenh_chay: goc.ma_lenh_san_xuat };
+    await ghi(dich, { so_luong_release: slCu[dich] },
+      { ...chung, so_luong_release: slCu[dich] - slTach, tach_lenh_id: nguonId, tach_lenh: n.ma_lenh, so_luong_tach: slTach });
+    await ghi(nguonId, { trang_thai: 'HUY', so_luong_release: slTach },
+      { ...chung, trang_thai: 'HUY', so_luong_release: slTach, tu_lenh_id: dich, tg_gop: new Date(n.tg_gop).toISOString() });
+    kq = { goc: goc.ma_lenh_san_xuat, tach: n.ma_lenh, sl_tach: slTach, sl_release_cu: slCu[gocId], sl_release_moi: slGocMoi };
+  });
+  await repo.ghiAudit('phan_in', phanInId, 'QUAN_TRI_HUY_LE', {}, { loai: 'TACH_KE_HOACH_GOP', id: nguonId, lenh_chay_id: gocId, ly_do: ly }, actorId);
+  release1Erp.xepHang([gocId], actorId, 'REPLAN');
+  sockets.emit('production:updated', { lenhIds: [gocId, nguonId], action: 'quan-tri-tach-gop' });
+  sockets.emit('workflow:updated', { lenhId: nguonId, stage: 'RELEASE_1' });
+  sockets.emit('dashboard:refresh', {});
+  return kq;
+}
+
 // ─── PHÂN CÔNG của 1 phiếu (sửa / xóa) ───────────────────────────────────────
 // Phiếu ĐANG CHẠY ⇒ `production.savePhanCong` (luật phân công đầu ca theo chuyền: áp cả lệnh khác cùng chuyền trong ca);
 // phiếu đã xong ⇒ chỉ ghi phiếu đó (`suaPhanCongPhieuXong`). Xóa = gửi các ô rỗng.
@@ -1351,5 +1496,5 @@ async function moPhanIn(phanInId, actorId) {
 module.exports = {
   traCuu, chiTiet, suaPhanIn, suaDotVai, datGiaiDoan, huyDotVai, moDotVai, huyMucReady, DICH,
   datKhoaErp, datLuongSx, boCongDoan, themCongDoan, themDotVai, luiVe, dungBuocLui, huyLe, luuPhanCong, huyPhanIn, moPhanIn, DICH_LUI,
-  xemKeHoachLenh, suaKeHoachLenh, suaKeHoachTam,
+  xemKeHoachLenh, suaKeHoachLenh, suaKeHoachTam, rutDot, tachGop,
 };

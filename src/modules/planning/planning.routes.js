@@ -31,6 +31,7 @@ router.get('/release1/history', rbac('RELEASE1'), c.release1History);
 router.get('/release-list', rbac('RELEASE1'), c.releaseList);
 // Sửa kế hoạch 1 lệnh từ sidebar Danh sách release (28/10/2026) — đọc bằng `GET /replan/:lenhId` có sẵn.
 router.put('/release-list/lenh/:lenhId/ke-hoach', rbac('RELEASE1', 'RELEASE2'), c.releaseListSuaKeHoach);
+router.post('/release-list/lenh/:lenhId/huy-ke-hoach-gop', rbac('RELEASE1', 'RELEASE2'), c.releaseListHuyKeHoachGop);
 router.get('/release1/done', rbac('RELEASE1'), c.release1Done);
 router.get('/release1/sets', rbac('RELEASE1'), c.releaseSets);
 router.post('/release1/set/:setId', rbac('RELEASE1'), c.releaseSet);

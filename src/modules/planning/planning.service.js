@@ -1903,6 +1903,47 @@ async function huyKeHoachTam(id, { lyDo } = {}, actorId) {
   return { id, dot_vai_ve_id: kt.dot_vai_ve_id };
 }
 
+// ─── HỦY KẾ HOẠCH ĐÃ GỘP VÀO LỆNH ĐANG CHẠY, GIỮ SẢN XUẤT (02/12/2026) ─────────────────────────────────────────────
+// Người dùng: "phần in có lên kế hoạch cho 3, 4/12 rồi giờ muốn hủy không được vì nó đang chạy — vẫn giữ đợt sản xuất, chỉ hủy
+//   kế hoạch thôi" (ca SL-2610-001-A24-F05-C01: Xác nhận chạy 01/12 gộp kế hoạch 2/12 · 3/12 · 4/12 vào LSX15633 rồi vào lệnh đang
+//   chạy LSX15276). Lệnh nguồn đã HỦY vì gộp (SL của nó nằm trong lệnh đang chạy); Danh sách release vẫn hiện lại kế hoạch gốc của nó
+//   ở đúng ngày (`keHoachGoc.js`). Hủy ở đây = ghi audit `HUY_KE_HOACH_GOP` trên nguồn ⇒ ngày đó HẾT dòng kế hoạch, SL dồn vào
+//   phần kế hoạch của lệnh nó đã gộp vào; lệnh đang chạy, tem, SL release, ERP KHÔNG đổi gì (lúc gộp đã báo ERP hủy kế hoạch nguồn).
+//   Tách riêng (`production.tachLenhGop`) không còn liệt kê nguồn này. Lý do bắt buộc; kiểm trong transaction sau khi khóa nguồn.
+const RE_UUID_KH = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+async function huyKeHoachGop(lenhId, { lyDo } = {}, actorId) {
+  if (!RE_UUID_KH.test(String(lenhId || ''))) throw new AppError('Mã lệnh không hợp lệ', { status: 422, errorCode: 'VALIDATION' });
+  const ly = String(lyDo || '').trim();
+  if (!ly) throw new AppError('Nhập lý do hủy kế hoạch', { status: 422, errorCode: 'NO_REASON' });
+  const kq = await withTransaction(async (client) => {
+    const s = await repo.docNguonGopTx(client, lenhId);
+    if (!s) throw new AppError('Lệnh sản xuất không tồn tại', { status: 404, errorCode: 'NOT_FOUND' });
+    if (s.trang_thai !== 'HUY' || !s.gop || !s.gop.vao_lenh_id) {
+      throw new AppError(`Lệnh ${s.ma_lenh_san_xuat} không phải kế hoạch đã gộp vào lệnh khác — hủy lệnh như bình thường`,
+        { status: 409, errorCode: 'KHONG_PHAI_KH_GOP' });
+    }
+    if (s.sau_gop === 'HUY_KE_HOACH_GOP') {
+      throw new AppError(`Kế hoạch của ${s.ma_lenh_san_xuat} đã hủy rồi — tải lại`, { status: 409, errorCode: 'DA_HUY_KE_HOACH' });
+    }
+    if (s.sau_gop === 'TACH_LENH_GOP') {
+      throw new AppError(`${s.ma_lenh_san_xuat} đã tách ra khỏi lệnh gộp — hủy lệnh đó như bình thường`, { status: 409, errorCode: 'DA_TACH' });
+    }
+    const chay = await repo.lenhSongTheoGopTx(client, s.gop.vao_lenh_id);
+    if (!chay) {
+      throw new AppError(`Lệnh nhận gộp của ${s.ma_lenh_san_xuat} đã hủy — không còn lệnh nào đang giữ SL này`, { status: 409, errorCode: 'KHONG_CON_LENH_CHAY' });
+    }
+    const dich =(await client.query('SELECT ma_lenh_san_xuat FROM lenh_san_xuat WHERE id = $1', [s.gop.vao_lenh_id])).rows[0];
+    await repo.ghiHuyKeHoachGopTx(client, s.id,
+      { ngay_ke_hoach: toDateStr(s.ngay_ke_hoach), gio_bd: gioCua(s.tg_bd_kh), gio_kt: gioCua(s.tg_kt_kh), ma_chuyen: s.ma_chuyen, so_luong: s.sl },
+      { ma_lenh: s.ma_lenh_san_xuat, vao_lenh_id: s.gop.vao_lenh_id, vao_lenh: dich ? dich.ma_lenh_san_xuat : null,
+        lenh_chay_id: chay.id, lenh_chay: chay.ma_lenh_san_xuat, ly_do: ly }, actorId);
+    return { lenh_id: s.id, ma_lenh: s.ma_lenh_san_xuat, so_luong: s.sl, ngay_ke_hoach: toDateStr(s.ngay_ke_hoach),
+             lenh_chay: chay.ma_lenh_san_xuat };
+  });
+  sockets.emit('workflow:updated', { lenhId, huyKeHoachGop: true });
+  return kq;
+}
+
 // Lịch sử thao tác Kế hoạch tạm theo ngày (nguồn audit_log — dòng tạm đã bị xóa khi lên lệnh).
 const KHT_LABEL = {
   LUU_KE_HOACH_TAM: 'Lập kế hoạch tạm',
@@ -2392,7 +2433,9 @@ async function replan(lenhId, { chuyenId, ngayKeHoach, lyDo, tgBdKh, tgKtKh, slR
   // *Hệ thống > Cập nhật SL nhận vải / release*. Không gửi `slRelease` ⇒ giữ nguyên như cũ.
   // ⚠⚠ TRẦN TRÊN theo TỪNG ĐỢT VẢI: `so_luong_vai_ve` − SL các lệnh KHÁC đang giữ. 1 đợt vải release
   //   được thành nhiều lệnh nên không kiểm cái này là **release vượt số vải thực có**.
-  // ⚠ Chặn ≤ 0: lệnh release 0 mét là dữ liệu vô nghĩa (muốn bỏ hẳn thì dùng *Hủy lệnh sản xuất*).
+  // ⚠ 02/12/2026 (người dùng: "sửa kế hoạch trong Quản trị phần in cho đợt release số lượng = 0 không được"): TỪNG ĐỢT được = 0
+  //   (rút đợt đó khỏi lệnh — dòng `lenh_sx_dot_vai` về 0 ở lại, như Tách lệnh gộp; đợt có lại "còn release"), nhưng TỔNG cả lệnh
+  //   vẫn phải > 0 — lệnh release 0 là dữ liệu vô nghĩa, muốn bỏ hẳn thì dùng *Hủy lệnh sản xuất*.
   const dsDot = await repo.getReplanDotVai(lenhId);
   const items = [];
   if (slRelease && typeof slRelease === 'object') {
@@ -2400,8 +2443,8 @@ async function replan(lenhId, { chuyenId, ngayKeHoach, lyDo, tgBdKh, tgKtKh, slR
       const v = slRelease[d.dot_vai_id];
       if (v === undefined || v === null || v === '') continue;
       const n = Number(v);
-      if (!Number.isFinite(n) || !Number.isInteger(n) || n <= 0) {
-        throw new AppError(`SL release của đợt ${d.ma_dot_vai} phải là số nguyên lớn hơn 0`,
+      if (!Number.isFinite(n) || !Number.isInteger(n) || n < 0) {
+        throw new AppError(`SL release của đợt ${d.ma_dot_vai} phải là số nguyên ≥ 0`,
           { status: 422, errorCode: 'SL_KHONG_HOP_LE' });
       }
       if (n > d.toi_da) {
@@ -2410,6 +2453,14 @@ async function replan(lenhId, { chuyenId, ngayKeHoach, lyDo, tgBdKh, tgKtKh, slR
           { status: 422, errorCode: 'VUOT_SL_VAI' });
       }
       if (n !== d.so_luong) items.push({ dotVaiId: d.dot_vai_id, soLuong: n });
+    }
+    const tongMoi = dsDot.reduce((a, d) => {
+      const it = items.find((x) => x.dotVaiId === d.dot_vai_id);
+      return a + (it ? it.soLuong : d.so_luong);
+    }, 0);
+    if (items.length && tongMoi <= 0) {
+      throw new AppError('Tổng SL release của lệnh phải lớn hơn 0 — muốn bỏ cả lệnh thì dùng Hủy lệnh sản xuất',
+        { status: 422, errorCode: 'TONG_SL_0' });
     }
   }
   const slCu = dsDot.reduce((a, d) => a + d.so_luong, 0);
@@ -2582,6 +2633,7 @@ async function testRunHistory(date) {
     hanh_dong: r.hanh_dong || 'Xác nhận test',
     doi_tuong: r.doi_tuong || '', ma_phan: r.ma_phan || '',
     chi_tiet: r.chi_tiet || '',
+    sl_test: r.sl_test, // SL test run tính tới lượt này (02/12/2026) — HistoryPanel hiện cột khi có
   })));
 }
 
@@ -2802,7 +2854,7 @@ module.exports = {
   listReplanIds: (o) => repo.listReplanIds(o),
   listReplanMaQuet: (o) => repo.listReplanMaQuet(o),  listGiaCong, confirmGiaCongToOqc, giaCongHistory, listGiaCongTemCancelable, cancelGiaCongTem, traLaiNhaGiaCong,
   listKeHoachTam, keHoachTamSet, confirmKeHoachTam, updateKeHoachTam, deleteKeHoachTam, keHoachTamHistory, keHoachTamDone, keHoachTamTheoDoi,
-  listKeHoachTamHuy, huyKeHoachTam,
+  listKeHoachTamHuy, huyKeHoachTam, huyKeHoachGop,
   listCancelableLenh, rollbackLenh, testRunsChoHuy, listLanTestChoHuy, huyLanTest,
   release1Done, release2Done, replanDone, testCnspDone, testQaDone,
   releaseList,

@@ -32,11 +32,20 @@ const soNguyen = (v) => {
   return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : 0;
 };
 
+// OQC TRẢ VỀ ⇒ PHÂN LOẠI LỖI (02/12/2026): gắn lý do / người / giờ của cờ `qc_tra_ve` 'OQC_PLL' chưa xử lý vào dòng (`tra_ve`)
+//   ⇒ FE dựng khối "OQC trả về" trên đầu + badge. Cờ tắt khi lưu phân loại (`luu`).
+async function ganTraVe(ds) {
+  const ids = ds.filter((r) => r && r.oqc_tra_ve && r.tem_id).map((r) => r.tem_id);
+  if (!ids.length) return;
+  const rm = await qualityRepo.activeReturnsMap('OQC_PLL', ids);
+  ds.forEach((r) => { if (rm[r.tem_id]) r.tra_ve = rm[r.tem_id]; });
+}
+
 // + badge công đoạn của phần in 2 công đoạn dưới mã tem (30/11/2026, `ganCongDoan` — theo `tem_id` + `ma_phan`).
 async function danhSach(q) {
   const kq = await repo.listTheoNgay(q);
   const ds = Array.isArray(kq) ? kq : (kq && (kq.items || kq.rows));
-  if (Array.isArray(ds)) await ganCongDoan(ds);
+  if (Array.isArray(ds)) { await ganCongDoan(ds); await ganTraVe(ds); }
   return kq;
 }
 
@@ -50,12 +59,15 @@ async function traTem(code) {
   if (!tem) throw new AppError(`Không tìm thấy tem "${code}"`, { status: 404, errorCode: 'NOT_FOUND' });
   if (tem.trang_thai === 'HUY') throw new AppError(`Tem ${tem.ma_tem} đã bị HỦY`, { status: 409, errorCode: 'TEM_HUY' });
   const phieu = await repo.getPhieuTheoTem(tem.tem_id);
+  await ganTraVe([tem]);
   return { tem, phieu };
 }
 
-const chiTiet = async (temId) => ({
-  tem: await repo.timTemDePhanLoai(temId), phieu: await repo.getPhieuTheoTem(temId),
-});
+async function chiTiet(temId) {
+  const tem = await repo.timTemDePhanLoai(temId);
+  if (tem) await ganTraVe([tem]);
+  return { tem, phieu: await repo.getPhieuTheoTem(temId) };
+}
 
 // ─── LƯU PHIẾU ───────────────────────────────────────────────────────────────
 async function luu(temId, { dong = [], ghiChu = '' } = {}, actorId) {
@@ -116,6 +128,10 @@ async function luu(temId, { dong = [], ghiChu = '' } = {}, actorId) {
         actorId]
     );
   });
+  // Phân loại lại xong phần OQC trả về (02/12/2026) ⇒ tắt cờ 'OQC_PLL' ⇒ phần sửa vào Chờ nhận sửa (`utils/choSua.js`), tem rời
+  //   khối "OQC trả về". Σ phiếu = toàn bộ hư hiện tại (chặn `LECH_TONG` ở trên) ⇒ phần trả về chắc chắn đã nằm trong phiếu.
+  await qualityRepo.resolveReturns('OQC_PLL', temId);
+  sockets.emit('quality:updated', { temId, stage: 'PHAN_LOAI_LOI' });
 
   // ─── ĐẨY SANG ERP (API `ERP_GUI_PHAN_LOAI_LOI`, 04/09/2026) ────────────────
   // ⚠⚠ CỐ Ý KHÔNG `await`: phiếu đã ghi xong vào MES rồi, ERP chỉ là bên nhận tin. Timeout 10s × 3

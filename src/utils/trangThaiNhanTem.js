@@ -16,12 +16,14 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 const { query } = require('../config/db');
+const { huChoPhanLoaiSql } = require('./choSua');
 
 const COT = `t.id::text AS id, t.ma_tem, t.trang_thai, t.so_luong, t.sl_chenh_lech, t.sl_kcs_dat, t.sl_kcs_sua, t.sl_kcs_huy,
   t.sl_sua_dat, t.sl_sua_huy, t.sl_sua_tach, t.sl_oqc_dat, t.sl_oqc_dat_sua, t.sl_da_giao, t.sl_da_giao_sua,
   t.tem_goc_id::text AS tem_goc_id, to_jsonb(t)->>'sl_kcs_tach' AS sl_kcs_tach, to_jsonb(t)->>'sl_nhan_sua' AS sl_nhan_sua,
   to_jsonb(t)->>'kcs_tach_id' AS kcs_tach_id, COALESCE((to_jsonb(t)->>'cong_doan_dau')::boolean, false) AS cdd,
-  EXISTS (SELECT 1 FROM phan_loai_loi p WHERE p.tem_id = t.id) AS co_pll, EXISTS (SELECT 1 FROM sua s WHERE s.tem_id = t.id) AS co_sua`;
+  EXISTS (SELECT 1 FROM phan_loai_loi p WHERE p.tem_id = t.id) AS co_pll, EXISTS (SELECT 1 FROM sua s WHERE s.tem_id = t.id) AS co_sua,
+  ${huChoPhanLoaiSql('t')} AS hu_cho_pll`;
 const SQL = `SELECT ${COT}, false AS la_con FROM tem t WHERE t.id = ANY($1::uuid[])
   UNION ALL SELECT ${COT}, true AS la_con FROM tem t WHERE t.tem_goc_id = ANY($1::uuid[]) AND t.trang_thai <> 'HUY'`.replace(/\s+/g, ' ');
 
@@ -69,7 +71,10 @@ function nhanTemGoc(t, con) {
     } else {
       // Đã nhận hiệu lực = LEAST(GREATEST(sl_nhan_sua, đã xử lý), sl_kcs_sua); chưa mig 132 ⇒ coi như nhận hết.
       const nhan = t.sl_nhan_sua == null ? so(t.sl_kcs_sua) : Math.min(Math.max(so(t.sl_nhan_sua), xl), so(t.sl_kcs_sua));
-      muc(d16, 'Chờ nhận sửa', so(t.sl_kcs_sua) - nhan, 'warning');
+      // OQC trả về ⇒ phân loại lỗi lại (02/12/2026, `utils/choSua.js huChoPhanLoaiSql`): phần chưa phân loại chưa vào Chờ nhận.
+      const choPll = Math.min(so(t.hu_cho_pll), Math.max(so(t.sl_kcs_sua) - nhan, 0));
+      muc(d16, 'Chờ phân loại lỗi (OQC trả về)', choPll, 'warning');
+      muc(d16, 'Chờ nhận sửa', so(t.sl_kcs_sua) - nhan - choPll, 'warning');
       muc(d16, 'Đang sửa', nhan - xl, 'warning');
     }
     muc(d16, 'Sửa đạt', so(t.sl_sua_dat), 'success');
