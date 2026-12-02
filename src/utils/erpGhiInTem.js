@@ -26,7 +26,7 @@ const { ghiLog } = require('./erpApiLog');
 const { chuanMaChuyen } = require('./maChuyen');
 const { taoIdKetNoi } = require('./idKetNoi');
 const { ngayGioErp } = require('./erpNgayGio');
-const { boTraMaNhanVien } = require('./maNhanVien');
+const { boTraMaNhanVien, tachMsnv } = require('./maNhanVien');
 
 const { sleep, laTimeout, thoiGianCho, xepHang, ghiLanLoi } = require('./erpThuLai');
 
@@ -128,8 +128,8 @@ const chiLayTen = (v) => {
   const tu = String(v == null ? '' : v).trim().split(/\s+/).filter(Boolean);
   return tu.length ? tu.slice(-SO_TU_TEN).join(' ') : '';
 };
-// 1 người → mã số nhân viên; `traMa` vắng mặt hoặc không tra được ⇒ tên gọi.
-const maHoacTen = (v, traMa) => (traMa && traMa(v)) || chiLayTen(v);
+// 1 người → mã số nhân viên; `traMa` vắng mặt hoặc không tra được ⇒ tên gọi (bỏ đuôi " - MSNV" nếu có — 02/12/2026).
+const maHoacTen = (v, traMa) => (traMa && traMa(v)) || chiLayTen(tachMsnv(v).ten);
 
 // 2 trường NGƯỜI ở mức phiếu (danh sách thợ in xử lý riêng vì ngăn bằng dấu phẩy).
 const TRUONG_TEN = new Set(['Chuyentruong', 'Catruong']);

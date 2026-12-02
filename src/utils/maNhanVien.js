@@ -64,15 +64,25 @@ async function napBang() {
   return dangNap;
 }
 
+// "TÊN - MSNV" (02/12/2026, người dùng: ô phân công Sản xuất ghi "<tên> - <msnv>"): tách phần mã sau dấu gạch CUỐI.
+//   Không có dạng đó ⇒ { ten: nguyên chuỗi, ma: null }.
+function tachMsnv(s) {
+  const tho = String(s == null ? '' : s).trim();
+  const m = tho.match(/^(.*\S)\s+-\s+(\d{3,})$/); // MSNV toàn số (vd 011800635)
+  return m ? { ten: m[1].trim(), ma: m[2] } : { ten: tho, ma: null };
+}
+
 // Trả hàm tra đồng bộ `(họ tên) → mã số nhân viên | null` trên bảng vừa nạp.
+// Chuỗi "Tên - MSNV" mà MSNV là mã có thật ⇒ lấy THẲNG mã đó (đúng người kể cả khi trùng họ tên); không có thật ⇒ tra theo phần tên.
 async function boTraMaNhanVien() {
   const bang = await napBang();
   return (ten) => {
-    const ma = bang.get(chuanTen(ten));
+    const { ten: chiTen, ma: maGhi } = tachMsnv(ten);
+    if (maGhi && bang.maCo && bang.maCo.has(maGhi)) return maGhi;
+    const ma = bang.get(chuanTen(chiTen));
     if (ma) return ma;
-    const tho = String(ten == null ? '' : ten).trim();
-    return bang.maCo && bang.maCo.has(tho) ? tho : null;
+    return bang.maCo && bang.maCo.has(chiTen) ? chiTen : null;
   };
 }
 
-module.exports = { boTraMaNhanVien, dungBang, chuanTen, _xoaNho: () => { bangNho = null; napLuc = 0; } };
+module.exports = { boTraMaNhanVien, dungBang, chuanTen, tachMsnv, _xoaNho: () => { bangNho = null; napLuc = 0; } };
