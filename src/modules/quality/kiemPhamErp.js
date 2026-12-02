@@ -167,6 +167,18 @@ async function coDongLoi(kcsId) {
     "SELECT 1 FROM audit_log WHERE ten_bang = 'kcs' AND id_ban_ghi = $1 AND hanh_dong = $2 LIMIT 1", [String(kcsId), `${MA_API}_LOI`]);
   return rows.length > 0;
 }
+// Bản CÓ CHỜ (script `chuyenTraVeKcsSangPll`, 02/12/2026): gửi lại Sh6 số hiện tại của lượt cùng IDMES lần thành công trước;
+//   chưa từng thành công ⇒ gửi như lượt mới. Trả kết quả `guiKiemPham` (hoặc { ok:false, bo_qua } khi lượt hủy / không còn).
+async function guiLaiTheoLuot(kcsId, actorId) {
+  const k = await qaRepo().getCancelKcsRow(kcsId);
+  if (!k || k.da_huy) return { ok: false, bo_qua: true, ly_do: 'LUOT_HUY' };
+  const sl = { dat: k.so_luong_dat, hu: k.so_luong_loi, thieu: Math.max(0, -(Number(k.so_luong_chenh_lech) || 0)) };
+  const cu = await qaRepo().lanGuiKcsGanNhat(kcsId);
+  if (!cu) return guiKiemPham(k.id, k.tem_id, sl, actorId);
+  return guiKiemPham(k.id, k.tem_id, sl, actorId,
+    { guiLai: true, idMes: cu.idMes, ngayCt: ngayCtDaGui(cu.ngayCt), ngayCa: cu.ngayCa });
+}
+
 function guiLaiTheoLuotNgam(kcsId, actorId, viec, lan = -1) {
   const chay = async () => {
     const cu = await qaRepo().lanGuiKcsGanNhat(kcsId);
@@ -198,4 +210,4 @@ function guiNgam(kcsId, temId, sl, actorId) {
   });
 }
 
-module.exports = { guiKiemPham, guiNgam, guiLaiSauDieuChinhNgam, guiLaiNguoiKiemNgam, guiLaiSauMoLaiNgam, daGuiThanhCong, MA_API };
+module.exports = { guiKiemPham, guiNgam, guiLaiSauDieuChinhNgam, guiLaiNguoiKiemNgam, guiLaiSauMoLaiNgam, guiLaiTheoLuot, daGuiThanhCong, MA_API };
