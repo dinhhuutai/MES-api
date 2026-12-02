@@ -12,8 +12,8 @@ const { thamSoLichSu } = require('../../utils/lichSuTim');
 
 // Gom bộ lọc chung cho danh sách tem KCS/Sửa/OQC (có khoảng ngày ngayTu/ngayDen).
 const candFilters = (q) => {
-  const { search, khach, don, maHang, mauVai, kichVai, kichPhim, ngay, ngayTu, ngayDen } = q;
-  return { search: search || '', filters: { khach, don, maHang, mauVai, kichVai, kichPhim, ngay, ngayTu, ngayDen } };
+  const { search, khach, don, maHang, mauVai, kichVai, kichPhim, maChuyen, ngay, ngayTu, ngayDen } = q;
+  return { search: search || '', filters: { khach, don, maHang, mauVai, kichVai, kichPhim, maChuyen, ngay, ngayTu, ngayDen } };
 };
 
 // Danh sách KCS / Sửa / OQC dùng chung kết quả giữa mọi người xem (`utils/cacheDoc.js` — ghi là hết hiệu lực ngay).

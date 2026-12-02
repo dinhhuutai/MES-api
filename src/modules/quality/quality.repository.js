@@ -2,6 +2,7 @@
 
 const { query, withTransaction } = require('../../config/db');
 const { chuyenTemSql, coCotChuyenTem } = require('../../utils/temChuyen');
+const { chuanMaChuyen, chuanMaChuyenSql } = require('../../utils/maChuyen');
 // Hiển thị theo PHƯƠNG ÁN IN — cấu hình động từng trang (mig 067), mặc định BẬT HẾT = không lọc.
 const { dkTrang } = require('../../utils/phuongAnIn');
 const { lenhPhanInMatch } = require('../../utils/search');
@@ -135,6 +136,14 @@ async function listCandByCon(condExpr, { search = '', filters = {} } = {}, maTra
   addFilter(f.mauVai, 'info.mau_vai');
   addFilter(f.kichVai, 'info.kich_vai');
   addFilter(f.kichPhim, 'info.kich_phim');
+  // Lọc CHUYỀN THỰC TẾ của tem (02/12/2026, OQC — `cs` của TEM_CTX = `chuyenTemSql`: chuyền lúc in / sửa tem → phiếu → lệnh).
+  //   `maChuyen` = 1 hoặc nhiều mã cách dấu phẩy, so MÃ CHUẨN (`utils/maChuyen`) như dải "Theo dõi" — khớp BẰNG, không "chứa"
+  //   (M1 không ăn M10A).
+  const dsMaChuyen = String(f.maChuyen || '').split(',').map((s) => chuanMaChuyen(s)).filter(Boolean);
+  if (dsMaChuyen.length) {
+    params.push(dsMaChuyen);
+    conds.push(`${chuanMaChuyenSql('cs.ma_chuyen')} = ANY($${params.length}::text[])`);
+  }
   // Lọc theo NGÀY IN TEM (created_date, giờ VN) — hỗ trợ 1 ngày (ngay) hoặc KHOẢNG (ngayTu/ngayDen).
   if (f.ngay) {
     params.push(f.ngay);
