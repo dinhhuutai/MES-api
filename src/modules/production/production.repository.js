@@ -863,7 +863,7 @@ async function listReopenableTem({ search = '', offset = 0, limit = 50 }) {
 async function getTemForReopen(temId) {
   const { rows } = await query(
     `SELECT t.id, t.ma_tem, t.so_luong, t.trang_thai, t.tem_goc_id, t.phieu_san_xuat_id, t.updated_date,
-            COALESCE(t.btp_truoc, false) AS btp_truoc, ${temDaKhoaSql('t')} AS da_khoa,
+            COALESCE(t.btp_truoc, false) AS btp_truoc, ${temDaKhoaSql('t')} AS da_khoa, COALESCE(t.cong_doan_dau, false) AS cong_doan_dau,
             ps.lenh_san_xuat_id, ps.trang_thai AS phieu_trang_thai, ls.ma_lenh_san_xuat, ls.trang_thai AS lenh_trang_thai,
             COALESCE(t.sl_kcs_dat,0) + COALESCE(t.sl_kcs_sua,0) + COALESCE(t.sl_kcs_huy,0)
               + COALESCE(t.sl_oqc_dat,0) + COALESCE(t.sl_da_giao,0) AS so_da_kiem,
@@ -2556,9 +2556,8 @@ async function accumulateDryTime(client, temId) {
 //   mốc vào KCS của dải Theo dõi / SLA KCS (`siSoTram.MOC_VAO_TEM.KIEM`) — rơi vào tương lai). Ghi audit `XAC_NHAN_KHO`
 //   (giờ phơi dự kiến cũ) để tra ai xác nhận sớm.
 // Số phút CÒN LẠI tới giờ phơi xong dự kiến của phiên đang phơi (khóa phiên `FOR UPDATE`); ≤ 0 ⇒ đã tới giờ.
-// Trạng thái tem khi KHÔ: tem thường ⇒ `DA_KHO` (vào hàng đợi KCS). Nhánh `CHO_CD_SAU` ("chờ công đoạn sau", mig 126)
-//   chỉ còn cho tem cũ mang `cong_doan_dau` — từ 26/11/2026 in tem KHÔNG ghi cờ này nữa (tem in khô ⇒ KCS luôn, người
-//   dùng chốt); tem cũ nhả bằng `database/scripts/nha_tem_cong_doan_dau_kcs_2611.sql`.
+// Trạng thái tem khi KHÔ: tem công đoạn đầu (`cong_doan_dau`, mig 126 — 2 công đoạn chỉ kiểm ở công đoạn cuối, người dùng
+//   chốt lại 03/12/2026) ⇒ `CHO_CD_SAU` ("chờ công đoạn sau", không vào KCS); tem thường ⇒ `DA_KHO` (vào hàng đợi KCS).
 const TT_SAU_KHO = "CASE WHEN cong_doan_dau THEN 'CHO_CD_SAU' ELSE 'DA_KHO' END";
 
 async function phutKhoSomTx(client, temId) {
