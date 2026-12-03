@@ -32,7 +32,8 @@ const soNguyen = (v) => {
   return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : 0;
 };
 
-// OQC TRẢ VỀ ⇒ PHÂN LOẠI LỖI (02/12/2026): gắn lý do / người / giờ của cờ `qc_tra_ve` 'OQC_PLL' chưa xử lý vào dòng (`tra_ve`)
+// PHÂN LOẠI LẠI SAU OQC TRẢ VỀ (02/12/2026; từ 03/12 cờ chép từ lần OQC trả về KCS khi KCS kiểm lại ra hư — `recordKcs`): gắn lý do ·
+//   lỗi OQC (`checklist_list`) · người / giờ của cờ `qc_tra_ve` 'OQC_PLL' chưa xử lý vào dòng (`tra_ve`)
 //   ⇒ FE dựng khối "OQC trả về" trên đầu + badge. Cờ tắt khi lưu phân loại (`luu`).
 async function ganTraVe(ds) {
   const ids = ds.filter((r) => r && r.oqc_tra_ve && r.tem_id).map((r) => r.tem_id);

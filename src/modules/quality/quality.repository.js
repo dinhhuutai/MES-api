@@ -485,15 +485,15 @@ async function addGiaoLedger(client, temId, qty, actorId) {
   );
 }
 // OQC trả về KCS: đưa phần chờ OQC (đạt KCS — tem 15-) quay lại "chưa kiểm" (giảm sl_kcs_dat → tăng con_kcs).
-// (Luồng OQC trả về hiện đi PHÂN LOẠI LỖI — `datKcsSangHu`; hàm này còn cho hủy xác nhận / đường cũ.)
+// (03/12/2026: luồng OQC trả về KCS dùng LẠI hàm này — tem về màn KCS kiểm lại; `datKcsSangHu` chỉ còn cho dữ liệu 01–03/12.)
 async function reduceKcsDat(client, temId, qty, actorId) {
   await client.query(
     `UPDATE tem SET sl_kcs_dat = GREATEST(sl_kcs_dat-$2,0), updated_by=$3, updated_date=CURRENT_TIMESTAMP WHERE id=$1`,
     [temId, qty, actorId]
   );
 }
-// OQC TRẢ VỀ ⇒ PHÂN LOẠI LỖI (02/12/2026, người dùng: "OQC trả về KCS thì những tem đó đưa tới phân loại lỗi để phân loại lỗi
-//   lại, không phải tới KCS"): phần đạt KCS đang chờ OQC thành HƯ — `sl_kcs_dat −= n`, `sl_kcs_sua += n` (như KCS nhập hư: dồn
+// ⚠ KHÔNG CÒN DÙNG trong luồng trả về từ 03/12/2026 (người dùng đổi lại: OQC trả về ⇒ về KCS kiểm lại) — giữ cho tra cứu / hoàn tác
+//   dữ liệu 02–03/12. (Cũ) OQC TRẢ VỀ ⇒ PHÂN LOẠI LỖI (02/12/2026): phần đạt KCS đang chờ OQC thành HƯ — `sl_kcs_dat −= n`, `sl_kcs_sua += n` (như KCS nhập hư: dồn
 //   vào sửa, Phân loại lỗi chia lại sửa / hủy). Tổng đã kiểm giữ nguyên ⇒ `con_kcs` KHÔNG tăng (tem không về KCS). Trả số đã chuyển.
 async function datKcsSangHu(client, temId, qty, actorId) {
   const { rows } = await client.query(
@@ -570,7 +570,7 @@ async function dieuChinhKcsSauTraVe(client, temId, { dat = 0, hu = 0, maTem = nu
   return out;
 }
 
-// ─── OQC TRẢ VỀ ⇒ PHÂN LOẠI LỖI: LƯỢT KCS CŨ CHUYỂN ĐẠT → HƯ (02/12/2026) ──────────────────────────────
+// ─── (CŨ 02–03/12/2026, không còn gọi từ luồng trả về) OQC TRẢ VỀ ⇒ PHÂN LOẠI LỖI: LƯỢT KCS CŨ CHUYỂN ĐẠT → HƯ ───────────
 // Gương sổ cái `datKcsSangHu` trên chính các lượt KCS đã ghi phần đạt đó (mới nhất trước): `so_luong_dat −= x`,
 //   `so_luong_loi += x`, `so_luong_kiem` GIỮ NGUYÊN (lượt không bao giờ về 0 ⇒ không hủy lượt). Giữ bất biến "lượt KCS = sổ cái"
 //   để Hủy xác nhận KCS / Mở lại / Báo cáo kiểm hàng / ERP Sh6 vẫn đúng. Số cũ ở audit `kcs` · `OQC_TRA_VE_PLL` (`gia_tri_cu`).
@@ -1011,6 +1011,18 @@ async function suaHistoryByDate(lsIn) {
   return rows;
 }
 
+// DẤU "TEM CÓ TRẢ VỀ" TRÊN LƯỢT OQC (03/12/2026, người dùng: "ở OQC có đánh dấu tem này có trả về"): số lần OQC đã trả phần
+//   cùng nguồn của TEM GỐC về trạm trước TRƯỚC lượt này + lý do lần gần nhất. Nguồn theo dòng: tem 17 sửa đạt / nguồn SỬA ⇒ cờ
+//   'OQC_SUA' (về Sửa) · còn lại (tem 15 nguồn KCS · tem 17 giao trước) ⇒ 'OQC' (về KCS). 'OQC_PLL' KHÔNG đếm — từ 03/12 nó là
+//   cờ "KCS kiểm lại ra hư ⇒ phân loại lại" sinh từ chính lần trả về 'OQC' (đếm là đúp).
+const loaiTraVeDongOqc = (x, t) => `(CASE WHEN ${x}.nguon = 'SUA' OR ${laTemSuaSql(t)} THEN 'OQC_SUA' ELSE 'OQC' END)`;
+const TRA_VE_TRUOC_OQC_SQL = (x = 'x', t = 't') => `
+  (SELECT count(*)::int FROM qc_tra_ve qtv WHERE qtv.tem_id = COALESCE(${t}.tem_goc_id, ${t}.id)
+      AND qtv.loai = ${loaiTraVeDongOqc(x, t)} AND qtv.created_date < ${x}.created_date) AS so_lan_tra_ve,
+  (SELECT concat_ws(' — ', NULLIF(qtv.checklist_list, ''), qtv.ly_do) FROM qc_tra_ve qtv
+    WHERE qtv.tem_id = COALESCE(${t}.tem_goc_id, ${t}.id) AND qtv.loai = ${loaiTraVeDongOqc(x, t)}
+      AND qtv.created_date < ${x}.created_date ORDER BY qtv.created_date DESC LIMIT 1) AS ly_do_tra_ve`;
+
 async function oqcHistoryByDate(lsIn) {
   const ls = LS.chuan(lsIn);
   const { rows } = await query(
@@ -1018,6 +1030,7 @@ async function oqcHistoryByDate(lsIn) {
             x.so_luong_dat, x.so_luong_loi, x.so_luong_kiem, x.nguon, x.sl_qua_giao, t.ma_tem,
             ${NGUOI_KIEM_OQC_SQL('x')} AS nguoi_kiem, ${OWNER_CHO_GIAO_SQL('x')} AS owner_cho_giao, x.ly_do_cho_giao,
             ${LOI_CHO_GIAO_OQC_SQL('x', 'ma_loi')} AS ma_loi_cho_giao, ${LOI_CHO_GIAO_OQC_SQL('x', 'ten_loi')} AS ten_loi_cho_giao,
+            ${TRA_VE_TRUOC_OQC_SQL('x', 't')},
             ${LS.maPhanTemSql('t')} AS ma_phan
      FROM oqc x JOIN tem t ON t.id = x.tem_id
      LEFT JOIN nguoi_dung nd ON nd.id = x.created_by
@@ -1238,6 +1251,7 @@ async function cotOqcThem() {
            x.lan_kiem_cua_phan, x.so_luong_dat AS sl_mau_dat,
            ${NGUOI_KIEM_OQC_SQL('x')} AS nguoi_kiem, ${OWNER_CHO_GIAO_SQL('x')} AS owner_cho_giao, x.ly_do_cho_giao,
            ${LOI_CHO_GIAO_OQC_SQL('x', 'ma_loi')} AS ma_loi_cho_giao, ${LOI_CHO_GIAO_OQC_SQL('x', 'ten_loi')} AS ten_loi_cho_giao,
+           ${TRA_VE_TRUOC_OQC_SQL('x', 't')},
            (SELECT COALESCE(a.gia_tri_moi->>'id_mes', a.gia_tri_moi->'gui'->>'IDMES') FROM audit_log a
              WHERE a.ten_bang = 'oqc' AND a.id_ban_ghi = x.id::text AND a.hanh_dong = 'ERP_GUI_OQC'
              ORDER BY a.thoi_gian DESC LIMIT 1) AS id_mes,
@@ -1353,8 +1367,11 @@ async function inlineDoneByDate(date) {
 // `qc_tra_ve.loai` là VARCHAR tự do ⇒ thêm loại mới KHÔNG cần migration; chỉ cần khai cột đối tượng ở đây.
 // OQC_GIA_CONG gắn ở mức LỆNH (không phải tem) vì tem gia công bị HỦY khi trả về — cờ phải sống tiếp
 // trên lệnh để màn Kế hoạch > Gia công biết "đang chờ trả lại nhà gia công".
-// 'OQC_PLL' (02/12/2026) = OQC trả hàng đạt KCS (tem 15 / tem 17 giao trước) về PHÂN LOẠI LỖI — cờ trên TEM GỐC, tắt khi lưu
-//   phân loại lỗi của tem (`phanloailoi.service luu`). 'OQC' (→ KCS) chỉ còn cờ cũ trước ngày này — KCS vẫn đọc + tắt nó.
+// 'OQC' = OQC trả hàng đạt KCS (tem 15 / tem 17 giao trước) về KCS KIỂM LẠI (03/12/2026 — luồng chính lại như trước 02/12) — cờ trên
+//   TEM GỐC; `checklist_list` = LỖI OQC chọn lúc trả về (chuỗi "Tên lỗi (mã); …"); tắt khi KCS kiểm hết phần còn lại (`recordKcs`).
+// 'OQC_PLL' = "PHÂN LOẠI LẠI SAU OQC TRẢ VỀ": từ 03/12/2026 do `recordKcs` CHÉP từ cờ 'OQC' (cùng lý do / lỗi / người trả về) khi lượt
+//   KCS kiểm lại có HƯ ⇒ khối "OQC trả về" ở Phân loại lỗi, phần hư chưa nằm trong phiếu chưa vào Chờ nhận sửa; tắt khi lưu phân loại
+//   (`phanloailoi.service luu`). Dữ liệu 02–03/12: cờ của lần OQC trả THẲNG vào Phân loại lỗi (script `traVePllVeKcs` đưa về KCS).
 const RETURN_COL = {
   READY: 'phan_in_id', RELEASE1: 'phan_in_id', TEST_RUN_KT: 'phan_in_id',
   TEST_RUN: 'dot_vai_ve_id', OQC: 'tem_id', OQC_SUA: 'tem_id', OQC_PLL: 'tem_id',
@@ -1417,6 +1434,26 @@ async function resolveReturnsMany(loai, ids) {
   for (const id of (ids || [])) await resolveReturns(loai, id);
 }
 
+// CHÉP cờ trả về CHƯA xử lý mới nhất của TEM (`tuLoai`) sang loại khác (`sangLoai`) — giữ lý do · lỗi (`checklist_list`) · NGƯỜI
+//   trả về (`created_by`), giờ = lúc chép. Bỏ qua khi tem đã có cờ `sangLoai` chưa xử lý. Dùng cho "KCS kiểm lại ra hư ⇒ phân loại
+//   lại" (`recordKcs`: 'OQC' → 'OQC_PLL', 03/12/2026). Best-effort. Trả true khi đã chép.
+async function chepCoTraVe(temId, tuLoai, sangLoai) {
+  if (!temId || RETURN_COL[tuLoai] !== 'tem_id' || RETURN_COL[sangLoai] !== 'tem_id') return false;
+  try {
+    const { rowCount } = await query(
+      `INSERT INTO qc_tra_ve (loai, tem_id, checklist_list, ly_do, created_by)
+       SELECT $3::varchar, q.tem_id, q.checklist_list, q.ly_do, q.created_by FROM qc_tra_ve q
+        WHERE q.loai = $2::varchar AND q.tem_id = $1::uuid AND q.da_xu_ly = false
+          AND NOT EXISTS (SELECT 1 FROM qc_tra_ve z WHERE z.loai = $3::varchar AND z.tem_id = $1::uuid AND z.da_xu_ly = false)
+        ORDER BY q.created_date DESC LIMIT 1`.replace(/\s+/g, ' '),
+      [temId, tuLoai, sangLoai]);
+    return rowCount > 0;
+  } catch (e) {
+    console.error(`[qc-tra-ve] ✗ chép cờ ${tuLoai} → ${sangLoai}: ${e.message}`);
+    return false;
+  }
+}
+
 // BADGE "ĐÃ XÁC NHẬN LẠI" Ở MÀN OQC (01/12/2026, người dùng: "đánh dấu badge ở ngay tem để biết tem nào đã được xác nhận
 //   lại khi bị trả về"): dòng OQC (tem × nguồn) từng bị OQC trả về, KCS / Sửa ĐÃ xác nhận lại (cờ `qc_tra_ve` đã xử lý —
 //   `resolveReturns` ở `recordKcs` / `recordSua`) và OQC CHƯA kiểm lại phần đó (không có lượt OQC chưa hủy cùng nguồn sau
@@ -1424,7 +1461,8 @@ async function resolveReturnsMany(loai, ids) {
 //     · tem 15 nguồn KCS ⇒ 'OQC' · tem 15 nguồn SỬA (dữ liệu cũ) ⇒ 'OQC_SUA'
 //     · tem 17 giao trước (KCS một phần, `kcs_tach_id`) ⇒ 'OQC' của gốc · tem 17 sửa đạt ⇒ 'OQC_SUA' của gốc
 //       (tem 17 mang số ở `sl_kcs_dat` ⇒ dòng / lượt OQC của nó ghi nguồn 'KCS').
-//     · 02/12/2026: cờ 'OQC_PLL' (OQC trả về Phân loại lỗi — hàng đi tiếp Nhận sửa → Sửa → tem 17 sửa đạt) tính như 'OQC_SUA'.
+//     · cờ 'OQC_PLL' (phần hư của lần KCS kiểm lại sau trả về / dữ liệu 02–03/12 trả thẳng Phân loại lỗi — hàng đi tiếp Nhận
+//       sửa → Sửa → tem 17 sửa đạt) tính như 'OQC_SUA'.
 //   Người xác nhận lại = người ghi lượt KCS / Sửa gần nhất của gốc tới lúc cờ tắt. Best-effort (lỗi ⇒ không badge).
 async function xacNhanLaiSauTraVe(temIds) {
   if (!Array.isArray(temIds) || !temIds.length) return [];
@@ -1924,7 +1962,7 @@ module.exports = {
   khoaGuiErpKhiInTem17, temConSongCuaLuotKcs,
   // "Tem tồn từ KCS" ở màn Giao hàng (`delivery.repository.listTonKcs`, 14/10/2026) đọc chờ sửa bằng chính biểu thức này.
   CON_SUA,
-  insertQcTraVe, activeReturnsMap, resolveReturns, resolveReturnsMany, xacNhanLaiSauTraVe, listQcTraVe, listTraVeChiTiet,
+  insertQcTraVe, activeReturnsMap, resolveReturns, resolveReturnsMany, chepCoTraVe, xacNhanLaiSauTraVe, listQcTraVe, listTraVeChiTiet,
   listTemSua, listTemSuaDaHuy, getTemSuaRow, getTemSuaRows, applyTemSuaLedgerMany, logTemSuaMany,
   getTemsForMerge, addTemSoLuong, logGopTem,
   listCancelKcs, listCancelSua, listCancelOqc, getCancelKcsRow, getCancelSuaRow, getCancelOqcRow, logCancelQc,

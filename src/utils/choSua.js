@@ -20,8 +20,8 @@ const { query } = require('../config/db');
 
 const xuLySql = (t = 't') => `(${t}.sl_sua_dat + ${t}.sl_sua_huy)`;
 
-// ── OQC TRẢ VỀ ⇒ PHÂN LOẠI LỖI (02/12/2026) ──
-// Tem có cờ `qc_tra_ve` 'OQC_PLL' CHƯA xử lý (OQC vừa trả phần đạt về thành hư, `quality.service returnOqcToKcs`) ⇒ phần hư
+// ── PHÂN LOẠI LẠI SAU OQC TRẢ VỀ (02/12/2026; 03/12 cờ do `quality.service recordKcs` chép khi KCS kiểm lại ra hư) ──
+// Tem có cờ `qc_tra_ve` 'OQC_PLL' CHƯA xử lý ⇒ phần hư
 //   chưa nằm trong phiếu phân loại (= hư hiện tại − `phan_loai_loi.sl_hu_luc_luu`; chưa có phiếu ⇒ cả phần hư) CHƯA được vào
 //   Chờ nhận sửa — phải phân loại lại trước. Lưu phân loại lỗi tắt cờ ⇒ về 0. Không cờ ⇒ 0 (luật cũ giữ nguyên).
 //   Chỉ trừ ở CHỜ NHẬN; phần đã nhận / đang sửa của tem không đổi.

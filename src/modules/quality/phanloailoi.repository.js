@@ -51,7 +51,8 @@ const CHI_SO = `
 //     Tem KCS đạt hết (hư = 0) không có gì để phân loại ⇒ không hiện.
 //   · `tinhTrang`: '' tất cả · 'CHUA' chưa phân loại · 'DA' đã phân loại.
 // ⚠ Chỉ tem GỐC (`tem_goc_id IS NULL`) — tem 17 (sửa đạt) không mang SL hư.
-// ⚠ 02/12/2026 — OQC TRẢ VỀ ⇒ PHÂN LOẠI LỖI (`quality.service returnOqcToKcs`, cờ `qc_tra_ve` 'OQC_PLL' chưa xử lý = `otv.co`):
+// ⚠ PHÂN LOẠI LẠI SAU OQC TRẢ VỀ (cờ `qc_tra_ve` 'OQC_PLL' chưa xử lý = `otv.co` — từ 03/12/2026 do `quality.service recordKcs` chép
+//   từ cờ 'OQC' khi KCS kiểm lại tem bị OQC trả về mà ra hư; 02–03/12 do OQC trả thẳng vào đây):
 //   tem có cờ là "CHƯA phân loại" kể cả đã có phiếu (phải phân loại lại phần OQC trả về), hiện ở MỌI ngày (khối "OQC trả về" trên
 //   đầu màn — ngày KCS của nó thường là ngày cũ) và đứng đầu danh sách. `co_phieu` = có phiếu (mở panel sửa phiếu, không tích
 //   nhiều tem được); `sl_cho_phan_loai` = phần hư chưa nằm trong phiếu (`utils/choSua.js huChoPhanLoaiSql`).

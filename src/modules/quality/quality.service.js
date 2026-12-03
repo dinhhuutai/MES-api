@@ -103,9 +103,9 @@ async function attachPrevConfirmer(rows, key) {
   });
 }
 
-// OQC trả tem về trạm trước THEO NGUỒN của phần chờ OQC (kèm lý do bắt buộc) — mig 047:
-//   nguồn KCS (tem 15- / tem 17 giao trước) → phần chờ OQC thành HƯ CHỜ PHÂN LOẠI LỖI → tem về màn Phân loại lỗi
-//     (02/12/2026; trước đây về CHƯA KIỂM ở màn KCS).
+// OQC trả tem về trạm trước THEO NGUỒN của phần chờ OQC (kèm LỖI + lý do bắt buộc) — mig 047:
+//   nguồn KCS (tem 15- / tem 17 giao trước) → phần chờ OQC quay lại CHƯA KIỂM (con_kcs) → tem về màn KCS kiểm lại
+//     (03/12/2026 — người dùng đổi lại sau 1 ngày đi thẳng Phân loại lỗi; KCS kiểm lại có hư ⇒ Phân loại lại ⇒ Sửa).
 //   nguồn SỬA (tem 17-) → phần chờ OQC quay lại CHỜ SỬA  (con_sua) → tem về màn Sửa.
 // (Trả nguồn Sửa mà giảm sl_kcs_dat thì sổ cái không đổi ⇒ tem nằm lại OQC — lỗi cũ.)
 // HÀNG GIA CÔNG bị OQC đánh không đạt → KHÔNG trả về KCS (gia công không hề qua KCS — tem được seed
@@ -142,7 +142,7 @@ async function returnOqcGiaCong(t, lyDo, actorId) {
 //   tem gốc  `sl_sua_dat -= qty` + `sl_sua_tach -= qty`
 // ⇒ `con_sua` của tem gốc TĂNG đúng qty (về màn Sửa), còn `con_oqc_sua` vẫn 0 vì trừ song song
 //   cả 2 vế ⇒ không sinh hàng ma ở OQC.
-async function returnOqcTemCon(temCon, lyDo, actorId) {
+async function returnOqcTemCon(temCon, lyDo, actorId, loiTraVe = null) {
   const gocId = temCon.tem_goc_id;
   const qty = Number(temCon.con_oqc) || 0;
   if (qty <= 0) {
@@ -156,18 +156,17 @@ async function returnOqcTemCon(temCon, lyDo, actorId) {
     await repo.recomputeTemStageMany(client, [temCon.id, gocId], actorId);
   });
   // Badge + lý do phải nằm trên TEM GỐC — đó mới là dòng hiện ở màn Sửa.
-  await repo.insertQcTraVe({ loai: 'OQC_SUA', temId: gocId, lyDo }, actorId);
+  await repo.insertQcTraVe({ loai: 'OQC_SUA', temId: gocId, lyDo, checklistList: loiTraVe }, actorId);
   await tracking.moveByTem(gocId, 'SUA', actorId);
   sockets.emit('quality:updated', { temId: gocId, stage: 'OQC', next: 'TRA_VE_SUA' });
   sockets.emit('dashboard:refresh', {});
   return { tem_id: gocId, tem_con_id: temCon.id, nguon: 'SUA', so_luong: qty, next: 'TRA_VE_SUA' };
 }
 
-// OQC trả về TEM 17 CỦA LƯỢT KCS MỘT PHẦN (mig 122) ⇒ tem 17 bị hủy, số lượng thành HƯ CHỜ PHÂN LOẠI LỖI của TEM GỐC
-//   (02/12/2026 — trước đây về CHƯA KIỂM của tem gốc). Đảo các bút toán tách (`sl_kcs_tach`/`sl_sua_tach`), chuyển phần đạt
-//   sang hư (`datKcsSangHu`) + lượt KCS đã sinh ra nó đạt → hư (`kcsDatSangHuSauTraVe`, gửi lại Sh6 cùng IDMES — lượt nay
-//   `Barcode17` '' vì tem 17 đã hủy).
-async function returnOqcTemConKcs(temCon, lyDo, actorId) {
+// OQC trả về TEM 17 CỦA LƯỢT KCS MỘT PHẦN (mig 122) ⇒ tem 17 bị hủy, số lượng quay lại CHƯA KIỂM của TEM GỐC (màn KCS — 03/12/2026,
+//   như trước 02/12). Đảo các bút toán tách (`sl_kcs_tach`/`sl_sua_tach`) + trừ `sl_kcs_dat` của gốc + trừ phần đạt khỏi CHÍNH lượt
+//   KCS đã sinh ra tem 17 (`dieuChinhKcsSauTraVe` `chiLuotId`; lượt về 0 ⇒ tự hủy, lượt KCS kiểm lại dùng lại IDMES của nó).
+async function returnOqcTemConKcs(temCon, lyDo, actorId, loiTraVe = null) {
   const gocId = temCon.tem_goc_id;
   const qty = Number(temCon.con_oqc) || 0;
   if (qty <= 0) {
@@ -183,29 +182,50 @@ async function returnOqcTemConKcs(temCon, lyDo, actorId) {
     const goc = await repo.getTemLedger(gocId, { client, khoa: true });
     await repo.congSlTemCon(client, temCon.id, -qty, actorId);
     await repo.huyTemConNeuRong(client, temCon.id, actorId);
+    await repo.reduceKcsDat(client, gocId, qty, actorId);
     await repo.congKcsTach(client, gocId, -qty, actorId);
-    await repo.datKcsSangHu(client, gocId, qty, actorId);
-    dieuChinh = await repo.kcsDatSangHuSauTraVe(client, gocId,
-      { so: qty, maTem: goc.ma_tem, lyDo, chiLuotId: temCon.kcs_tach_id }, actorId);
+    dieuChinh = await repo.dieuChinhKcsSauTraVe(client, gocId,
+      { dat: qty, maTem: goc.ma_tem, lyDo, chiLuotId: temCon.kcs_tach_id }, actorId);
     await repo.recomputeTemStageMany(client, [temCon.id, gocId], actorId);
   });
-  for (const k of dieuChinh) kiemPhamErp.guiLaiSauDieuChinhNgam(k, gocId, actorId);
+  // Lượt còn hiệu lực nhưng đổi số ⇒ gửi lại Sh6 cùng IDMES; lượt tự hủy ⇒ lượt KCS kiểm lại dùng lại IDMES của nó.
+  for (const k of dieuChinh) {
+    if (!k.da_huy) kiemPhamErp.guiLaiSauDieuChinhNgam(k, gocId, actorId);
+  }
   // Tem 17 vừa bị HỦY ⇒ báo ERP hủy phiếu SK6 đã gửi lúc in tem 17 (08/11/2026; chưa gửi thì không gọi gì).
   if (temCon.kcs_tach_id) erpHuy.baoHuyNgam('SUA', temCon.kcs_tach_id, { lyDo, actorId, maHien: temCon.ma_tem });
-  // Badge + lý do nằm trên TEM GỐC — dòng hiện ở màn Phân loại lỗi (khối "OQC trả về" trên đầu).
-  await repo.insertQcTraVe({ loai: 'OQC_PLL', temId: gocId, lyDo }, actorId);
-  await tracking.moveByTem(gocId, 'SUA', actorId);
-  sockets.emit('quality:updated', { temId: gocId, stage: 'OQC', next: 'TRA_VE_PHAN_LOAI_LOI' });
+  // Badge + lỗi + lý do nằm trên TEM GỐC — dòng hiện ở màn KCS (khối "OQC trả về" trên đầu).
+  await repo.insertQcTraVe({ loai: 'OQC', temId: gocId, lyDo, checklistList: loiTraVe }, actorId);
+  await tracking.moveByTem(gocId, 'KIEM', actorId);
+  sockets.emit('quality:updated', { temId: gocId, stage: 'OQC', next: 'TRA_VE_KCS' });
   sockets.emit('dashboard:refresh', {});
   return {
-    tem_id: gocId, tem_con_id: temCon.id, nguon: 'KCS', so_luong: qty, next: 'TRA_VE_PHAN_LOAI_LOI', tem_sua_huy: null,
-    kcs_dieu_chinh: dieuChinh.map((k) => ({ id: k.id, sang_hu: k.sang_hu })),
+    tem_id: gocId, tem_con_id: temCon.id, nguon: 'KCS', so_luong: qty, next: 'TRA_VE_KCS', tem_sua_huy: null,
+    kcs_dieu_chinh: dieuChinh.map((k) => ({ id: k.id, da_huy: k.da_huy, tra_dat: k.tra_dat })),
   };
+}
+
+// LỖI OQC KHI TRẢ VỀ (03/12/2026, người dùng: "khi OQC trả về KCS … có thông báo OQC trả về do lỗi gì"): BẮT BUỘC chọn ≥ 1 lỗi ĐANG
+//   DÙNG của Danh mục lỗi (cùng danh mục ô "Lỗi cho giao", `GET /quality/oqc/loai-loi`) khi trả về KCS / Sửa. Lưu thành CHUỖI ở
+//   `qc_tra_ve.checklist_list` ("Tên lỗi (mã); …" — cột TEXT sẵn có, loại OQC chưa dùng) ⇒ badge / khối "OQC trả về" ở KCS · Sửa ·
+//   Phân loại lỗi hiện lỗi cạnh lý do. Không migration. Trả về gia công (về Kế hoạch) không hỏi lỗi.
+async function loiTraVeOqc(body) {
+  const ids = [...new Set((Array.isArray(body.loaiLoiIds) ? body.loaiLoiIds : [])
+    .map((x) => String(x == null ? '' : x).trim()).filter(Boolean))];
+  if (!ids.length) throw new AppError('Chọn lỗi OQC trả về (Danh mục lỗi)', { status: 422, errorCode: 'NO_LOI_TRA_VE' });
+  if (ids.length > TOI_DA_LOI_CHO_GIAO) {
+    throw new AppError(`Chọn tối đa ${TOI_DA_LOI_CHO_GIAO} lỗi`, { status: 422, errorCode: 'QUA_NHIEU_LOI' });
+  }
+  const ds = await repo.getLoaiLoiDangDungNhieu(ids);
+  if (ds.length !== ids.length) {
+    throw new AppError('Lỗi trả về không có trong Danh mục lỗi (hoặc đã tắt) — chọn lại', { status: 422, errorCode: 'LOI_KHONG_HOP_LE' });
+  }
+  return ds.map((l) => (l.ma_loi ? `${l.ten_loi} (${l.ma_loi})` : l.ten_loi)).join('; ');
 }
 
 async function returnOqcToKcs(temId, body, actorId) {
   const nguon = body.nguon === 'SUA' ? 'SUA' : 'KCS';
-  const tram = nguon === 'SUA' ? 'Sửa' : 'Phân loại lỗi'; // nguồn KCS ⇒ Phân loại lỗi (02/12/2026)
+  const tram = nguon === 'SUA' ? 'Sửa' : 'KCS';
   const lyDo = (body.lyDo || '').trim();
 
   // Tem GIA CÔNG rẽ nhánh riêng — kiểm TRƯỚC vì thông báo lý do khác trạm đích.
@@ -222,6 +242,7 @@ async function returnOqcToKcs(temId, body, actorId) {
   }
 
   if (!lyDo) throw new AppError(`Nhập lý do trả về ${tram}`, { status: 422, errorCode: 'NO_LY_DO' });
+  const loiTraVe = await loiTraVeOqc(body);
   const tem = await repo.getTemLedger(temId);
   if (!tem) throw new AppError('Tem không tồn tại', { status: 404, errorCode: 'NOT_FOUND' });
 
@@ -230,9 +251,11 @@ async function returnOqcToKcs(temId, body, actorId) {
   //   thường thì `reduceKcsDat` sẽ trừ số lượng mà **KHÔNG trả nó về đâu cả** — `con_kcs` của tem con
   //   bị kẹp 0 (`conKcsSql`) nên hàng BIẾN MẤT KHỎI SỔ CÁI, không ai thấy để xử lý.
   //   Đúng nghĩa nghiệp vụ: hàng đã sửa mà OQC đánh rớt thì phải quay lại **CHỜ SỬA của tem GỐC**.
-  //   Tem 17 của KCS một phần (mig 122) chưa từng qua Sửa ⇒ về CHƯA KIỂM của tem gốc.
+  //   Tem 17 của KCS một phần (mig 122) chưa từng qua Sửa ⇒ về CHƯA KIỂM của tem gốc (màn KCS).
   if (tem.tem_goc_id) {
-    return tem.kcs_tach_id ? returnOqcTemConKcs(tem, lyDo, actorId) : returnOqcTemCon(tem, lyDo, actorId);
+    return tem.kcs_tach_id
+      ? returnOqcTemConKcs(tem, lyDo, actorId, loiTraVe)
+      : returnOqcTemCon(tem, lyDo, actorId, loiTraVe);
   }
 
   // Phần chờ OQC tách theo nguồn (mig 047 bắt buộc ⇒ 2 sub-counter luôn có giá trị).
@@ -242,13 +265,17 @@ async function returnOqcToKcs(temId, body, actorId) {
     throw new AppError(`Tem không còn phần chờ OQC nguồn ${nhan} để trả về`, { status: 409, errorCode: 'NO_OQC' });
   }
 
-  // ⚠⚠ NGUỒN KCS ⇒ PHÂN LOẠI LỖI, KHÔNG về KCS (02/12/2026, người dùng: "OQC trả về KCS thì những tem đó sẽ được đưa tới
-  //   phân loại lỗi để phân loại lỗi lại, chứ không phải tới KCS"): phần đạt đang chờ OQC thành HƯ (`datKcsSangHu` —
-  //   `con_kcs` không tăng) ⇒ tem lên khối "OQC trả về" ở màn Phân loại lỗi (cờ `qc_tra_ve` 'OQC_PLL'); phần hư chưa phân loại
-  //   KHÔNG vào Chờ nhận sửa tới khi lưu phân loại lại (`utils/choSua.js huChoPhanLoaiSql`). Phân loại / nhận sửa / sửa cũ
-  //   của tem GIỮ NGUYÊN (không tự hủy tem sửa như luồng về KCS cũ). Lượt KCS cũ đạt → hư cùng số (`kcsDatSangHuSauTraVe`)
-  //   để sổ cái ↔ lượt khớp, rồi gửi lại Sh6 cùng IDMES. Trả về nguồn SỬA ⇒ về Sửa như cũ.
-  //   Chạy CÙNG transaction để sổ cái không áp dụng nửa vời.
+  // ⚠⚠ NGUỒN KCS ⇒ VỀ KCS KIỂM LẠI (03/12/2026, người dùng: "OQC trả về thì tem đó quay lại màn KCS, có thông báo OQC trả về do
+  //   lỗi gì. KCS tích lại, phân lỗi lại, nếu có sửa thì qua sửa. Dữ liệu ở KCS / phân lỗi / sửa lấy của lần 2, còn OQC đánh dấu tem
+  //   này có trả về" — bỏ luồng 02/12 "trả thẳng Phân loại lỗi"):
+  //   · sổ cái: phần đạt đang chờ OQC quay lại CHƯA KIỂM (`reduceKcsDat` ⇒ `con_kcs` += n) ⇒ tem lên khối "OQC trả về" ở màn KCS
+  //     (cờ `qc_tra_ve` 'OQC' + lỗi ở `checklist_list`).
+  //   · "LẤY SỐ LẦN 2": phần đó được TRỪ khỏi chính lượt KCS đã ghi nó (`dieuChinhKcsSauTraVe`: đạt + kiểm −= x; lượt về 0 ⇒ tự hủy
+  //     `HUY_XAC_NHAN` nguon OQC_TRA_VE_KCS) ⇒ lịch sử / báo cáo kiểm hàng / ERP chỉ còn số của lượt KCS kiểm lại, không đúp. Lượt KCS
+  //     kiểm lại dùng lại IDMES của lượt đã tự hủy (`idMesKcsDaHuy`) ⇒ ERP thay phiếu; lượt còn sống đổi số ⇒ gửi lại Sh6 cùng IDMES.
+  //   · KCS kiểm lại có HƯ ⇒ `recordKcs` chép cờ sang 'OQC_PLL' ⇒ Phân loại lỗi phân loại LẠI (sửa phiếu cũ, Σ = toàn bộ hư) ⇒ Sửa.
+  //   · Phân loại / nhận sửa / sửa cũ của tem GIỮ NGUYÊN (KHÔNG tự hủy tem sửa như luồng về KCS trước 02/12).
+  //   Chạy CÙNG transaction để sổ cái không áp dụng nửa vời. Trả về nguồn SỬA ⇒ về Sửa như cũ.
   let kcsDieuChinh = [];
   await withTransaction(async (client) => {
     if (nguon === 'SUA') {
@@ -259,32 +286,36 @@ async function returnOqcToKcs(temId, body, actorId) {
         throw new AppError(`Tem ${tem.ma_tem} vừa được người khác xác nhận OQC — tải lại danh sách rồi nhập lại`,
           { status: 409, errorCode: 'DA_DOI' });
       }
-      await repo.datKcsSangHu(client, temId, con, actorId);  // chờ OQC → hư chờ phân loại lỗi
-      kcsDieuChinh = await repo.kcsDatSangHuSauTraVe(client, temId, { so: con, maTem: tem.ma_tem, lyDo }, actorId);
+      await repo.reduceKcsDat(client, temId, con, actorId); // chờ OQC → chưa kiểm (màn KCS)
+      kcsDieuChinh = await repo.dieuChinhKcsSauTraVe(client, temId, { dat: con, maTem: tem.ma_tem, lyDo }, actorId);
     }
     await repo.recomputeTemStageMany(client, [temId], actorId);
   });
-  // Lượt KCS cũ đã đổi số (đạt → hư) ⇒ gửi lại ERP Sh6 số mới với CHÍNH IDMES cũ (proc xóa phiếu cùng Soctcu rồi tạo lại).
-  //   Chạy ngầm, không chặn thao tác.
-  for (const k of kcsDieuChinh) kiemPhamErp.guiLaiSauDieuChinhNgam(k, temId, actorId);
-  // loai 'OQC_SUA' → badge/lý do ở màn Sửa; 'OQC_PLL' → khối "OQC trả về" ở màn Phân loại lỗi.
-  await repo.insertQcTraVe({ loai: nguon === 'SUA' ? 'OQC_SUA' : 'OQC_PLL', temId, lyDo }, actorId);
-  await tracking.moveByTem(temId, 'SUA', actorId);
+  // Lượt KCS cũ còn hiệu lực nhưng ĐÃ ĐỔI SỐ ⇒ gửi lại ERP Sh6 số mới với CHÍNH IDMES cũ (proc xóa phiếu cùng Soctcu rồi tạo lại).
+  //   Lượt đã tự hủy ⇒ lượt KCS kiểm lại của tem dùng lại IDMES của nó. Chạy ngầm, không chặn thao tác.
+  for (const k of kcsDieuChinh) {
+    if (!k.da_huy) kiemPhamErp.guiLaiSauDieuChinhNgam(k, temId, actorId);
+  }
+  // loai 'OQC_SUA' → badge/lý do ở màn Sửa; 'OQC' → khối "OQC trả về" ở màn KCS.
+  await repo.insertQcTraVe({ loai: nguon === 'SUA' ? 'OQC_SUA' : 'OQC', temId, lyDo, checklistList: loiTraVe }, actorId);
+  await tracking.moveByTem(temId, nguon === 'SUA' ? 'SUA' : 'KIEM', actorId);
 
-  const next = nguon === 'SUA' ? 'TRA_VE_SUA' : 'TRA_VE_PHAN_LOAI_LOI';
+  const next = nguon === 'SUA' ? 'TRA_VE_SUA' : 'TRA_VE_KCS';
   sockets.emit('quality:updated', { temId, stage: 'OQC', next });
   sockets.emit('dashboard:refresh', {});
   return {
     tem_id: temId, nguon, so_luong: con, next, tem_sua_huy: null,
-    kcs_dieu_chinh: kcsDieuChinh.map((k) => ({ id: k.id, sang_hu: k.sang_hu })),
+    kcs_dieu_chinh: kcsDieuChinh.map((k) => ({ id: k.id, da_huy: k.da_huy, tra_dat: k.tra_dat })),
   };
 }
 
 // Lịch sử QC trả về theo loại + ngày (cho trang toggle 3 loại).
-// Tab OQC gộp mọi đích trả về: 'OQC' (→ KCS, cờ cũ) · 'OQC_SUA' (→ Sửa) · 'OQC_PLL' (→ Phân loại lỗi, từ 02/12/2026).
+// Tab OQC gộp các đích trả về: 'OQC' (→ KCS) · 'OQC_SUA' (→ Sửa). 'OQC_PLL' KHÔNG vào (03/12/2026): nó là cờ "phân loại lại" chép từ
+//   chính lần trả về 'OQC' khi KCS kiểm lại ra hư — đưa vào là 1 lần trả về hiện 2 dòng. (Cờ 'OQC_PLL' của 02–03/12 được script
+//   `traVePllVeKcs` chép lại thành 'OQC'.)
 async function qcTraVeHistory(loai, date) {
   const L = ['READY', 'TEST_RUN', 'OQC'].includes(loai) ? loai : 'READY';
-  return repo.listQcTraVe(L === 'OQC' ? ['OQC', 'OQC_SUA', 'OQC_PLL'] : [L], date);
+  return repo.listQcTraVe(L === 'OQC' ? ['OQC', 'OQC_SUA'] : [L], date);
 }
 
 // Danh sách trả về theo loại (modal "Danh sách trả về" ở từng màn). Chỉ nhận loại đã khai ở RETURN_COL
@@ -401,6 +432,8 @@ async function recordKcs(temId, body, actorId) {
   //   đều đổi luôn `con_kcs` ⇒ bị chặn `DA_DOI` ở bước đọc lại có khóa bên dưới.
   const tachTem17 = dat > 0 && (motPhan || daGiaoTruoc);
   const maTem17 = tachTem17 && await repo.coKcsTach() ? await layBarcodeTem17(actorId) : null;
+  // Tem đang có cờ "OQC trả về KCS" (03/12/2026) — đọc TRƯỚC khi ghi lượt (xử lý cờ ở cuối hàm).
+  const coOqcTraVe = (await repo.activeReturnsMap('OQC', [temId]))[temId] || null;
 
   let kcsId = null;
   let temConId = null;
@@ -425,13 +458,20 @@ async function recordKcs(temId, body, actorId) {
     await repo.recomputeTemStageMany(client, [temId, temConId].filter(Boolean), actorId);
   });
   await tracking.moveByTem(temId, 'KIEM', actorId);
-  await repo.resolveReturns('OQC', temId); // KCS làm lại xong → tắt cờ "bị OQC trả về"
+  const conLai = conSauChenh - tong; // = 0 khi cân đối; > 0 ở lượt "kiểm một phần" (27/10/2026)
+  // ⚠ OQC TRẢ VỀ ⇒ KCS KIỂM LẠI (03/12/2026, người dùng: "KCS tích lại, phân lỗi lại, nếu có sửa thì qua sửa"):
+  //   · lượt kiểm lại có HƯ ⇒ CHÉP cờ sang 'OQC_PLL' (giữ lý do · lỗi · người trả về) ⇒ Phân loại lỗi hiện tem ở khối "OQC trả về"
+  //     và bắt phân loại LẠI (tem đã có phiếu vẫn là "chưa phân loại"; phần hư mới chưa vào Chờ nhận sửa — `utils/choSua.js`).
+  //   · cờ 'OQC' chỉ TẮT khi KCS đã kiểm HẾT phần còn lại (lượt một phần ⇒ tem vẫn ở khối "OQC trả về" của màn KCS).
+  if (coOqcTraVe) {
+    if (hu > 0) await repo.chepCoTraVe(temId, 'OQC', 'OQC_PLL');
+    if (conLai <= 0) await repo.resolveReturns('OQC', temId);
+  }
   sockets.emit('quality:updated', { temId, stage: 'KCS' });
   sockets.emit('dashboard:refresh', {});
   // Đẩy kết quả kiểm sang ERP (/gui-erp-kiem-pham) — NGẦM, không bao giờ chặn việc xác nhận KCS.
   // Lượt đã tách tem 17 (giao trước) ⇒ Sh6 mang thêm `Barcode17` = tem 17 (`BarcodeIn` vẫn tem 15), không SK6.
   if (kcsId) kiemPhamErp.guiNgam(kcsId, temId, { dat, hu, thieu }, actorId);
-  const conLai = conSauChenh - tong; // = 0 khi cân đối; > 0 ở lượt "kiểm một phần" (27/10/2026)
   return {
     tem_id: temId, next: 'KCS', so_luong_dat: dat, so_luong_sua: quyetDinhSua, so_luong_huy: huyTaiKcs, con_kcs: conLai,
     tem_con_id: temConId, ma_tem_17: maTem17, kcs_id: kcsId, nguoi_kiem: nguoiKiem.nguoiKiem,
@@ -895,6 +935,8 @@ async function oqcHistory(date) {
     tg: r.tg, nguoi: r.nguoi || '—',
     hanh_dong: `OQC${r.ket_qua ? ' · ' + r.ket_qua : ''}`,
     doi_tuong: `${pre(r.nguon)}${r.ma_tem || ''}`, ma_phan: r.ma_phan || '',
+    // Dấu "có trả về" (03/12/2026): số lần OQC đã trả tem này về TRƯỚC lượt này + lỗi/lý do lần gần nhất — cột "Trả về trước".
+    so_lan_tra_ve: Number(r.so_lan_tra_ve) || 0, ly_do_tra_ve: r.ly_do_tra_ve || null,
     // Thêm NGUỒN (KCS/Sửa) + SL từ nguồn đó chuyền qua giao (sl_qua_giao) + người kiểm / owner cho giao (01/12/2026).
     chi_tiet: `Nguồn ${src(r.nguon)} · Bốc mẫu ${q0(r.so_luong_kiem)} · Đạt ${q0(r.so_luong_dat)} · Qua giao ${q0(r.sl_qua_giao)}`
       + (r.nguoi_kiem ? ` · Người kiểm ${r.nguoi_kiem}` : '')

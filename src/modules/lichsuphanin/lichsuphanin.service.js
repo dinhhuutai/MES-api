@@ -112,7 +112,7 @@ const KENH_ERP = {
 const LOAI_TRA_VE = {
   READY: 'QC READY trả về Kỹ thuật', RELEASE1: 'Release 1 trả về Kỹ thuật', TEST_RUN: 'Test Run không đạt (đợt)',
   TEST_RUN_KT: 'Trả về Kỹ thuật (Test Run / Release 2)', TEST_RUN_KH: 'Test Run trả về Kế hoạch', OQC: 'OQC trả về KCS',
-  OQC_SUA: 'OQC trả về Sửa', OQC_PLL: 'OQC trả về KCS (vào Phân loại lỗi)', OQC_GIA_CONG: 'OQC hàng gia công trả về Kế hoạch',
+  OQC_SUA: 'OQC trả về Sửa', OQC_PLL: 'Phân loại lỗi lại (KCS kiểm lại sau OQC trả về)', OQC_GIA_CONG: 'OQC hàng gia công trả về Kế hoạch',
   TRA_VE_GN: 'Trả về Giao nhận',
 };
 const KQ_TEST = { DAT: 'Đạt', CO_LOI: 'Có lỗi (không đạt)', KHONG_DAT_CHO_IN: 'In không đạt — owner cho in', HUY: 'Lượt test đã hủy' };

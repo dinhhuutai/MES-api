@@ -10,6 +10,13 @@
 // Hoàn tác: vết `audit_log` `tem` · `CHUYEN_TRA_VE_KCS_PLL` (`gia_tri_cu` = số cũ của tem + từng lượt + id cờ 'OQC').
 // ═════════════════════════════════════════════════════════════════════════════
 
+// ⛔ NGỪNG DÙNG từ 03/12/2026: người dùng đổi lại — OQC trả về ⇒ về KCS kiểm lại. Chạy lại sẽ đẩy tem vừa bị trả về KCS (cờ 'OQC'
+//   mới) sang Phân loại lỗi — SAI luồng. Muốn làm điều ngược lại: `src/scripts/traVePllVeKcs.js`.
+if (!process.argv.includes('--toi-biet-da-ngung')) {
+  console.error('Script này đã NGỪNG DÙNG (03/12/2026) — OQC trả về nay về KCS. Xem src/scripts/traVePllVeKcs.js.');
+  process.exit(1);
+}
+
 require('dotenv').config();
 const { query, pool } = require('../config/db');
 const { chayHet } = require('../modules/quality/chuyenTraVeKcsPll');
