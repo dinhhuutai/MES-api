@@ -39,7 +39,7 @@ const chotTyLe = (x) => ({ ...x, ty_le_sua: tyLe(x.pl_sua, x.da_kiem), ty_le_huy
 function tongCua(rows) {
   const t = Object.fromEntries(COT_SO.map((k) => [k, 0]));
   (rows || []).forEach((r) => { COT_SO.forEach((k) => { t[k] += so(r[k]); }); });
-  return chotTyLe({ ...t, so_tem: (rows || []).length });
+  return chotTyLe({ ...t, so_tem: (rows || []).length, so_tem_tra_ve: (rows || []).filter((r) => so(r.so_lan_tra_ve) > 0).length });
 }
 
 function dongCuaTem(r) {
@@ -58,8 +58,11 @@ function dongCuaTem(r) {
     du: so(r.du), thieu: so(r.thieu), mau: so(r.mau), vai_hu: so(r.vai_hu), ton_cuoi: so(r.ton_cuoi),
     pl_ton_dau: so(r.pl_ton_dau), pl_nhan: so(r.khong_dat), pl_sua: so(r.pl_sua), pl_huy: so(r.pl_huy),
     pl_ton_cuoi: so(r.pl_ton_cuoi), he_thong: ht, he_thong_hu: htHu,
+    // OQC trả về (03/12/2026): số lần + lỗi/lý do lần gần nhất (cờ thật + ghi nhận) — dấu ở dòng, KHÔNG cộng vào tổng số.
+    so_lan_tra_ve: so(r.so_lan_tra_ve), loi_tra_ve: r.loi_tra_ve || null,
   };
   const ghi = [];
+  if (x.so_lan_tra_ve) ghi.push(`OQC trả về ${x.so_lan_tra_ve} lần${x.loi_tra_ve ? ` (${x.loi_tra_ve})` : ''}`);
   if (ht) ghi.push(`Hệ thống tự chốt ${ht} pcs (không kiểm thật)`);
   if (htHu) ghi.push(`hư hệ thống ${htHu} pcs`);
   x.ghi_chu = ghi.join(' · ') || null;

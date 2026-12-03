@@ -315,7 +315,35 @@ async function returnOqcToKcs(temId, body, actorId) {
 //   `traVePllVeKcs` chép lại thành 'OQC'.)
 async function qcTraVeHistory(loai, date) {
   const L = ['READY', 'TEST_RUN', 'OQC'].includes(loai) ? loai : 'READY';
-  return repo.listQcTraVe(L === 'OQC' ? ['OQC', 'OQC_SUA'] : [L], date);
+  return repo.listQcTraVe(L === 'OQC' ? ['OQC', 'OQC_SUA', 'OQC_GHI_NHAN'] : [L], date);
+}
+
+// GHI NHẬN TRẢ VỀ (03/12/2026, người dùng: "ở OQC cho ghi nhận lại những lần trả về, nhập trả về là lỗi gì"): hàng đã bị OQC trả về
+//   và KCS đã kiểm lại NGOÀI XƯỞNG trước khi hệ thống được tích ⇒ OQC chỉ GHI LẠI lần trả về (lỗi bắt buộc + số lần + lý do), tem
+//   KHÔNG bị đẩy về KCS. Đọc body: `ghiNhanTraVe` (true) · `loaiLoiTraVeIds` · `soLanTraVe` (1–10) · `lyDoTraVe`. Trả null khi không ghi.
+const TOI_DA_LAN_GHI_NHAN = 10;
+async function docGhiNhanTraVe(body) {
+  if (!body || !body.ghiNhanTraVe) return null;
+  const loi = await loiTraVeOqc({ loaiLoiIds: body.loaiLoiTraVeIds });
+  const soLan = body.soLanTraVe == null || body.soLanTraVe === '' ? 1 : Number(body.soLanTraVe);
+  if (!Number.isInteger(soLan) || soLan < 1 || soLan > TOI_DA_LAN_GHI_NHAN) {
+    throw new AppError(`Số lần trả về phải từ 1 đến ${TOI_DA_LAN_GHI_NHAN}`, { status: 422, errorCode: 'SO_LAN_TRA_VE' });
+  }
+  const lyDo = String(body.lyDoTraVe || '').trim().slice(0, 500) || 'Ghi nhận trả về (đã kiểm lại ngoài xưởng)';
+  return { loi, soLan, lyDo };
+}
+
+// Ghi nhận trả về cho 1 lượt OQC ĐÃ xác nhận (sidebar "Đã hoàn thành") — giờ = giờ lượt − 1 ms ⇒ dấu "Có trả về" của lượt.
+async function ghiNhanTraVeLuotOqc(oqcId, body, actorId) {
+  if (!/^[0-9a-fA-F-]{36}$/.test(String(oqcId || ''))) throw new AppError('Lượt OQC không hợp lệ', { status: 400, errorCode: 'BAD_ID' });
+  const l = await repo.luotOqcGhiNhan(oqcId);
+  if (!l) throw new AppError('Lượt OQC không tồn tại', { status: 404, errorCode: 'NOT_FOUND' });
+  if (l.da_huy) throw new AppError('Lượt OQC này đã bị hủy xác nhận', { status: 409, errorCode: 'DA_HUY' });
+  const g = await docGhiNhanTraVe({ ...body, ghiNhanTraVe: true });
+  const ids = await withTransaction((client) => repo.ghiNhanTraVeOqc(client,
+    { oqcId, gocId: l.goc_id, soLan: g.soLan, loi: g.loi, lyDo: g.lyDo, truocLuc: l.created_date }, actorId));
+  sockets.emit('quality:updated', { temId: l.tem_id, stage: 'OQC', action: 'GHI_NHAN_TRA_VE' });
+  return { oqc_id: oqcId, ma_tem: l.ma_tem, so_lan: ids.length, loi: g.loi };
 }
 
 // Danh sách trả về theo loại (modal "Danh sách trả về" ở từng màn). Chỉ nhận loại đã khai ở RETURN_COL
@@ -834,8 +862,14 @@ async function recordOqc(temId, body, actorId) {
   //   (`chuanNguoiKiem`: tên bắt buộc, tài khoản tùy chọn), nhớ ở `audit_log` `oqc` · `NGUOI_KIEM_OQC` (không migration).
   const nguoiKiem = chuanNguoiKiem(body.nguoiKiem, body.nguoiKiemId, 'Nhập người kiểm trước khi xác nhận OQC');
   // Đạt ⇒ bỏ owner / lý do (FE luôn hiện 2 ô này — ghi vào lượt đạt là sai nghĩa "cho giao ngoại lệ").
+  // GỬI KHÁCH HÀNG KIỂM TRA (03/12/2026, người dùng: "hàng lỗi không đạt mà hủy cũng không được nên gửi cho khách xem"): Không đạt
+  //   + đánh dấu ⇒ lô vẫn qua giao (như giao ngoại lệ) nhưng KHÔNG bắt owner (khách quyết), lý do trống ⇒ "Gửi khách hàng kiểm tra";
+  //   lỗi vẫn bắt buộc. Vết `oqc` · `GUI_KH_KIEM_TRA`.
+  const guiKh = ketQua === 'KHONG_DAT' && body.guiKhKiemTra === true;
   const ownerChoGiaoId = ketQua === 'KHONG_DAT' ? (body.ownerChoGiaoId || null) : null;
-  const lyDoChoGiao = ketQua === 'KHONG_DAT' ? ((body.lyDoChoGiao || '').trim() || null) : null;
+  const lyDoChoGiao = ketQua === 'KHONG_DAT'
+    ? ((body.lyDoChoGiao || '').trim() || (guiKh ? 'Gửi khách hàng kiểm tra' : null)) : null;
+  const ghiNhan = await docGhiNhanTraVe(body);
   const truongHopGiaoId = body.truongHopGiaoId || null;
   let choGiao = false;
   let next;
@@ -846,7 +880,7 @@ async function recordOqc(temId, body, actorId) {
     // ⚠⚠ KHÔNG ĐẠT BẮT BUỘC OWNER + LÝ DO CHO GIAO (01/12/2026, người dùng: "nếu không đạt và chưa nhập owner và lý do cho
     //   giao thì không cho bấm xác nhận") ⇒ bỏ nhánh "nằm lại OQC" (GIU_OQC): không cho giao thì dùng "Trả về KCS / Sửa".
     //   (Bỏ yêu cầu chọn "trường hợp giao đặc biệt"; cột truong_hop_giao_id giữ lại cho dữ liệu cũ.)
-    if (!ownerChoGiaoId) throw new AppError('Không đạt: chọn owner cho giao (người chịu trách nhiệm)', { status: 422, errorCode: 'NO_OWNER' });
+    if (!ownerChoGiaoId && !guiKh) throw new AppError('Không đạt: chọn owner cho giao (người chịu trách nhiệm)', { status: 422, errorCode: 'NO_OWNER' });
     if (!idsLoiChoGiao(body).length) throw new AppError('Không đạt: chọn lỗi cho giao', { status: 422, errorCode: 'NO_LOI_CHO_GIAO' });
     if (!lyDoChoGiao) throw new AppError('Không đạt: nhập lý do cho giao', { status: 422, errorCode: 'NO_LY_DO' });
     choGiao = true;
@@ -885,6 +919,11 @@ async function recordOqc(temId, body, actorId) {
     }, actorId);
     await repo.luuNguoiKiemOqc(client, oqcId, nguoiKiem, actorId);
     await repo.luuLoiChoGiaoOqc(client, oqcId, dsLoiChoGiao, actorId);
+    if (guiKh) await repo.luuGuiKhKiemTra(client, oqcId, actorId);
+    // Giờ transaction − 1 ms ⇒ trước giờ lượt (cùng CURRENT_TIMESTAMP) ⇒ lượt này mang dấu "Có trả về".
+    if (ghiNhan) {
+      await repo.ghiNhanTraVeOqc(client, { oqcId, gocId: moi.tem_goc_id || temId, soLan: ghiNhan.soLan, loi: ghiNhan.loi, lyDo: ghiNhan.lyDo }, actorId);
+    }
     if (quaGiao > 0) await repo.addOqcLedger(client, temId, quaGiao, actorId, nguon === 'SUA');
     await repo.recomputeTemStage(client, temId, actorId);
   });
@@ -894,7 +933,7 @@ async function recordOqc(temId, body, actorId) {
   if (oqcId && quaGiao > 0) oqcErp.guiNgam(oqcId, actorId);
   sockets.emit('quality:updated', { temId, stage: 'OQC', next });
   sockets.emit('dashboard:refresh', {});
-  return { tem_id: temId, next, nguon, qua_giao: quaGiao };
+  return { tem_id: temId, next, nguon, qua_giao: quaGiao, gui_kh_kiem_tra: guiKh, ghi_nhan_tra_ve: ghiNhan ? ghiNhan.soLan : 0 };
 }
 
 const q0 = (v) => (v === null || v === undefined ? 0 : v);
@@ -936,7 +975,7 @@ async function oqcHistory(date) {
     hanh_dong: `OQC${r.ket_qua ? ' · ' + r.ket_qua : ''}`,
     doi_tuong: `${pre(r.nguon)}${r.ma_tem || ''}`, ma_phan: r.ma_phan || '',
     // Dấu "có trả về" (03/12/2026): số lần OQC đã trả tem này về TRƯỚC lượt này + lỗi/lý do lần gần nhất — cột "Trả về trước".
-    so_lan_tra_ve: Number(r.so_lan_tra_ve) || 0, ly_do_tra_ve: r.ly_do_tra_ve || null,
+    so_lan_tra_ve: Number(r.so_lan_tra_ve) || 0, ly_do_tra_ve: r.ly_do_tra_ve || null, gui_kh_kiem_tra: !!r.gui_kh_kiem_tra,
     // Thêm NGUỒN (KCS/Sửa) + SL từ nguồn đó chuyền qua giao (sl_qua_giao) + người kiểm / owner cho giao (01/12/2026).
     chi_tiet: `Nguồn ${src(r.nguon)} · Bốc mẫu ${q0(r.so_luong_kiem)} · Đạt ${q0(r.so_luong_dat)} · Qua giao ${q0(r.sl_qua_giao)}`
       + (r.nguoi_kiem ? ` · Người kiểm ${r.nguoi_kiem}` : '')
@@ -1229,6 +1268,8 @@ async function cancelOqc(oqcId, lyDo, actorId) {
     await repo.recomputeTemStage(client, r.tem_id, actorId);
   });
   await repo.logCancelQc('oqc', oqcId, r.tem_id, r.ma_tem, lyDo, actorId);
+  // Lần trả về chỉ ghi nhận kèm lượt này (03/12/2026) đi theo lượt ⇒ đổi sang 'OQC_GN_HUY' (không còn đếm).
+  await repo.huyGhiNhanTraVeCuaLuot(oqcId, actorId).catch((e) => console.error(`[oqc] ✗ hủy ghi nhận trả về: ${e.message}`));
   erpHuy.baoHuyNgam('OQC', oqcId, { lyDo, actorId, maHien: r.ma_tem }); // báo ERP hủy phiếu OQC của lượt này
   await tracking.moveByTem(r.tem_id, 'OQC', actorId);
   sockets.emit('quality:updated', { temId: r.tem_id, stage: 'OQC', huy: true });
@@ -1463,5 +1504,5 @@ module.exports = {
   listInlineCandidates, listLoaiLoi, recordQcInline, inlineHistory,
   listLoaiLoiAll, createLoaiLoi, updateLoaiLoi, toggleLoaiLoi,
   listGiaoDacBiet, listGiaoDacBietAll, createGiaoDacBiet, updateGiaoDacBiet, toggleGiaoDacBiet,
-  returnOqcToKcs, qcTraVeHistory, traVeDanhSach,
+  returnOqcToKcs, qcTraVeHistory, traVeDanhSach, ghiNhanTraVeLuotOqc,
 };

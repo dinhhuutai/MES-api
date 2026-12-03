@@ -51,6 +51,7 @@ router.post('/finish/:phanInId/chuyen', rbac('PROD_RUN', 'OQC'), c.finishChuyen)
 router.post('/finish/:phanInId/huy-chuyen', rbac('FINISH_MO_DIEU_KIEN'), c.finishHuyChuyen);
 router.post('/finish/:phanInId/mo-dieu-kien', rbac('FINISH_MO_DIEU_KIEN'), c.finishMoDieuKien);
 router.post('/oqc/:temId/tra-ve', rbac('OQC'), c.oqcReturn);
+router.post('/oqc/luot/:id/ghi-nhan-tra-ve', rbac('OQC'), c.oqcGhiNhanTraVe); // 03/12/2026 — trước '/oqc/:temId'
 router.post('/oqc/:temId', rbac('OQC'), c.recordOqc);
 
 // Hủy / mở lại TEM SỬA (nhãn 16-) — xóa SL sửa khỏi sổ cái; xem quality.service.

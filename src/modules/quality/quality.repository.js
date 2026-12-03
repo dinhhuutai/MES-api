@@ -1015,13 +1015,72 @@ async function suaHistoryByDate(lsIn) {
 //   cùng nguồn của TEM GỐC về trạm trước TRƯỚC lượt này + lý do lần gần nhất. Nguồn theo dòng: tem 17 sửa đạt / nguồn SỬA ⇒ cờ
 //   'OQC_SUA' (về Sửa) · còn lại (tem 15 nguồn KCS · tem 17 giao trước) ⇒ 'OQC' (về KCS). 'OQC_PLL' KHÔNG đếm — từ 03/12 nó là
 //   cờ "KCS kiểm lại ra hư ⇒ phân loại lại" sinh từ chính lần trả về 'OQC' (đếm là đúp).
+//   + 'OQC_GHI_NHAN' (03/12/2026, "ở OQC cho ghi nhận lại những lần trả về"): lần trả về CHỈ GHI NHẬN (hàng đã kiểm lại ngoài xưởng,
+//   không đẩy tem về) — mỗi lần 1 dòng, giờ = lượt OQC − 1 ms ⇒ đếm "trước lượt" của chính lượt đó; tính cho cả 2 nguồn.
 const loaiTraVeDongOqc = (x, t) => `(CASE WHEN ${x}.nguon = 'SUA' OR ${laTemSuaSql(t)} THEN 'OQC_SUA' ELSE 'OQC' END)`;
 const TRA_VE_TRUOC_OQC_SQL = (x = 'x', t = 't') => `
   (SELECT count(*)::int FROM qc_tra_ve qtv WHERE qtv.tem_id = COALESCE(${t}.tem_goc_id, ${t}.id)
-      AND qtv.loai = ${loaiTraVeDongOqc(x, t)} AND qtv.created_date < ${x}.created_date) AS so_lan_tra_ve,
+      AND qtv.loai IN (${loaiTraVeDongOqc(x, t)}, 'OQC_GHI_NHAN') AND qtv.created_date < ${x}.created_date) AS so_lan_tra_ve,
   (SELECT concat_ws(' — ', NULLIF(qtv.checklist_list, ''), qtv.ly_do) FROM qc_tra_ve qtv
-    WHERE qtv.tem_id = COALESCE(${t}.tem_goc_id, ${t}.id) AND qtv.loai = ${loaiTraVeDongOqc(x, t)}
-      AND qtv.created_date < ${x}.created_date ORDER BY qtv.created_date DESC LIMIT 1) AS ly_do_tra_ve`;
+    WHERE qtv.tem_id = COALESCE(${t}.tem_goc_id, ${t}.id) AND qtv.loai IN (${loaiTraVeDongOqc(x, t)}, 'OQC_GHI_NHAN')
+      AND qtv.created_date < ${x}.created_date ORDER BY qtv.created_date DESC LIMIT 1) AS ly_do_tra_ve,
+  ${GUI_KH_KIEM_TRA_SQL(x)} AS gui_kh_kiem_tra`;
+
+// SỐ LẦN OQC TRẢ VỀ của 1 TEM GỐC (báo cáo CLSP / Kiểm hàng, 03/12/2026): cờ thật 'OQC' / 'OQC_SUA' + 'OQC_GHI_NHAN', tạo trước
+//   `den` (mốc cuối kỳ, NULL = mọi lúc) + lỗi/lý do lần gần nhất. `goc` = biểu thức id tem gốc. Bảng `qc_tra_ve` nhỏ.
+const LOAI_TRA_VE_OQC = "('OQC', 'OQC_SUA', 'OQC_GHI_NHAN')";
+const TRA_VE_OQC_TEM_SQL = (goc, den = null) => {
+  const dk = `qtv.tem_id = ${goc} AND qtv.loai IN ${LOAI_TRA_VE_OQC}${den ? ` AND qtv.created_date < ${den}` : ''}`;
+  return {
+    so: `(SELECT count(*)::int FROM qc_tra_ve qtv WHERE ${dk})`,
+    loi: `(SELECT concat_ws(' — ', NULLIF(qtv.checklist_list, ''), qtv.ly_do) FROM qc_tra_ve qtv WHERE ${dk}
+           ORDER BY qtv.created_date DESC LIMIT 1)`,
+  };
+};
+
+// GỬI KHÁCH HÀNG KIỂM TRA (03/12/2026, người dùng: "đang lỗi không đạt mà hủy cũng không được nên gửi cho khách xem"): lượt OQC
+//   Không đạt có đánh dấu ⇒ `audit_log` `oqc` · `GUI_KH_KIEM_TRA` (không migration). Đọc: true / false.
+const GUI_KH_KIEM_TRA_SQL = (x) => `EXISTS (SELECT 1 FROM audit_log gkh WHERE gkh.ten_bang = 'oqc'
+  AND gkh.id_ban_ghi = ${x}.id::text AND gkh.hanh_dong = 'GUI_KH_KIEM_TRA')`;
+async function luuGuiKhKiemTra(client, oqcId, actorId) {
+  await client.query(
+    `INSERT INTO audit_log (ten_bang, id_ban_ghi, hanh_dong, gia_tri_moi, nguoi_thuc_hien_id, thoi_gian, created_by)
+     VALUES ('oqc', $1, 'GUI_KH_KIEM_TRA', '{}'::jsonb, $2::uuid, CURRENT_TIMESTAMP, $2::uuid)`.replace(/\s+/g, ' '),
+    [String(oqcId), actorId || null]);
+}
+
+// GHI NHẬN TRẢ VỀ của 1 lượt OQC (03/12/2026): `soLan` dòng `qc_tra_ve` loại 'OQC_GHI_NHAN' trên TEM GỐC, ĐÃ XỬ LÝ, giờ = `truocLuc`
+//   (giờ lượt OQC; NULL = giờ transaction — dùng trong `recordOqc` cùng transaction với lượt) − 1 ms. Vết `oqc` · `GHI_NHAN_TRA_VE`
+//   (id các dòng) ⇒ hủy xác nhận lượt OQC thì đổi các dòng sang 'OQC_GN_HUY' (`huyGhiNhanTraVeCuaLuot`).
+async function ghiNhanTraVeOqc(client, { oqcId, gocId, soLan, loi, lyDo, truocLuc = null }, actorId) {
+  const { rows } = await client.query(
+    `INSERT INTO qc_tra_ve (loai, tem_id, checklist_list, ly_do, da_xu_ly, created_by, created_date, updated_by, updated_date)
+     SELECT 'OQC_GHI_NHAN', $1::uuid, $2::text, $3::text, true, $4::uuid,
+            COALESCE($5::timestamptz, CURRENT_TIMESTAMP) - interval '1 millisecond', $4::uuid, CURRENT_TIMESTAMP
+       FROM generate_series(1, $6::int) RETURNING id`.replace(/\s+/g, ' '),
+    [gocId, loi, lyDo, actorId || null, truocLuc, soLan]);
+  const ids = rows.map((r) => r.id);
+  await client.query(
+    `INSERT INTO audit_log (ten_bang, id_ban_ghi, hanh_dong, gia_tri_moi, nguoi_thuc_hien_id, thoi_gian, created_by)
+     VALUES ('oqc', $1, 'GHI_NHAN_TRA_VE', $2::jsonb, $3::uuid, clock_timestamp(), $3::uuid)`.replace(/\s+/g, ' '),
+    [String(oqcId), JSON.stringify({ tem_goc_id: gocId, so_lan: soLan, loi, ly_do: lyDo, qc_tra_ve_ids: ids }), actorId || null]);
+  return ids;
+}
+async function huyGhiNhanTraVeCuaLuot(oqcId, actorId) {
+  const { rowCount } = await query(
+    `UPDATE qc_tra_ve SET loai = 'OQC_GN_HUY', updated_by = $2::uuid, updated_date = CURRENT_TIMESTAMP
+      WHERE loai = 'OQC_GHI_NHAN' AND id::text IN (SELECT jsonb_array_elements_text(a.gia_tri_moi->'qc_tra_ve_ids') FROM audit_log a
+        WHERE a.ten_bang = 'oqc' AND a.id_ban_ghi = $1 AND a.hanh_dong = 'GHI_NHAN_TRA_VE')`.replace(/\s+/g, ' '),
+    [String(oqcId), actorId || null]);
+  return rowCount;
+}
+// 1 lượt OQC (chưa hủy?) cho ghi nhận trả về sau khi đã xác nhận.
+async function luotOqcGhiNhan(oqcId) {
+  const { rows } = await query(
+    `SELECT x.id, x.created_date, x.tem_id, COALESCE(t.tem_goc_id, t.id) AS goc_id, t.ma_tem, NOT ${notCancelledQc('x', 'oqc')} AS da_huy
+       FROM oqc x JOIN tem t ON t.id = x.tem_id WHERE x.id = $1::uuid`.replace(/\s+/g, ' '), [oqcId]);
+  return rows[0] || null;
+}
 
 async function oqcHistoryByDate(lsIn) {
   const ls = LS.chuan(lsIn);
@@ -1963,6 +2022,8 @@ module.exports = {
   // "Tem tồn từ KCS" ở màn Giao hàng (`delivery.repository.listTonKcs`, 14/10/2026) đọc chờ sửa bằng chính biểu thức này.
   CON_SUA,
   insertQcTraVe, activeReturnsMap, resolveReturns, resolveReturnsMany, chepCoTraVe, xacNhanLaiSauTraVe, listQcTraVe, listTraVeChiTiet,
+  // Ghi nhận trả về + gửi khách hàng kiểm tra của lượt OQC (03/12/2026); số lần trả về theo tem cho báo cáo CLSP / Kiểm hàng.
+  ghiNhanTraVeOqc, huyGhiNhanTraVeCuaLuot, luotOqcGhiNhan, luuGuiKhKiemTra, TRA_VE_OQC_TEM_SQL, LOAI_TRA_VE_OQC,
   listTemSua, listTemSuaDaHuy, getTemSuaRow, getTemSuaRows, applyTemSuaLedgerMany, logTemSuaMany,
   getTemsForMerge, addTemSoLuong, logGopTem,
   listCancelKcs, listCancelSua, listCancelOqc, getCancelKcsRow, getCancelSuaRow, getCancelOqcRow, logCancelQc,

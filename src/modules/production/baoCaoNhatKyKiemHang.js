@@ -37,6 +37,8 @@ async function docTem(tuNgay, denNgay) {
   } = require('./production.repository');
   const { soVai, ERP_VAI_LATERAL } = await vaiTemSql();
   const NGAY_SX = ngaySxTemSql('t');
+  // Số lần OQC trả về của tem tới hết kỳ (03/12/2026, "báo cáo kiểm hàng có đánh dấu những lần trả về") — cờ thật + ghi nhận.
+  const TV = require('../quality/quality.repository').TRA_VE_OQC_TEM_SQL('t.id', W1);
   const sql = `WITH k AS MATERIALIZED (
       SELECT k.tem_id, k.created_date AS tg,
         COALESCE(k.so_luong_dat, 0) AS dat, COALESCE(k.so_luong_loi, 0) AS loi, COALESCE(k.so_luong_huy, 0) AS huy,
@@ -86,7 +88,8 @@ async function docTem(tuNgay, denNgay) {
       ti.ma_to, ${PCT_CHUYEN_TRUONG} AS chuyen_truong, ${PCT_THO_IN(', ')} AS tho_in, NULL::text AS tho_in_kh,
       info.ten_khach_hang AS khach, info.ma_don_hang AS po, info.ma_hang, info.ma_phan, info.mau_vai, info.kich_vai,
       info.kich_phim, info.tinh_chat_in, info.nha_gia_cong AS ngc,
-      CASE WHEN c.nhan > 0 THEN ${soVai('HUY', 'Soluongloi')} ELSE 0 END AS vai_hu
+      CASE WHEN c.nhan > 0 THEN ${soVai('HUY', 'Soluongloi')} ELSE 0 END AS vai_hu,
+      ${TV.so} AS so_lan_tra_ve, ${TV.loi} AS loi_tra_ve
     FROM c JOIN tem t ON t.id = c.tem_id
     LEFT JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id
     ${PCT_LATERAL}

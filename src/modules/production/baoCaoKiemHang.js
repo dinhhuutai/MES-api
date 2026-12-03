@@ -37,6 +37,10 @@ async function docLuot(tuNgay, denNgay) {
   // Thợ in / chuyền trưởng = phân công CỦA TEM (27/11/2026, người dùng chốt: lấy theo phân công lúc in tem, thợ kế hoạch
   //   không liên quan) — `PCT_*` (chốt lúc in / Sửa tem; tem cũ chưa chốt ⇒ phiếu). Luật chọn người ở `utils/thoIn.js`.
   const { PCT_LATERAL, PCT_CHUYEN_TRUONG, PCT_THO_IN } = require('./production.repository');
+  // OQC trả về của tem (03/12/2026, "báo cáo CLSP có đánh dấu những lần trả về"): số lần tới hết kỳ + lỗi lần gần nhất + mốc lần
+  //   đầu (lượt KCS sau mốc đó = KIỂM LẠI sau OQC trả về). Lượt KCS luôn nằm trên tem gốc.
+  const { TRA_VE_OQC_TEM_SQL, LOAI_TRA_VE_OQC } = require('../quality/quality.repository');
+  const TV = TRA_VE_OQC_TEM_SQL('t.id', W1);
   const pllSql = (await coPhanLoaiLoi())
     ? `LEFT JOIN LATERAL (SELECT sum(c.so_luong_sua)::int AS pll_sua, sum(c.so_luong_huy)::int AS pll_huy
       FROM phan_loai_loi p JOIN phan_loai_loi_ct c ON c.phan_loai_loi_id = p.id WHERE p.tem_id = k.tem_id) pll ON true`
@@ -48,7 +52,9 @@ async function docLuot(tuNgay, denNgay) {
       t.ma_tem, ls.ma_lenh_san_xuat, cs.ma_chuyen, cs.ten_chuyen, lc.ma_loai AS ma_loai_chuyen,
       nd.ho_ten AS nguoi_kiem, pll.pll_sua, pll.pll_huy,
       pi.ma_phan, pi.khach, pi.po, pi.ma_hang, pi.mau_vai, pi.kich_vai, pi.kich_phim,
-      ${PCT_CHUYEN_TRUONG} AS chuyen_truong, ${PCT_THO_IN(', ')} AS tho_in, NULL::text AS tho_in_kh
+      ${PCT_CHUYEN_TRUONG} AS chuyen_truong, ${PCT_THO_IN(', ')} AS tho_in, NULL::text AS tho_in_kh,
+      ${TV.so} AS so_lan_tra_ve, ${TV.loi} AS loi_tra_ve,
+      (SELECT min(qtv.created_date) FROM qc_tra_ve qtv WHERE qtv.tem_id = t.id AND qtv.loai IN ${LOAI_TRA_VE_OQC}) AS tg_tra_ve_dau
     FROM kcs k JOIN tk ON tk.tem_id = k.tem_id
     JOIN tem t ON t.id = k.tem_id AND t.trang_thai <> 'HUY'
     LEFT JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id

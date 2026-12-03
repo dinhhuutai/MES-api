@@ -81,6 +81,11 @@ const cancelSua = asyncHandler(async (req, res) =>
   ok(res, await service.cancelSua(req.params.id, (req.body.lyDo || '').trim() || null, req.user.id), 'Đã hủy xác nhận Sửa'));
 const cancelOqc = asyncHandler(async (req, res) =>
   ok(res, await service.cancelOqc(req.params.id, (req.body.lyDo || '').trim() || null, req.user.id), 'Đã hủy xác nhận OQC'));
+// Ghi nhận trả về cho lượt OQC đã xác nhận (03/12/2026).
+const oqcGhiNhanTraVe = asyncHandler(async (req, res) => {
+  const r = await service.ghiNhanTraVeLuotOqc(req.params.id, req.body || {}, req.user.id);
+  return ok(res, r, `Đã ghi nhận ${r.so_lan} lần trả về`);
+});
 
 // MỞ LẠI lượt đã hủy xác nhận KCS / Sửa + phân loại lỗi đã hủy (25/11/2026) — trang Hủy lệnh xác nhận. Lý do bắt buộc (service).
 //   Danh sách: `?date=` (ngày HỦY) hoặc `?search=` (mã tem / code phần, mọi ngày).
@@ -232,7 +237,7 @@ module.exports = {
   loaiLoiList, loaiLoiCreate, loaiLoiUpdate, loaiLoiToggle,
   giaoDacBietActive, giaoDacBietList, giaoDacBietCreate, giaoDacBietUpdate, giaoDacBietToggle,
   oqcReturn, qcTraVeHistory, traVeDanhSach, temHanhTrinh,
-  cancelKcsList, cancelSuaList, cancelOqcList, cancelKcs, cancelSua, cancelOqc,
+  cancelKcsList, cancelSuaList, cancelOqcList, cancelKcs, cancelSua, cancelOqc, oqcGhiNhanTraVe,
   moLaiKcsList, moLaiSuaList, moLaiKcs, moLaiSua, plMoLaiList, plMoLai,
   cancelKcsLichSu, cancelSuaLichSu, cancelOqcLichSu, plHuy,
   temSuaList, temSuaDeletedList, temSuaHuy, temSuaMo,

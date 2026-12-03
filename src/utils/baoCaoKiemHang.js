@@ -96,6 +96,9 @@ function dungBaoCaoKiemHang({ tuNgay, denNgay, rows = [] }) {
         sl_dat: so(r.so_luong_dat), sl_hu: hu,
         sl_sua: hu - huyPl, sl_huy: huyPl + huyTaiKcs,
         chua_phan_loai: hu > 0 && !coPhanLoai,
+        // OQC trả về (03/12/2026): số lần của tem + lỗi gần nhất; `kiem_lai` = lượt này ghi SAU lần trả về đầu tiên.
+        so_lan_tra_ve: so(r.so_lan_tra_ve), loi_tra_ve: r.loi_tra_ve || null,
+        kiem_lai: !!(r.tg_tra_ve_dau && new Date(r.tg_kiem) > new Date(r.tg_tra_ve_dau)),
       };
       l.sl_kiem = l.sl_dat + l.sl_sua + l.sl_huy;
       luot.push(l);
@@ -135,6 +138,9 @@ function dungBaoCaoKiemHang({ tuNgay, denNgay, rows = [] }) {
     den_ngay: denNgay,
     tong: chot({ ...tong, so_tem: temTong.size }),
     chua_phan_loai: luot.filter((l) => l.chua_phan_loai).length,
+    // Số tem có OQC trả về · số lượt KCS kiểm lại sau trả về (03/12/2026).
+    so_tem_tra_ve: new Set(luot.filter((l) => l.so_lan_tra_ve > 0).map((l) => String(l.tem_id))).size,
+    so_luot_kiem_lai: luot.filter((l) => l.kiem_lai).length,
     theo_day_chuyen: theoDayChuyen,
     theo_khach: gomTheo(luot, (l) => l.khach || '(Chưa rõ khách)'),
     theo_tho: gomTheo(luot, (l) => l.tho),
