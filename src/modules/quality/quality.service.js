@@ -852,23 +852,22 @@ async function recordOqc(temId, body, actorId) {
   if (dat > bocMau) throw new AppError(`SL đạt (${dat}) không vượt SL bốc mẫu (${bocMau})`, { status: 422, errorCode: 'DAT_OVER' });
   if (bocMau > pending) throw new AppError(`SL bốc mẫu (${bocMau}) vượt SL chờ OQC của nguồn ${nhan} (${pending})`, { status: 422, errorCode: 'OVER' });
   const loi = bocMau - dat;
-  const ketQua = body.ketQua === 'KHONG_DAT' ? 'KHONG_DAT' : 'DAT';
+  // ⚠⚠ GỬI KHÁCH HÀNG KIỂM TRA (03/12/2026, người dùng: "hàng lỗi không đạt mà hủy cũng không được nên gửi cho khách xem" ⇒ "check
+  //   là phải cho xác nhận, coi như check cái đó là ĐẠT luôn"): tích ⇒ lượt ghi ĐẠT (cả lô qua giao) dù mẫu có lỗi, KHÔNG cần owner /
+  //   lỗi / lý do cho giao (lỗi chọn thì vẫn lưu). Vết `oqc` · `GUI_KH_KIEM_TRA` ⇒ badge tím + Excel ghi chú "GỬI KH KIỂM TRA".
+  const guiKh = body.guiKhKiemTra === true;
+  const ketQua = guiKh ? 'DAT' : (body.ketQua === 'KHONG_DAT' ? 'KHONG_DAT' : 'DAT');
   // ⚠ ĐẠT = ĐẠT HẾT MẪU (người dùng chốt 30/09/2026): bốc 50 mà đạt 20 là KHÔNG ĐẠT — FE tự nhảy toggle,
-  //   đây là chốt chặn phía server (gửi thẳng API cũng không lọt được "Đạt" với mẫu có lỗi).
-  if (ketQua === 'DAT' && dat < bocMau) {
+  //   đây là chốt chặn phía server (gửi thẳng API cũng không lọt được "Đạt" với mẫu có lỗi). Gửi KH kiểm tra là ngoại lệ.
+  if (ketQua === 'DAT' && dat < bocMau && !guiKh) {
     throw new AppError(`Mẫu có ${loi} pcs lỗi (đạt ${dat}/${bocMau}) — phải chọn Không đạt`, { status: 422, errorCode: 'DAT_THIEU' });
   }
   // ⚠⚠ NGƯỜI KIỂM OQC BẮT BUỘC (01/12/2026, người dùng: "chỗ xác nhận OQC cho thêm người kiểm") — cùng luật người kiểm KCS
   //   (`chuanNguoiKiem`: tên bắt buộc, tài khoản tùy chọn), nhớ ở `audit_log` `oqc` · `NGUOI_KIEM_OQC` (không migration).
   const nguoiKiem = chuanNguoiKiem(body.nguoiKiem, body.nguoiKiemId, 'Nhập người kiểm trước khi xác nhận OQC');
   // Đạt ⇒ bỏ owner / lý do (FE luôn hiện 2 ô này — ghi vào lượt đạt là sai nghĩa "cho giao ngoại lệ").
-  // GỬI KHÁCH HÀNG KIỂM TRA (03/12/2026, người dùng: "hàng lỗi không đạt mà hủy cũng không được nên gửi cho khách xem"): Không đạt
-  //   + đánh dấu ⇒ lô vẫn qua giao (như giao ngoại lệ) nhưng KHÔNG bắt owner (khách quyết), lý do trống ⇒ "Gửi khách hàng kiểm tra";
-  //   lỗi vẫn bắt buộc. Vết `oqc` · `GUI_KH_KIEM_TRA`.
-  const guiKh = ketQua === 'KHONG_DAT' && body.guiKhKiemTra === true;
   const ownerChoGiaoId = ketQua === 'KHONG_DAT' ? (body.ownerChoGiaoId || null) : null;
-  const lyDoChoGiao = ketQua === 'KHONG_DAT'
-    ? ((body.lyDoChoGiao || '').trim() || (guiKh ? 'Gửi khách hàng kiểm tra' : null)) : null;
+  const lyDoChoGiao = ketQua === 'KHONG_DAT' ? ((body.lyDoChoGiao || '').trim() || null) : null;
   const ghiNhan = await docGhiNhanTraVe(body);
   const truongHopGiaoId = body.truongHopGiaoId || null;
   let choGiao = false;
@@ -880,7 +879,7 @@ async function recordOqc(temId, body, actorId) {
     // ⚠⚠ KHÔNG ĐẠT BẮT BUỘC OWNER + LÝ DO CHO GIAO (01/12/2026, người dùng: "nếu không đạt và chưa nhập owner và lý do cho
     //   giao thì không cho bấm xác nhận") ⇒ bỏ nhánh "nằm lại OQC" (GIU_OQC): không cho giao thì dùng "Trả về KCS / Sửa".
     //   (Bỏ yêu cầu chọn "trường hợp giao đặc biệt"; cột truong_hop_giao_id giữ lại cho dữ liệu cũ.)
-    if (!ownerChoGiaoId && !guiKh) throw new AppError('Không đạt: chọn owner cho giao (người chịu trách nhiệm)', { status: 422, errorCode: 'NO_OWNER' });
+    if (!ownerChoGiaoId) throw new AppError('Không đạt: chọn owner cho giao (người chịu trách nhiệm)', { status: 422, errorCode: 'NO_OWNER' });
     if (!idsLoiChoGiao(body).length) throw new AppError('Không đạt: chọn lỗi cho giao', { status: 422, errorCode: 'NO_LOI_CHO_GIAO' });
     if (!lyDoChoGiao) throw new AppError('Không đạt: nhập lý do cho giao', { status: 422, errorCode: 'NO_LY_DO' });
     choGiao = true;
@@ -890,12 +889,12 @@ async function recordOqc(temId, body, actorId) {
   //   phải là lỗi ĐANG DÙNG của danh mục; lưu ở `audit_log` `oqc` · `LOI_CHO_GIAO_OQC` (không migration). Đạt ⇒ bỏ qua.
   //   02/12/2026 (người dùng: "1 tem cho chọn nhiều lỗi"): nhận `loaiLoiChoGiaoIds` (mảng, giữ thứ tự chọn) — `loaiLoiChoGiaoId`
   //   (1 lỗi, FE cũ) vẫn nhận. MỌI lỗi phải đang dùng, không thì chặn cả lượt.
-  const idsLoi = ketQua === 'KHONG_DAT' ? idsLoiChoGiao(body) : [];
+  const idsLoi = ketQua === 'KHONG_DAT' || guiKh ? idsLoiChoGiao(body) : [];
   if (idsLoi.length > TOI_DA_LOI_CHO_GIAO) {
     throw new AppError(`Chọn tối đa ${TOI_DA_LOI_CHO_GIAO} lỗi cho giao`, { status: 422, errorCode: 'QUA_NHIEU_LOI' });
   }
   const dsLoiChoGiao = idsLoi.length ? await repo.getLoaiLoiDangDungNhieu(idsLoi) : [];
-  if (ketQua === 'KHONG_DAT' && dsLoiChoGiao.length !== idsLoi.length) {
+  if (dsLoiChoGiao.length !== idsLoi.length) {
     throw new AppError('Lỗi cho giao không có trong Danh mục lỗi (hoặc đã tắt) — chọn lại', { status: 422, errorCode: 'LOI_KHONG_HOP_LE' });
   }
 
