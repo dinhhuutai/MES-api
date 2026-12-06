@@ -81,6 +81,13 @@ router.post('/kcs/:id/huy-lich-su', rbac('KCS'), c.cancelKcsLichSu);
 router.post('/sua/:id/huy-lich-su', rbac('SUA'), c.cancelSuaLichSu);
 router.post('/oqc/:id/huy-lich-su', rbac('OQC'), c.cancelOqcLichSu);
 
+// DỌN TEM ĐẾN GIAO — KHÔNG GỬI ERP (03/12/2026): tab ở trang Hủy lệnh xác nhận. `DON_TEM_DEN_GIAO` là mã quyền giả — CHỈ admin
+//   ('*') qua (như `FINISH_MO_DIEU_KIEN`). `HE_THONG_XEM` vẫn XEM được (GET) theo luật `rbac`.
+router.get('/don-den-giao', rbac('DON_TEM_DEN_GIAO'), c.donDenGiaoXem);
+router.post('/don-den-giao', rbac('DON_TEM_DEN_GIAO'), c.donDenGiaoMot);
+router.get('/don-den-giao/luot', rbac('DON_TEM_DEN_GIAO'), c.donDenGiaoLuot);
+router.post('/don-den-giao/hoan-tac', rbac('DON_TEM_DEN_GIAO'), c.donDenGiaoHoanTac);
+
 // Lịch sử QC trả về (toggle READY/TEST_RUN/OQC)
 router.get('/qc-tra-ve', rbac('QC_TRAVE_VIEW'), c.qcTraVeHistory);
 // Modal "Danh sách trả về" của TỪNG màn nhận hàng trả về (READY · QC READY · Release 1 · Test Run · KCS ·

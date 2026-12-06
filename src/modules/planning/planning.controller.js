@@ -147,6 +147,14 @@ const releaseListSuaKeHoach = asyncHandler(async (req, res) =>
 // Hủy kế hoạch đã gộp vào lệnh đang chạy, GIỮ sản xuất (02/12/2026) — dòng "kế hoạch gốc" của Danh sách release; body { lyDo }.
 const releaseListHuyKeHoachGop = asyncHandler(async (req, res) =>
   ok(res, await service.huyKeHoachGop(req.params.lenhId, req.body || {}, req.user.id), 'Đã hủy kế hoạch — lệnh đang chạy giữ nguyên'));
+// Kế hoạch gốc của lệnh đã gộp (06/12/2026): xem / sửa ngày · giờ · chuyền · thợ in · định mức của LỆNH NGUỒN — body
+//   { ngayKeHoach, gioBd, gioKt, chuyenId, thoIn, dinhMuc, lyDo }. Không đổi SL, không gửi ERP.
+const releaseListKeHoachGoc = asyncHandler(async (req, res) => ok(res, await service.keHoachGoc(req.params.lenhId)));
+const releaseListSuaKeHoachGoc = asyncHandler(async (req, res) =>
+  ok(res, await service.suaKeHoachGoc(req.params.lenhId, req.body || {}, req.user.id), 'Đã sửa kế hoạch gốc — lệnh đang chạy giữ nguyên'));
+// Hủy kế hoạch dòng thường (06/12/2026): lệnh chưa vào sản xuất ⇒ về Release 1 + báo ERP hủy kế hoạch. Body { lyDo }.
+const releaseListHuyKeHoach = asyncHandler(async (req, res) =>
+  ok(res, await service.huyKeHoachDsRelease(req.params.lenhId, req.body || {}, req.user.id), 'Đã hủy kế hoạch — đợt vải về Release 1'));
 
 // Cùng bộ tham số lọc với Lập kế hoạch lại (`f_<khóa>` + `tuNgay`/`denNgay`).
 const giaCongList = dsChung('planning.giacong',
@@ -310,7 +318,7 @@ module.exports = {
   testRunCandidates, lenhDetail, recordTestRun,
   confirmCNSP, confirmQA, ownerChoIn, cancelCNSP, cancelQA, confirmCNSPBatch, confirmQABatch,
   release2Candidates, approveRelease2, approveRelease2Batch, skipTestRun, testRunHistory,
-  replanCandidates, replanIds, replanMaQuet, replan, replanDetail, replanBatch, planHistory, releaseListSuaKeHoach, releaseListHuyKeHoachGop,
+  replanCandidates, replanIds, replanMaQuet, replan, replanDetail, replanBatch, planHistory, releaseListSuaKeHoach, releaseListHuyKeHoachGop, releaseListKeHoachGoc, releaseListSuaKeHoachGoc, releaseListHuyKeHoach,
   giaCongList, giaCongToOqc, giaCongHistory, giaCongTemCancelable, giaCongTemHuy, giaCongTraLai,
   keHoachTamList, keHoachTamSet, keHoachTamConfirm, keHoachTamUpdate, keHoachTamDelete, keHoachTamHistory, keHoachTamDone, keHoachTamTheoDoi,
   keHoachTamHuyCandidates, keHoachTamHuy,

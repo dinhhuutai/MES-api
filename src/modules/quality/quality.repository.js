@@ -23,8 +23,8 @@ const { vaoSuaDuocSql, xuLySql, daNhanSql, dangSuaSql, choNhanSql, coNhanSua } =
 //   bị cộng tổng ở bất kỳ đâu, chỉ dùng làm điều kiện `> 0` và hiển thị (đã rà 05/09/2026).
 // ⚠ Tem con vốn đã không lọt màn KCS (`listKcsCand` còn đòi `trang_thai='DA_KHO'`), nhưng để số âm
 //   hiện lên bảng/báo cáo là mời gọi hiểu nhầm — kẹp ở NGUỒN, đừng vá từng màn.
-// ⚠ Mig 126: tem CÔNG ĐOẠN ĐẦU (`cong_doan_dau` — vd. in kiếng của kiếng ủi) KHÔNG vào KCS ⇒ còn kiểm = 0 ⇒ không lên màn
-//   KCS / Excel tồn chưa kiểm. 03/12/2026 người dùng chốt: phần in 2 công đoạn chỉ kiểm 1 lần ở công đoạn cuối.
+// ⚠ `tem.cong_doan_dau` (cột mig 126) = TEM KHÔNG KIỂM KCS ⇒ còn kiểm = 0 ⇒ không lên màn KCS / Excel tồn chưa kiểm. Từ
+//   06/12/2026 cờ do luật "KCS 1 công đoạn ⇒ ẩn tem công đoạn kia cùng đợt" đặt (`anKcsCongDoan.js`), admin mở lại được.
 const conKcsSql = (a = 't.') =>
   `(CASE WHEN ${a}tem_goc_id IS NOT NULL OR ${a}cong_doan_dau THEN 0 ELSE (${a}so_luong + ${a}sl_chenh_lech) - (${a}sl_kcs_dat + ${a}sl_kcs_sua + ${a}sl_kcs_huy) END)`;
 const CON_KCS = conKcsSql();
@@ -664,6 +664,7 @@ async function recomputeTemStageMany(client, temIds, actorId) {
     //   thì mỗi nơi tính con_kcs một kiểu — sớm muộn có chỗ đọc ra số âm rồi xử lý sai.
     `UPDATE tem SET trang_thai = CASE
         WHEN trang_thai IN ('IN','DANG_PHOI','HUY') THEN trang_thai
+        WHEN cong_doan_dau AND tem_goc_id IS NULL AND (sl_kcs_dat+sl_kcs_sua+sl_kcs_huy) = 0 THEN 'CHO_CD_SAU'
         WHEN ${conKcsSql('')} > 0 THEN 'DA_KHO'
         WHEN (sl_kcs_sua-(sl_sua_dat+sl_sua_huy)) > 0 THEN 'CHO_SUA'
         WHEN ((sl_kcs_dat+sl_sua_dat)-sl_oqc_dat-sl_sua_tach) > 0 THEN 'CHO_OQC'
@@ -1024,7 +1025,10 @@ const TRA_VE_TRUOC_OQC_SQL = (x = 'x', t = 't') => `
   (SELECT concat_ws(' — ', NULLIF(qtv.checklist_list, ''), qtv.ly_do) FROM qc_tra_ve qtv
     WHERE qtv.tem_id = COALESCE(${t}.tem_goc_id, ${t}.id) AND qtv.loai IN (${loaiTraVeDongOqc(x, t)}, 'OQC_GHI_NHAN')
       AND qtv.created_date < ${x}.created_date ORDER BY qtv.created_date DESC LIMIT 1) AS ly_do_tra_ve,
-  ${GUI_KH_KIEM_TRA_SQL(x)} AS gui_kh_kiem_tra`;
+  ${GUI_KH_KIEM_TRA_SQL(x)} AS gui_kh_kiem_tra,
+  (SELECT jsonb_agg(jsonb_build_object('so_lan', gn.gia_tri_moi->'so_lan', 'loi', gn.gia_tri_moi->'loi', 'ly_do', gn.gia_tri_moi->'ly_do',
+      'sl_loi', gn.gia_tri_moi->'sl_loi', 'sl_kiem', gn.gia_tri_moi->'sl_kiem', 'luc', gn.thoi_gian) ORDER BY gn.thoi_gian)
+     FROM audit_log gn WHERE gn.ten_bang = 'oqc' AND gn.id_ban_ghi = ${x}.id::text AND gn.hanh_dong = 'GHI_NHAN_TRA_VE') AS ghi_nhan_tra_ve`;
 
 // SỐ LẦN OQC TRẢ VỀ của 1 TEM GỐC (báo cáo CLSP / Kiểm hàng, 03/12/2026): cờ thật 'OQC' / 'OQC_SUA' + 'OQC_GHI_NHAN', tạo trước
 //   `den` (mốc cuối kỳ, NULL = mọi lúc) + lỗi/lý do lần gần nhất. `goc` = biểu thức id tem gốc. Bảng `qc_tra_ve` nhỏ.
@@ -1052,18 +1056,20 @@ async function luuGuiKhKiemTra(client, oqcId, actorId) {
 // GHI NHẬN TRẢ VỀ của 1 lượt OQC (03/12/2026): `soLan` dòng `qc_tra_ve` loại 'OQC_GHI_NHAN' trên TEM GỐC, ĐÃ XỬ LÝ, giờ = `truocLuc`
 //   (giờ lượt OQC; NULL = giờ transaction — dùng trong `recordOqc` cùng transaction với lượt) − 1 ms. Vết `oqc` · `GHI_NHAN_TRA_VE`
 //   (id các dòng) ⇒ hủy xác nhận lượt OQC thì đổi các dòng sang 'OQC_GN_HUY' (`huyGhiNhanTraVeCuaLuot`).
-async function ghiNhanTraVeOqc(client, { oqcId, gocId, soLan, loi, lyDo, truocLuc = null }, actorId) {
+// SL lỗi / SL kiểm của lần ghi nhận (06/12/2026, không bắt buộc) lưu ở vết + nối vào lý do của dòng `qc_tra_ve` (hiện ở Lịch sử QC trả về).
+async function ghiNhanTraVeOqc(client, { oqcId, gocId, soLan, loi, lyDo, slLoi = null, slKiem = null, truocLuc = null }, actorId) {
+  const soSl = [slLoi != null ? `SL lỗi ${slLoi}` : '', slKiem != null ? `SL kiểm ${slKiem}` : ''].filter(Boolean).join(' / ');
   const { rows } = await client.query(
     `INSERT INTO qc_tra_ve (loai, tem_id, checklist_list, ly_do, da_xu_ly, created_by, created_date, updated_by, updated_date)
      SELECT 'OQC_GHI_NHAN', $1::uuid, $2::text, $3::text, true, $4::uuid,
             COALESCE($5::timestamptz, CURRENT_TIMESTAMP) - interval '1 millisecond', $4::uuid, CURRENT_TIMESTAMP
        FROM generate_series(1, $6::int) RETURNING id`.replace(/\s+/g, ' '),
-    [gocId, loi, lyDo, actorId || null, truocLuc, soLan]);
+    [gocId, loi, [lyDo, soSl ? `(${soSl})` : ''].filter((x) => x && String(x).trim()).join(' ') || null, actorId || null, truocLuc, soLan]);
   const ids = rows.map((r) => r.id);
   await client.query(
     `INSERT INTO audit_log (ten_bang, id_ban_ghi, hanh_dong, gia_tri_moi, nguoi_thuc_hien_id, thoi_gian, created_by)
      VALUES ('oqc', $1, 'GHI_NHAN_TRA_VE', $2::jsonb, $3::uuid, clock_timestamp(), $3::uuid)`.replace(/\s+/g, ' '),
-    [String(oqcId), JSON.stringify({ tem_goc_id: gocId, so_lan: soLan, loi, ly_do: lyDo, qc_tra_ve_ids: ids }), actorId || null]);
+    [String(oqcId), JSON.stringify({ tem_goc_id: gocId, so_lan: soLan, loi, ly_do: lyDo, sl_loi: slLoi, sl_kiem: slKiem, qc_tra_ve_ids: ids }), actorId || null]);
   return ids;
 }
 async function huyGhiNhanTraVeCuaLuot(oqcId, actorId) {
@@ -1302,6 +1308,8 @@ async function coCotBang(bang, cot) {
 // CHẤT LƯỢNG ĐẦU RA QCO": IDMES đã gửi ERP (Số CT phía MES = `soctcu` bên ERP) · mẫu lỗi · kết quả · lần kiểm · ghi chú ·
 // SL in / SL lô của tem · mã lô · ngày ca · tổ in · chuyền + loại chuyền · chuyền trưởng · người KCS của tem (tem 17 ⇒
 // KCS của tem gốc) · SLĐH · màu in · độ in. Chỉ đọc — không đổi luật danh sách.
+// `nguoi_kcs` (06/12/2026) = NGƯỜI KIỂM nhập ở lượt KCS chưa hủy mới nhất (`audit_log` `NGUOI_KIEM_KCS`), lượt cũ chưa có ⇒
+//   người bấm xác nhận.
 async function cotOqcThem() {
   const coLo = await coCotBang('tem', 'ma_lo');
   const coTo = await coCotBang('phieu_san_xuat', 'to_in_id');
@@ -1318,7 +1326,10 @@ async function cotOqcThem() {
            ${coLo ? 'COALESCE(t.ma_lo, (SELECT tg.ma_lo FROM tem tg WHERE tg.id = t.tem_goc_id))' : 'NULL::text'} AS ma_lo,
            ${coTo ? '(SELECT ti.ma_to FROM to_in ti WHERE ti.id = psq.to_in_id)' : 'NULL::text'} AS ma_to,
            psq.chuyen_truong, csq.ma_chuyen, csq.ten_chuyen, lcq.ma_loai AS ma_loai_chuyen,
-           (SELECT ndk.ho_ten FROM kcs k LEFT JOIN nguoi_dung ndk ON ndk.id = k.created_by
+           (SELECT COALESCE(NULLIF(TRIM((SELECT a.gia_tri_moi->>'nguoi_kiem' FROM audit_log a
+                                          WHERE a.ten_bang = 'kcs' AND a.id_ban_ghi = k.id::text AND a.hanh_dong = 'NGUOI_KIEM_KCS'
+                                          ORDER BY a.thoi_gian DESC LIMIT 1)), ''), ndk.ho_ten)
+              FROM kcs k LEFT JOIN nguoi_dung ndk ON ndk.id = k.created_by
              WHERE k.tem_id = COALESCE(t.tem_goc_id, t.id) AND ${notCancelledQc('k', 'kcs')}
              ORDER BY k.created_date DESC LIMIT 1) AS nguoi_kcs,
            (SELECT pin2.so_luong_don_hang FROM phan_in pin2 WHERE pin2.id = info.phan_in_id) AS so_luong_don_hang,

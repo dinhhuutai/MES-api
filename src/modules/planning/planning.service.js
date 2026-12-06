@@ -1911,23 +1911,37 @@ async function huyKeHoachTam(id, { lyDo } = {}, actorId) {
 //   phần kế hoạch của lệnh nó đã gộp vào; lệnh đang chạy, tem, SL release, ERP KHÔNG đổi gì (lúc gộp đã báo ERP hủy kế hoạch nguồn).
 //   Tách riêng (`production.tachLenhGop`) không còn liệt kê nguồn này. Lý do bắt buộc; kiểm trong transaction sau khi khóa nguồn.
 const RE_UUID_KH = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// LUẬT NGÀY của Danh sách release (06/12/2026, người dùng): Sửa kế hoạch gốc · Hủy kế hoạch (dòng thường + dòng gộp) chỉ khi
+//   HÔM NAY (giờ VN) CHƯA QUA ngày kế hoạch của dòng. Gương FE `PhanInTraCuuPanel quaNgayKh`.
+function kiemChuaQuaNgayKh(ngayKh, ma) {
+  const n = toDateStr(ngayKh);
+  if (n && ngayHomNayVN() > n) {
+    throw new AppError(`Kế hoạch ${ma || ''} ngày ${n.split('-').reverse().join('/')} đã qua — chỉ sửa / hủy kế hoạch khi chưa qua ngày kế hoạch`,
+      { status: 409, errorCode: 'QUA_NGAY_KE_HOACH' });
+  }
+}
+// Lệnh NGUỒN (đã HỦY vì gộp) còn là "kế hoạch gốc đang hiện" ở Danh sách release — chung Hủy / Sửa kế hoạch gộp.
+function chanNguonGop(s) {
+  if (!s) throw new AppError('Lệnh sản xuất không tồn tại', { status: 404, errorCode: 'NOT_FOUND' });
+  if (s.trang_thai !== 'HUY' || !s.gop || !s.gop.vao_lenh_id) {
+    throw new AppError(`Lệnh ${s.ma_lenh_san_xuat} không phải kế hoạch đã gộp vào lệnh khác — dùng Sửa / Hủy kế hoạch như bình thường`,
+      { status: 409, errorCode: 'KHONG_PHAI_KH_GOP' });
+  }
+  if (s.sau_gop === 'HUY_KE_HOACH_GOP') {
+    throw new AppError(`Kế hoạch của ${s.ma_lenh_san_xuat} đã hủy rồi — tải lại`, { status: 409, errorCode: 'DA_HUY_KE_HOACH' });
+  }
+  if (s.sau_gop === 'TACH_LENH_GOP') {
+    throw new AppError(`${s.ma_lenh_san_xuat} đã tách ra khỏi lệnh gộp — sửa / hủy lệnh đó như bình thường`, { status: 409, errorCode: 'DA_TACH' });
+  }
+}
 async function huyKeHoachGop(lenhId, { lyDo } = {}, actorId) {
   if (!RE_UUID_KH.test(String(lenhId || ''))) throw new AppError('Mã lệnh không hợp lệ', { status: 422, errorCode: 'VALIDATION' });
   const ly = String(lyDo || '').trim();
   if (!ly) throw new AppError('Nhập lý do hủy kế hoạch', { status: 422, errorCode: 'NO_REASON' });
   const kq = await withTransaction(async (client) => {
     const s = await repo.docNguonGopTx(client, lenhId);
-    if (!s) throw new AppError('Lệnh sản xuất không tồn tại', { status: 404, errorCode: 'NOT_FOUND' });
-    if (s.trang_thai !== 'HUY' || !s.gop || !s.gop.vao_lenh_id) {
-      throw new AppError(`Lệnh ${s.ma_lenh_san_xuat} không phải kế hoạch đã gộp vào lệnh khác — hủy lệnh như bình thường`,
-        { status: 409, errorCode: 'KHONG_PHAI_KH_GOP' });
-    }
-    if (s.sau_gop === 'HUY_KE_HOACH_GOP') {
-      throw new AppError(`Kế hoạch của ${s.ma_lenh_san_xuat} đã hủy rồi — tải lại`, { status: 409, errorCode: 'DA_HUY_KE_HOACH' });
-    }
-    if (s.sau_gop === 'TACH_LENH_GOP') {
-      throw new AppError(`${s.ma_lenh_san_xuat} đã tách ra khỏi lệnh gộp — hủy lệnh đó như bình thường`, { status: 409, errorCode: 'DA_TACH' });
-    }
+    chanNguonGop(s);
+    kiemChuaQuaNgayKh(s.ngay_ke_hoach, s.ma_lenh_san_xuat);
     const chay = await repo.lenhSongTheoGopTx(client, s.gop.vao_lenh_id);
     if (!chay) {
       throw new AppError(`Lệnh nhận gộp của ${s.ma_lenh_san_xuat} đã hủy — không còn lệnh nào đang giữ SL này`, { status: 409, errorCode: 'KHONG_CON_LENH_CHAY' });
@@ -1942,6 +1956,93 @@ async function huyKeHoachGop(lenhId, { lyDo } = {}, actorId) {
   });
   sockets.emit('workflow:updated', { lenhId, huyKeHoachGop: true });
   return kq;
+}
+
+// ─── SỬA KẾ HOẠCH GỐC của lệnh đã gộp (06/12/2026) ──────────────────────────────────────────────────────────────────────
+// Dòng kế hoạch gốc ở Danh sách release đọc cột kế hoạch của LỆNH NGUỒN (đã HỦY vì gộp — `keHoachGoc.js`) ⇒ sửa ngày · giờ ·
+//   chuyền · thợ in · định mức của chính lệnh nguồn = dòng đổi theo (vd sang ngày khác). KHÔNG đổi SL (nằm trong lệnh đang chạy),
+//   không đụng lệnh đang chạy, không gửi ERP (lúc gộp đã báo ERP hủy kế hoạch nguồn). Lý do bắt buộc; chỉ khi chưa qua ngày KH cũ.
+//   Vết `lenh_san_xuat` · `SUA_KE_HOACH_GOC` (cũ / mới).
+async function docKeHoachGocTx(client, lenhId) {
+  const s = await repo.docNguonGopTx(client, lenhId);
+  if (!s) return null;
+  const { rows: [x] } = await client.query(`SELECT ls.chuyen_id, to_jsonb(ls)->>'tho_in_kh' AS tho_in_kh,
+      (to_jsonb(ls)->>'dinh_muc_gio')::numeric AS dinh_muc FROM lenh_san_xuat ls WHERE ls.id = $1`.replace(/\s+/g, ' '), [lenhId]);
+  return { ...s, ...x };
+}
+async function keHoachGoc(lenhId) {
+  if (!RE_UUID_KH.test(String(lenhId || ''))) throw new AppError('Mã lệnh không hợp lệ', { status: 422, errorCode: 'VALIDATION' });
+  return withTransaction(async (client) => {
+    const s = await docKeHoachGocTx(client, lenhId);
+    chanNguonGop(s);
+    const chay = await repo.lenhSongTheoGopTx(client, s.gop.vao_lenh_id);
+    let quaNgay = null;
+    try { kiemChuaQuaNgayKh(s.ngay_ke_hoach, s.ma_lenh_san_xuat); } catch (e) { quaNgay = e.message; }
+    return {
+      lenh_id: s.id, ma_lenh_san_xuat: s.ma_lenh_san_xuat, ngay_ke_hoach: toDateStr(s.ngay_ke_hoach),
+      gio_bd: gioCua(s.tg_bd_kh), gio_kt: gioCua(s.tg_kt_kh), chuyen_id: s.chuyen_id, ma_chuyen: s.ma_chuyen,
+      tho_in_kh: s.tho_in_kh || null, dinh_muc: s.dinh_muc == null ? null : Number(s.dinh_muc), so_luong: s.sl,
+      lenh_chay: chay ? chay.ma_lenh_san_xuat : null, qua_ngay: quaNgay,
+    };
+  });
+}
+async function suaKeHoachGoc(lenhId, body = {}, actorId) {
+  if (!RE_UUID_KH.test(String(lenhId || ''))) throw new AppError('Mã lệnh không hợp lệ', { status: 422, errorCode: 'VALIDATION' });
+  const ly = String(body.lyDo || '').trim();
+  if (!ly) throw new AppError('Nhập lý do sửa kế hoạch', { status: 422, errorCode: 'NO_LY_DO' });
+  const ngay = /^\d{4}-\d{2}-\d{2}$/.test(String(body.ngayKeHoach || '')) ? body.ngayKeHoach : null;
+  if (!ngay) throw new AppError('Chọn ngày kế hoạch', { status: 422, errorCode: 'NO_NGAY' });
+  const gio = (v) => {
+    const s = String(v || '').trim();
+    if (!s) return null;
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(s)) throw new AppError(`Giờ "${s}" không hợp lệ (HH:MM)`, { status: 422, errorCode: 'GIO_SAI' });
+    return `${ngay}T${s}:00`;
+  };
+  const tgBd = gio(body.gioBd); const tgKt = gio(body.gioKt);
+  const dinhMuc = body.dinhMuc === undefined ? undefined : chuanHoaDinhMuc(body.dinhMuc);
+  const thoIn = body.thoIn === undefined ? undefined : chuanHoaThoIn(body.thoIn);
+  const [coTho, coDm] = await Promise.all([coCotThoInKh(), coCotDinhMuc()]);
+  const kq = await withTransaction(async (client) => {
+    const s = await docKeHoachGocTx(client, lenhId);
+    chanNguonGop(s);
+    kiemChuaQuaNgayKh(s.ngay_ke_hoach, s.ma_lenh_san_xuat);
+    const chuyenId = body.chuyenId || s.chuyen_id;
+    if (chuyenId !== s.chuyen_id) {
+      const c = (await client.query('SELECT 1 FROM chuyen_san_xuat WHERE id = $1 AND dang_hoat_dong', [chuyenId])).rows[0];
+      if (!c) throw new AppError('Chuyền không tồn tại / ngưng hoạt động', { status: 422, errorCode: 'CHUYEN_SAI' });
+    }
+    await repo.updateLenhPlan(client, s.id, {
+      chuyenId, ngayKeHoach: ngay, tgBdKh: tgBd, tgKtKh: tgKt,
+      thoInKh: coTho ? thoIn : undefined, dinhMuc: coDm ? dinhMuc : undefined,
+    }, actorId);
+    const moi = await docKeHoachGocTx(client, s.id);
+    const anh = (x) => ({ ngay_ke_hoach: toDateStr(x.ngay_ke_hoach), gio_bd: gioCua(x.tg_bd_kh), gio_kt: gioCua(x.tg_kt_kh),
+      chuyen_id: x.chuyen_id, ma_chuyen: x.ma_chuyen, tho_in_kh: x.tho_in_kh || null, dinh_muc: x.dinh_muc == null ? null : Number(x.dinh_muc) });
+    await repo.logPlanChange(client, s.id, 'SUA_KE_HOACH_GOC', anh(s),
+      { ...anh(moi), ma_lenh: s.ma_lenh_san_xuat, vao_lenh_id: s.gop.vao_lenh_id, so_luong: s.sl, ly_do: ly }, actorId);
+    return { lenh_id: s.id, ma_lenh: s.ma_lenh_san_xuat, ...anh(moi) };
+  });
+  sockets.emit('workflow:updated', { lenhId, suaKeHoachGoc: true });
+  return kq;
+}
+
+// ─── HỦY KẾ HOẠCH dòng thường ở Danh sách release (06/12/2026) ────────────────────────────────────────────────────────────
+// Lệnh CHƯA vào sản xuất (`LENH_DA_CHAY_SQL` = false; Release 1 / Release 2 / Gia công) ⇒ CHÍNH `rollbackLenh` đích Release 1
+//   (cùng tab Hủy lệnh sản xuất — đợt có lại "còn release", báo ERP hủy kế hoạch). Lý do bắt buộc; chỉ khi chưa qua ngày KH.
+async function huyKeHoachDsRelease(lenhId, { lyDo } = {}, actorId) {
+  if (!RE_UUID_KH.test(String(lenhId || ''))) throw new AppError('Mã lệnh không hợp lệ', { status: 422, errorCode: 'VALIDATION' });
+  const ly = String(lyDo || '').trim();
+  if (!ly) throw new AppError('Nhập lý do hủy kế hoạch', { status: 422, errorCode: 'NO_LY_DO' });
+  const lenh = await repo.getLenhForCancel(lenhId);
+  if (!lenh) throw new AppError('Lệnh sản xuất không tồn tại', { status: 404, errorCode: 'NOT_FOUND' });
+  if (lenh.trang_thai === 'HUY') throw new AppError(`Lệnh ${lenh.ma_lenh_san_xuat} đã hủy — tải lại`, { status: 409, errorCode: 'ALREADY' });
+  if (!['RELEASE_1', 'RELEASE_2', 'GIA_CONG'].includes(lenh.trang_thai) || lenh.co_phieu) {
+    throw new AppError(`Lệnh ${lenh.ma_lenh_san_xuat} đã vào sản xuất — không hủy kế hoạch ở đây (dùng Trả về Kế hoạch / Hủy lệnh xác nhận)`,
+      { status: 409, errorCode: 'DA_CHAY' });
+  }
+  kiemChuaQuaNgayKh(lenh.ngay_ke_hoach, lenh.ma_lenh_san_xuat);
+  const kq = await rollbackLenh(lenhId, { target: 'RELEASE_1', lyDo: `Danh sách release: ${ly}` }, actorId);
+  return { ...kq, lenh_id: lenhId, ma_lenh: lenh.ma_lenh_san_xuat };
 }
 
 // Lịch sử thao tác Kế hoạch tạm theo ngày (nguồn audit_log — dòng tạm đã bị xóa khi lên lệnh).
@@ -2634,6 +2735,7 @@ async function testRunHistory(date) {
     doi_tuong: r.doi_tuong || '', ma_phan: r.ma_phan || '',
     chi_tiet: r.chi_tiet || '',
     sl_test: r.sl_test, // SL test run tính tới lượt này (02/12/2026) — HistoryPanel hiện cột khi có
+    sl_release: r.sl_release, // SL release hiện tại của lệnh — HistoryPanel hiện cột "SL release" khi có
   })));
 }
 
@@ -2854,7 +2956,7 @@ module.exports = {
   listReplanIds: (o) => repo.listReplanIds(o),
   listReplanMaQuet: (o) => repo.listReplanMaQuet(o),  listGiaCong, confirmGiaCongToOqc, giaCongHistory, listGiaCongTemCancelable, cancelGiaCongTem, traLaiNhaGiaCong,
   listKeHoachTam, keHoachTamSet, confirmKeHoachTam, updateKeHoachTam, deleteKeHoachTam, keHoachTamHistory, keHoachTamDone, keHoachTamTheoDoi,
-  listKeHoachTamHuy, huyKeHoachTam, huyKeHoachGop,
+  listKeHoachTamHuy, huyKeHoachTam, huyKeHoachGop, keHoachGoc, suaKeHoachGoc, huyKeHoachDsRelease,
   listCancelableLenh, rollbackLenh, testRunsChoHuy, listLanTestChoHuy, huyLanTest,
   release1Done, release2Done, replanDone, testCnspDone, testQaDone,
   releaseList,

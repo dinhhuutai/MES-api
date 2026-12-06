@@ -1653,7 +1653,7 @@ async function listCancelableLenh({ search = '', offset = 0, limit = 50, moRong 
 
 async function getLenhForCancel(lenhId) {
   const { rows } = await query(
-    `SELECT ls.id, ls.ma_lenh_san_xuat, ls.trang_thai, ls.giai_doan,
+    `SELECT ls.id, ls.ma_lenh_san_xuat, ls.trang_thai, ls.giai_doan, ls.ngay_ke_hoach,
             ${LENH_DA_CHAY_SQL} AS co_phieu,
             EXISTS (SELECT 1 FROM gom_set gs WHERE gs.lenh_san_xuat_id = ls.id) AS tu_set,
             (SELECT count(*) FROM phieu_san_xuat ps4 JOIN tem t4 ON t4.phieu_san_xuat_id = ps4.id
@@ -2294,7 +2294,8 @@ async function testRunHistoryByDate(lsIn) {
     SELECT l.tg_thuc_hien AS tg, nd.ho_ten AS nguoi, l.ly_do AS hanh_dong,
            ls.ma_lenh_san_xuat AS doi_tuong, kq.gia_tri_text AS chi_tiet, ${LS.maPhanLenhSql('ls.id')} AS ma_phan,
            (SELECT COALESCE(SUM(tr.so_luong), 0) FROM test_run tr WHERE tr.lenh_san_xuat_id = ls.id
-               AND tr.ket_qua IS DISTINCT FROM 'HUY' AND tr.created_date <= l.tg_thuc_hien + interval '1 minute')::int AS sl_test
+               AND tr.ket_qua IS DISTINCT FROM 'HUY' AND tr.created_date <= l.tg_thuc_hien + interval '1 minute')::int AS sl_test,
+           ls.so_luong_release AS sl_release
     FROM lich_su_trang_thai l
     JOIN ket_qua_checkpoint kq ON kq.id = l.ket_qua_checkpoint_id
     JOIN checkpoint cp ON cp.id = kq.checkpoint_id
@@ -2310,7 +2311,7 @@ async function testRunHistoryByDate(lsIn) {
            NULLIF(concat_ws(' · ', 'Lý do: ' || NULLIF(a.gia_tri_moi->>'ly_do', ''),
              'Cộng vào lệnh đang chạy ' || NULLIF(a.gia_tri_moi->>'cong_vao_lenh', ''),
              CASE WHEN COALESCE(a.gia_tri_moi->>'cong_vao_lenh', '') = '' THEN 'Vào chờ sản xuất' END), '') AS chi_tiet,
-           ${LS.maPhanLenhSql('ls.id')} AS ma_phan, NULL::int AS sl_test
+           ${LS.maPhanLenhSql('ls.id')} AS ma_phan, NULL::int AS sl_test, ls.so_luong_release AS sl_release
       FROM audit_log a
       JOIN lenh_san_xuat ls ON ls.id = (CASE WHEN a.id_ban_ghi ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
                                             THEN a.id_ban_ghi::uuid END)

@@ -16,6 +16,7 @@ const suaDatErp = require('./suaDatErp');
 const kiemPhamErp = require('./kiemPhamErp');
 const oqcErp = require('./oqcErp');
 const { ganThongTinPhanIn, ganCongDoan } = require('../../utils/thongTinLichSu');
+const anKcs = require('./anKcsCongDoan');
 
 const num = (x) => Math.max(0, Number(x) || 0);
 
@@ -320,7 +321,8 @@ async function qcTraVeHistory(loai, date) {
 
 // GHI NHẬN TRẢ VỀ (03/12/2026, người dùng: "ở OQC cho ghi nhận lại những lần trả về, nhập trả về là lỗi gì"): hàng đã bị OQC trả về
 //   và KCS đã kiểm lại NGOÀI XƯỞNG trước khi hệ thống được tích ⇒ OQC chỉ GHI LẠI lần trả về (lỗi bắt buộc + số lần + lý do), tem
-//   KHÔNG bị đẩy về KCS. Đọc body: `ghiNhanTraVe` (true) · `loaiLoiTraVeIds` · `soLanTraVe` (1–10) · `lyDoTraVe`. Trả null khi không ghi.
+//   KHÔNG bị đẩy về KCS. Đọc body: `ghiNhanTraVe` (true) · `loaiLoiTraVeIds` · `soLanTraVe` (1–10) · `lyDoTraVe` · `slLoiTraVe` +
+//   `slKiemTraVe` (06/12/2026 — số nguyên ≥ 0, không bắt buộc, SL lỗi ≤ SL kiểm). Trả null khi không ghi.
 const TOI_DA_LAN_GHI_NHAN = 10;
 async function docGhiNhanTraVe(body) {
   if (!body || !body.ghiNhanTraVe) return null;
@@ -329,8 +331,18 @@ async function docGhiNhanTraVe(body) {
   if (!Number.isInteger(soLan) || soLan < 1 || soLan > TOI_DA_LAN_GHI_NHAN) {
     throw new AppError(`Số lần trả về phải từ 1 đến ${TOI_DA_LAN_GHI_NHAN}`, { status: 422, errorCode: 'SO_LAN_TRA_VE' });
   }
+  const so = (v, ten) => {
+    if (v == null || String(v).trim() === '') return null;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 0 || n > 10000000) throw new AppError(`${ten} phải là số nguyên ≥ 0`, { status: 422, errorCode: 'SL_TRA_VE_SAI' });
+    return n;
+  };
+  const slLoi = so(body.slLoiTraVe, 'SL lỗi'); const slKiem = so(body.slKiemTraVe, 'SL kiểm');
+  if (slLoi != null && slKiem != null && slLoi > slKiem) {
+    throw new AppError('SL lỗi không được lớn hơn SL kiểm', { status: 422, errorCode: 'SL_LOI_VUOT_KIEM' });
+  }
   const lyDo = String(body.lyDoTraVe || '').trim().slice(0, 500) || 'Ghi nhận trả về (đã kiểm lại ngoài xưởng)';
-  return { loi, soLan, lyDo };
+  return { loi, soLan, lyDo, slLoi, slKiem };
 }
 
 // Ghi nhận trả về cho 1 lượt OQC ĐÃ xác nhận (sidebar "Đã hoàn thành") — giờ = giờ lượt − 1 ms ⇒ dấu "Có trả về" của lượt.
@@ -341,7 +353,7 @@ async function ghiNhanTraVeLuotOqc(oqcId, body, actorId) {
   if (l.da_huy) throw new AppError('Lượt OQC này đã bị hủy xác nhận', { status: 409, errorCode: 'DA_HUY' });
   const g = await docGhiNhanTraVe({ ...body, ghiNhanTraVe: true });
   const ids = await withTransaction((client) => repo.ghiNhanTraVeOqc(client,
-    { oqcId, gocId: l.goc_id, soLan: g.soLan, loi: g.loi, lyDo: g.lyDo, truocLuc: l.created_date }, actorId));
+    { oqcId, gocId: l.goc_id, soLan: g.soLan, loi: g.loi, lyDo: g.lyDo, slLoi: g.slLoi, slKiem: g.slKiem, truocLuc: l.created_date }, actorId));
   sockets.emit('quality:updated', { temId: l.tem_id, stage: 'OQC', action: 'GHI_NHAN_TRA_VE' });
   return { oqc_id: oqcId, ma_tem: l.ma_tem, so_lan: ids.length, loi: g.loi };
 }
@@ -484,6 +496,8 @@ async function recordKcs(temId, body, actorId) {
       await repo.congKcsTach(client, temId, dat, actorId);
     }
     await repo.recomputeTemStageMany(client, [temId, temConId].filter(Boolean), actorId);
+    // Phần in 2 công đoạn (06/12/2026): KCS tem công đoạn này ⇒ ẩn khỏi KCS tem công đoạn kia CÙNG ĐỢT (`anKcsCongDoan`).
+    await anKcs.anSauKcsTx(client, temId, { kcsId, nguon: 'KCS', actorId });
   });
   await tracking.moveByTem(temId, 'KIEM', actorId);
   const conLai = conSauChenh - tong; // = 0 khi cân đối; > 0 ở lượt "kiểm một phần" (27/10/2026)
@@ -921,7 +935,8 @@ async function recordOqc(temId, body, actorId) {
     if (guiKh) await repo.luuGuiKhKiemTra(client, oqcId, actorId);
     // Giờ transaction − 1 ms ⇒ trước giờ lượt (cùng CURRENT_TIMESTAMP) ⇒ lượt này mang dấu "Có trả về".
     if (ghiNhan) {
-      await repo.ghiNhanTraVeOqc(client, { oqcId, gocId: moi.tem_goc_id || temId, soLan: ghiNhan.soLan, loi: ghiNhan.loi, lyDo: ghiNhan.lyDo }, actorId);
+      await repo.ghiNhanTraVeOqc(client, { oqcId, gocId: moi.tem_goc_id || temId, soLan: ghiNhan.soLan, loi: ghiNhan.loi, lyDo: ghiNhan.lyDo,
+        slLoi: ghiNhan.slLoi, slKiem: ghiNhan.slKiem }, actorId);
     }
     if (quaGiao > 0) await repo.addOqcLedger(client, temId, quaGiao, actorId, nguon === 'SUA');
     await repo.recomputeTemStage(client, temId, actorId);
@@ -975,6 +990,7 @@ async function oqcHistory(date) {
     doi_tuong: `${pre(r.nguon)}${r.ma_tem || ''}`, ma_phan: r.ma_phan || '',
     // Dấu "có trả về" (03/12/2026): số lần OQC đã trả tem này về TRƯỚC lượt này + lỗi/lý do lần gần nhất — cột "Trả về trước".
     so_lan_tra_ve: Number(r.so_lan_tra_ve) || 0, ly_do_tra_ve: r.ly_do_tra_ve || null, gui_kh_kiem_tra: !!r.gui_kh_kiem_tra,
+    ghi_nhan_tra_ve: r.ghi_nhan_tra_ve || null,
     // Thêm NGUỒN (KCS/Sửa) + SL từ nguồn đó chuyền qua giao (sl_qua_giao) + người kiểm / owner cho giao (01/12/2026).
     chi_tiet: `Nguồn ${src(r.nguon)} · Bốc mẫu ${q0(r.so_luong_kiem)} · Đạt ${q0(r.so_luong_dat)} · Qua giao ${q0(r.sl_qua_giao)}`
       + (r.nguoi_kiem ? ` · Người kiểm ${r.nguoi_kiem}` : '')
@@ -1043,6 +1059,11 @@ async function cancelKcs(kcsId, lyDo, actorId) {
   });
   // `tem_con_id` = tem 17 vừa đảo cùng lượt (null = phần đạt nằm ở tem gốc) — để MỞ LẠI bật đúng tem đó (25/11/2026).
   await repo.logCancelQc('kcs', kcsId, r.tem_id, r.ma_tem, lyDo, actorId, { tem_con_id: temCon ? temCon.id : null });
+  // Tem công đoạn kia bị ẩn do lượt này (06/12/2026) ⇒ xét lại: đợt không còn lượt KCS sống của công đoạn này ⇒ nhả về KCS.
+  //   Chạy SAU dấu hủy (luật đọc `HUY_XAC_NHAN`); lỗi không làm hỏng việc hủy (admin vẫn Mở lại tay được).
+  try {
+    await withTransaction((client) => anKcs.xetLaiTx(client, { kcsIds: [kcsId], actorId, lyDo: `Hủy xác nhận KCS: ${lyDo || ''}`.trim() }));
+  } catch (e) { console.error(`[an-kcs-cong-doan] xét lại sau hủy KCS ${kcsId} lỗi: ${e.message}`); }
   // Báo ERP hủy phiếu kiểm phẩm của lượt này theo IDMES — chạy ngầm (14/10/2026, `utils/erpHuy.js`).
   erpHuy.baoHuyNgam('KCS', kcsId, { lyDo, actorId, maHien: r.ma_tem });
   // Lượt kiểm một phần đã gửi SK6 cho tem 17 (08/11/2026, dòng Lịch sử `ten_bang='sua'` mang id LƯỢT KCS) ⇒ báo hủy cả
@@ -1172,6 +1193,7 @@ async function moLaiKcs(kcsId, lyDo, actorId) {
       await repo.congSlTemCon(client, temCon.id, dat, actorId); // tem 17 đang HUY ⇒ CHO_OQC
     }
     await repo.recomputeTemStageMany(client, [r.tem_id, temCon && temCon.id].filter(Boolean), actorId);
+    await anKcs.anSauKcsTx(client, r.tem_id, { kcsId, nguon: 'MO_LAI_KCS', actorId }); // lượt sống lại ⇒ ẩn lại như KCS mới
     await repo.logMoLaiQcTx(client, 'kcs', kcsId, {
       tem_id: r.tem_id, ma_tem: r.ma_tem, ly_do: ly, huy_audit_id: dauHuy.id, huy_luc: dauHuy.thoi_gian,
       so: { dat, sua, huy, chenh }, tem_con_id: temCon ? temCon.id : null, ma_tem_17: temCon ? temCon.ma_tem : null,

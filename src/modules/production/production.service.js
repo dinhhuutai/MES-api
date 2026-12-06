@@ -3,6 +3,7 @@
 const { withTransaction } = require('../../config/db');
 const { coCotChuyenTem } = require('../../utils/temChuyen');
 const repo = require('./production.repository');
+const anKcs = require('../quality/anKcsCongDoan'); // phần in 2 công đoạn: ẩn tem công đoạn kia cùng đợt (06/12/2026)
 const AppError = require('../../utils/AppError');
 const erpChoHuy = require('../../utils/erpChoHuy');
 const { buildMeta } = require('../../utils/pagination');
@@ -1583,11 +1584,10 @@ async function printTem(phieuId, soLuong, actorId, body) {
   const them = meta.btpTruoc ? { btp: qty } : qty;
   if (target > 0) kiemTranIn(target, await repo.getPrintedTach(phieuId), them);
   // Mig 126/127: tem in kiếng ⇒ bắt buộc loại kiếng + hệ số + SL kiếng (trước khi xin mã tem ERP).
-  // ⚠ 03/12/2026 người dùng chốt (ĐẢO bản 26/11): phần in 2 công đoạn CHỈ KIỂM 1 LẦN ở công đoạn CUỐI ("in kiếng rồi ép
-  //   thì chỉ kiểm tem ép") ⇒ tem của lệnh công đoạn đầu (`la_cong_doan_dau`) mang `tem.cong_doan_dau`: không vào KCS /
-  //   tồn chưa kiểm, khô ⇒ `CHO_CD_SAU`.
+  // ⚠ 06/12/2026 người dùng chốt (thay luật 03/12 "chỉ kiểm tem công đoạn cuối"): tem công đoạn nào khô cũng vào KCS — KHÔNG
+  //   ghi `tem.cong_doan_dau` theo lệnh nữa. Đợt đã có tem công đoạn kia được KCS ⇒ ẩn ngay lúc in (`anKcs.anKhiInTx`).
   const kieng = await loaiKieng.kiemKiengIn(canNhapKieng(lenh?.luong_sx, lenh?.giai_doan), body);
-  const metaCd = { congDoanDau: !!lenh?.la_cong_doan_dau, ...kieng, ...(await boSungTem(body, qty)) };
+  const metaCd = { ...kieng, ...(await boSungTem(body, qty)) };
 
   // In tem xong tự đưa vào xe phơi mặc định + bắt đầu đếm ngược ngay.
   const xe = await repo.getDefaultXePhoi();
@@ -1605,6 +1605,7 @@ async function printTem(phieuId, soLuong, actorId, body) {
   await withTransaction(async (client) => {
     await kiemTran110Tx(client, phieuId, target, them);
     newTemId = await repo.createTem(client, { phieuId, maTem, soLuong: qty, ...meta, ...metaCd }, actorId);
+    await anKcs.anKhiInTx(client, newTemId, actorId);
     await repo.logTemPrint(client, { temId: newTemId, maTem, actorId });
     await repo.logNgayCtTem(client, newTemId, body?.ngayCt, actorId);
     await repo.addTemToXe(client, { temId: newTemId, xeId: xe.id, soLuongPhoi: qty, phut: dryMin }, actorId);
@@ -1732,7 +1733,6 @@ async function printTemBatch(phieuId, items, actorId, body) {
     // eslint-disable-next-line no-await-in-loop
     it.boSungDong = await boSungTem(it.boSung, it.soLuong, nhan);
   }
-  const metaCd = { congDoanDau: !!lenh?.la_cong_doan_dau }; // 03/12/2026: tem công đoạn đầu không vào KCS (xem `printTem`)
 
   const xe = await repo.getDefaultXePhoi();
   if (!xe) throw new AppError('Chưa cấu hình xe phơi để bắt đầu phơi', { status: 409, errorCode: 'NO_XE' });
@@ -1752,11 +1752,12 @@ async function printTemBatch(phieuId, items, actorId, body) {
       const maTem = maTemList[i];
       // GC màu vải nhập RIÊNG từng dòng ở modal gom set → ưu tiên `it.gcMauVai`; không có thì dùng ô chung.
       const temId = await repo.createTem(client, {
-        phieuId, maTem, soLuong: it.soLuong, ...meta, ...metaCd, ...it.kiengDong, ...it.boSungDong,
+        phieuId, maTem, soLuong: it.soLuong, ...meta, ...it.kiengDong, ...it.boSungDong,
         gcMauVai: (it.gcMauVai || '').trim() || meta.gcMauVai,
         ...(it.btpTruoc !== undefined ? { btpTruoc: it.btpTruoc } : {}),
         ...(it.btpCuoi !== undefined ? { btpCuoi: it.btpCuoi } : {}),
       }, actorId);
+      await anKcs.anKhiInTx(client, temId, actorId); // 06/12/2026 — xem `printTem`
       await repo.logTemPrint(client, { temId, maTem, actorId });
       await repo.logNgayCtTem(client, temId, body?.ngayCt, actorId);
       await repo.addTemToXe(client, { temId, xeId: xe.id, soLuongPhoi: it.soLuong, phut: dryMin }, actorId);

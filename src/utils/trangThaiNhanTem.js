@@ -51,7 +51,7 @@ function nhanTemGoc(t, con) {
   } else {
     const conKcs = t.cdd ? 0 : so(t.so_luong) + so(t.sl_chenh_lech) - (so(t.sl_kcs_dat) + so(t.sl_kcs_sua) + so(t.sl_kcs_huy));
     muc(d15, 'Chờ KCS', conKcs, 'info');
-    if (t.cdd && t.trang_thai === 'CHO_CD_SAU') muc(d15, 'Chờ công đoạn sau', so(t.so_luong), 'info');
+    if (t.cdd && t.trang_thai === 'CHO_CD_SAU') muc(d15, 'Ẩn — kiểm ở công đoạn kia', so(t.so_luong), 'info');
   }
   const oqcKcs = so(t.sl_oqc_dat) - so(t.sl_oqc_dat_sua);
   const giaoKcs = so(t.sl_da_giao) - so(t.sl_da_giao_sua);

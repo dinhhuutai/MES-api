@@ -10,6 +10,8 @@ const { getPaging, TRAN_TAI_HET } = require('../../utils/pagination');
 const { nhoDoc } = require('../../utils/cacheDoc');
 const { HAU_TO_CA } = require('../../utils/ca');
 const { laAdmin } = require('../../utils/khoaTem');
+const sockets = require('../../sockets');
+const anKcs = require('../quality/anKcsCongDoan');
 
 // Tem ĐÃ KHÓA (tự động sau 48 giờ / admin khóa tay, `utils/khoaTem.js`): chỉ admin bỏ qua — truyền cho Sửa tem ·
 //   Vải hủy/thiếu · Hủy · Mở lại tem.
@@ -265,6 +267,16 @@ const datKhoaTem = asyncHandler(async (req, res) => {
   return ok(res, kq, `${kq.khoa ? 'Đã khóa' : 'Đã mở khóa'} ${kq.so_tem} tem`);
 });
 
+// MỞ LẠI KCS (06/12/2026) — tem đã ẩn khỏi KCS vì đợt đã kiểm ở công đoạn kia (`quality/anKcsCongDoan.js`). CHỈ ADMIN ('*').
+//   Body { lyDo } bắt buộc.
+const moLaiKcsCongDoan = asyncHandler(async (req, res) => {
+  if (!laAdmin(req.user)) throw new AppError('Chỉ admin mới mở lại tem vào KCS', { status: 403, errorCode: 'CHI_ADMIN' });
+  const kq = await anKcs.moLai(req.params.temId, (req.body && req.body.lyDo) || '', req.user.id);
+  sockets.emit('quality:updated', { temId: kq.tem_id, stage: 'KCS' });
+  sockets.emit('production:updated', { action: 'mo-lai-kcs' });
+  return ok(res, kq, `Đã mở lại tem ${kq.ma_tem} vào KCS`);
+});
+
 // HỦY LẠI ERP (26/11/2026) — báo ERP hủy lại phiếu SF0 của tem đã hủy. CHỈ ADMIN ('*'). Body { lyDo? }.
 const huyLaiErpTem = asyncHandler(async (req, res) => {
   if (!laAdmin(req.user)) throw new AppError('Chỉ admin mới báo ERP hủy lại tem', { status: 403, errorCode: 'CHI_ADMIN' });
@@ -409,7 +421,7 @@ module.exports = {
   toInList, toInCreate, toInUpdate, toInToggle, baoCaoSanXuat, baoCaoDungChuyen, baoCaoKiemHang, baoCaoNhatKyKiemHang, baoCaoSuaHang,
   baoCaoPhanLoaiLoi,
   lyDoBoSungList, lyDoBoSungCreate, lyDoBoSungUpdate, lyDoBoSungToggle, luuLyDoBoSungDotVai,
-  cancelableTem, cancelPrintTem, cancelPrintTemLichSu, reopenableTem, reopenPrintTem, datKhoaTem, huyLaiErpTem,
+  cancelableTem, cancelPrintTem, cancelPrintTemLichSu, reopenableTem, reopenPrintTem, datKhoaTem, huyLaiErpTem, moLaiKcsCongDoan,
   temDaInSX: dsTemDaIn(false), temDaInGiaCong: dsTemDaIn(true),
   closeCandidates, closeProduction,
   reopenCandidates, reopenProduction, pauseLenhChay, doiChuyen, lichSuHoanTat, moLaiTuLichSu,

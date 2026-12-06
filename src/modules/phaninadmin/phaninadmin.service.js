@@ -94,9 +94,8 @@ async function khoaSauKhiSua(phanInId, actorId) {
 // Đổi luồng của phần in (In thường · In kiếng · In + ép · Logo · In kiếng không ép) + "ép ủi trước, in sau". Lý do bắt buộc.
 //   · Bỏ 2 công đoạn (về 1 công đoạn) khi phần in còn LỆNH ÉP sống ⇒ 409 `DA_LAP_EP` — dùng "Bỏ công đoạn ép ủi"
 //     (`boCongDoan`: tự hủy lệnh ép chưa in tem). Chưa lập ⇒ phần ép ủi biến khỏi Release 1 ngay.
-//   · Lệnh sống CHƯA in tem ⇒ đánh lại "công đoạn đầu" theo luồng + thứ tự mới. Lệnh ĐÃ in tem: thôi là công đoạn đầu ⇒
-//     đánh lại + NHẢ tem công đoạn đầu vào KCS (`nhaTemCongDoanDauTx` — để nguyên thì tem kẹt "Chờ công đoạn sau" mãi);
-//     thành công đoạn đầu ⇒ giữ (tem đã đi KCS không kéo lại được) — trả mã lệnh giữ.
+//   · Lệnh sống CHƯA in tem ⇒ đánh lại "công đoạn đầu" (thứ tự 1/2 · 2/2) theo luồng + thứ tự mới; lệnh ĐÃ in tem sẽ thành
+//     công đoạn đầu ⇒ giữ — trả mã lệnh giữ. Về 1 công đoạn ⇒ NHẢ mọi tem đang ẩn khỏi KCS (`nhaTemCongDoanDauTx`).
 //   · Thêm lại 2 công đoạn cho phần in đã "Bỏ công đoạn In" mà lệnh ép đã đổi sang công đoạn duy nhất còn sống ⇒ 409
 //     `DA_BO_CONG_DOAN_IN` (đường này sẽ coi chúng là lệnh IN).
 //   · Đặt `luong_sx_sua_tay` ⇒ đổi phân loại ở trang Tính chất in không ghi đè nữa.
@@ -120,7 +119,11 @@ async function danhLaiCongDoanDauTx(client, lenh, luong, epT, actorId) {
     await repo.datCongDoanLenhTx(client, [k.l.id], { laDau: k.dau }, actorId);
     doiLenh += 1;
   }
-  const temNha = await repo.nhaTemCongDoanDauTx(client, ke.filter((x) => x.nha).map((x) => x.l.id), actorId);
+  // Tem ẩn khỏi KCS (06/12/2026) đi theo ĐỢT đã KCS ở công đoạn kia, không theo thứ tự công đoạn ⇒ chỉ nhả khi phần in
+  //   về 1 công đoạn (hết "công đoạn kia"); còn 2 công đoạn thì đổi thứ tự không đụng tem.
+  const L = require('../../utils/luongSanXuat');
+  const temNha = L.laHaiCongDoan(luong) ? []
+    : await repo.nhaTemCongDoanDauTx(client, lenh.map((x) => x.id), actorId);
   return { doiLenh, giu: ke.filter((x) => x.viec === 'GIU').map((x) => x.l.ma_lenh_san_xuat), temNha };
 }
 

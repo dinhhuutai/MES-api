@@ -1092,6 +1092,14 @@ async function listTemDaIn({
                     WHERE lsb.lenh_san_xuat_id = ls.id
                       AND COALESCE(lsb.so_luong, dvb.so_luong_vai_ve) > 0) AS co_dot_bo_sung`;
   const { soVai, ERP_VAI_LATERAL } = await vaiTemSql();
+  // KIẾNG của tem (06/12/2026, người dùng: badge "In kiếng" ở Danh sách tem in hiện tên + hệ số kiếng thư ký nhập lúc in)
+  //   — `tem.loai_kieng_id` (mig 126) → danh mục `loai_kieng`, `he_so_kieng` (mig 126), `so_luong_kieng` (mig 127); dò cột.
+  const coKieng = await temCoCot('loai_kieng_id');
+  const cotKieng = coKieng
+    ? `t.loai_kieng_id, lkt.ma_hang_hoa AS ma_kieng, lkt.ten AS ten_kieng, t.he_so_kieng::float AS he_so_kieng,
+       ${(await temCoCot('so_luong_kieng')) ? 't.so_luong_kieng' : 'NULL::int'} AS so_luong_kieng`
+    : 'NULL::uuid AS loai_kieng_id, NULL::text AS ma_kieng, NULL::text AS ten_kieng, NULL::float AS he_so_kieng, NULL::int AS so_luong_kieng';
+  const JOIN_KIENG = coKieng ? 'LEFT JOIN loai_kieng lkt ON lkt.id = t.loai_kieng_id' : '';
   // Chọn trang TRƯỚC (chỉ khóa + cột sắp xếp), rồi mới tính nhãn phần in · sự kiện hủy · số ERP cho đúng các tem của trang.
   const dataSql = `
     WITH trang AS MATERIALIZED (
@@ -1107,7 +1115,12 @@ async function listTemDaIn({
            COALESCE(herp.co_sf0, false) AS huy_lai_erp_duoc, COALESCE(herp.chua_huy, false) AS erp_chua_huy,
            ${temDaKhoaSql('t')} AS da_khoa, ${khoaLucSql('t')} AS khoa_luc, ${khoaTaySql('t')} AS khoa_tay,
            to_char(t.gio_sx_bd, 'HH24:MI') AS gio_sx_bd, to_char(t.gio_sx_kt, 'HH24:MI') AS gio_sx_kt,
-           t.btp_truoc, t.btp_cuoi, t.gc_mau_vai, ${cotBsTem},
+           t.btp_truoc, t.btp_cuoi, t.gc_mau_vai, ${cotBsTem}, ${cotKieng},
+           (COALESCE(t.cong_doan_dau, false) AND t.tem_goc_id IS NULL) AS an_kcs,
+           (CASE WHEN COALESCE(t.cong_doan_dau, false) THEN (SELECT jsonb_build_object('boi_ma_tem', aan.gia_tri_moi->>'boi_ma_tem',
+              'cong_doan_boi', aan.gia_tri_moi->>'cong_doan_boi', 'nguon', aan.gia_tri_moi->>'nguon', 'luc', aan.thoi_gian)
+              FROM audit_log aan WHERE aan.ten_bang = 'tem' AND aan.id_ban_ghi = t.id::text AND aan.hanh_dong = 'AN_KCS_CONG_DOAN_KHAC'
+             ORDER BY aan.thoi_gian DESC LIMIT 1) END) AS an_kcs_ly_do,
            t.sl_kcs_dat, t.sl_kcs_sua, t.sl_kcs_huy, t.sl_sua_dat, t.sl_sua_huy,
            t.sl_oqc_dat, t.sl_da_giao, t.sl_chenh_lech,
            ls.id AS lenh_id, ls.ma_lenh_san_xuat, ps.id AS phieu_id, ls.giai_doan, info.luong_sx,
@@ -1123,6 +1136,7 @@ async function listTemDaIn({
                AND a.hanh_dong IN ('ERP_GHI_IN_TEM', 'ERP_GHI_IN_TEM_LOI')
              ORDER BY (a.hanh_dong = 'ERP_GHI_IN_TEM') DESC, a.thoi_gian DESC LIMIT 1) AS ngay_ct
     ${JOIN_GOC.replace('FROM tem t', 'FROM trang JOIN tem t ON t.id = trang.id')}
+    ${JOIN_KIENG}
     ${SU_KIEN_CUOI_LATERAL}
     ${ERP_VAI_LATERAL}
     ${HUY_ERP_LATERAL('t')}
@@ -2556,8 +2570,8 @@ async function accumulateDryTime(client, temId) {
 //   mốc vào KCS của dải Theo dõi / SLA KCS (`siSoTram.MOC_VAO_TEM.KIEM`) — rơi vào tương lai). Ghi audit `XAC_NHAN_KHO`
 //   (giờ phơi dự kiến cũ) để tra ai xác nhận sớm.
 // Số phút CÒN LẠI tới giờ phơi xong dự kiến của phiên đang phơi (khóa phiên `FOR UPDATE`); ≤ 0 ⇒ đã tới giờ.
-// Trạng thái tem khi KHÔ: tem công đoạn đầu (`cong_doan_dau`, mig 126 — 2 công đoạn chỉ kiểm ở công đoạn cuối, người dùng
-//   chốt lại 03/12/2026) ⇒ `CHO_CD_SAU` ("chờ công đoạn sau", không vào KCS); tem thường ⇒ `DA_KHO` (vào hàng đợi KCS).
+// Trạng thái tem khi KHÔ: tem đang ẩn khỏi KCS (`cong_doan_dau` = "tem không kiểm KCS" — phần in 2 công đoạn, đợt đã KCS ở
+//   công đoạn kia, luật `quality/anKcsCongDoan.js`) ⇒ `CHO_CD_SAU`; tem thường ⇒ `DA_KHO` (vào hàng đợi KCS).
 const TT_SAU_KHO = "CASE WHEN cong_doan_dau THEN 'CHO_CD_SAU' ELSE 'DA_KHO' END";
 
 async function phutKhoSomTx(client, temId) {

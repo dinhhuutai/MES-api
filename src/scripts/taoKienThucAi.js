@@ -8,7 +8,7 @@
 // Nguồn:
 //   1. Hướng dẫn sử dụng từng module  docs/huong-dan-su-dung/_nguon/noi_dung/*.mjs   (nội dung bộ tài liệu Word/PDF)
 //   2. Hướng dẫn tổng quan            docs/HUONG-DAN-SU-DUNG*.md, docs/HUONG-DAN-OWNER-SLA.md
-//   3. Luật nghiệp vụ                  CLAUDE.md — chỉ các mục nghiệp vụ (bỏ Tech stack, DB/MCP, coding, triển khai…)
+//   3. Luật nghiệp vụ                  docs/luat/01–07*.md (+ DATABASE.md, docs/database/) — chỉ mục nghiệp vụ (bỏ Tech stack, DB/MCP, coding, triển khai…)
 //   4. Cấu trúc dữ liệu                DATABASE.md
 //   5. Menu + quyền                    frontend/src/constants/modules.js
 // ⚠ LỌC trước khi ghi: địa chỉ IP, đường dẫn máy chủ, dòng có mật khẩu/khóa bí mật, tên user DB.
@@ -152,11 +152,23 @@ async function main() {
       doan.push(...catMarkdown(doc(p), 'HUONG_DAN', path.basename(p, '.md'), (t) => /SLIDE|NotebookLM/i.test(t)));
     }
   });
-  // CLAUDE.md: chỉ giữ mục nghiệp vụ.
-  doan.push(...catMarkdown(doc('CLAUDE.md'), 'LUAT_NGHIEP_VU', 'Luật nghiệp vụ MES',
-    (t) => /Tech Stack|Database & MCP|UI\/UX Design|Coding Rules|Triển khai|Việc đang treo|Quy trình làm việc của Claude/i.test(t)));
-  doan.push(...catMarkdown(doc('DATABASE.md'), 'DU_LIEU', 'Cấu trúc dữ liệu MES',
-    (t) => /^0\. Trạng thái|Kết nối|rò kết nối|Hiệu năng/i.test(t)));
+  // Luật nghiệp vụ: phần lõi ở CLAUDE.md + chi tiết từng module ở docs/luat/ (bỏ UI, coding, triển khai, việc treo).
+  const BO_MUC = /Tech Stack|Database & |UI\/UX Design|Coding Rules|Quy ước code|Triển khai|Việc đang treo|Quy trình làm việc của Claude|Bản đồ luật/i;
+  // 01-tong-quan.md = bản đầy đủ phần lõi CLAUDE.md ⇒ không đọc CLAUDE.md (tránh trùng đoạn).
+  const thuLuat = path.join(GOC, 'docs/luat');
+  if (fs.existsSync(thuLuat)) {
+    fs.readdirSync(thuLuat).filter((f) => /^0[1-7].*\.md$/.test(f)).sort().forEach((f) => {
+      doan.push(...catMarkdown(doc(`docs/luat/${f}`), 'LUAT_NGHIEP_VU', 'Luật nghiệp vụ MES', (t) => BO_MUC.test(t)));
+    });
+  }
+  const BO_DL = (t) => /^0\. Trạng thái|Kết nối|rò kết nối|Hiệu năng|Bản đồ chi tiết/i.test(t);
+  doan.push(...catMarkdown(doc('DATABASE.md'), 'DU_LIEU', 'Cấu trúc dữ liệu MES', BO_DL));
+  const thuDl = path.join(GOC, 'docs/database');
+  if (fs.existsSync(thuDl)) {
+    fs.readdirSync(thuDl).filter((f) => f.endsWith('.md')).sort().forEach((f) => {
+      doan.push(...catMarkdown(doc(`docs/database/${f}`), 'DU_LIEU', 'Cấu trúc dữ liệu MES', BO_DL));
+    });
+  }
 
   const sach = doan
     .map((d) => ({ ...d, tieu_de: locBiMat(d.tieu_de), noi_dung: locBiMat(d.noi_dung) }))

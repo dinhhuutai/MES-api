@@ -26,7 +26,7 @@ const TEN_CD = (luong, gd) => {
   return 'In';
 };
 const TEN_TEM = {
-  IN: 'Mới in', DANG_PHOI: 'Đang phơi (chờ khô)', DA_KHO: 'Đã khô (chờ KCS)', CHO_CD_SAU: 'Chờ công đoạn sau',
+  IN: 'Mới in', DANG_PHOI: 'Đang phơi (chờ khô)', DA_KHO: 'Đã khô (chờ KCS)', CHO_CD_SAU: 'Ẩn khỏi KCS (đợt đã kiểm ở công đoạn kia)',
   CHO_SUA: 'Chờ sửa', CHO_OQC: 'Chờ OQC', OQC_DAT: 'OQC đạt (chờ giao)', DA_GIAO: 'Đã giao', DA_TACH: 'Đã tách sang tem 17', LOAI: 'Loại',
 };
 const nhan = (ma) => STAGE_LABEL[ma] || ma;

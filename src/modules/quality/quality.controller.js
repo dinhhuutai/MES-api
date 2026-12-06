@@ -227,6 +227,19 @@ const bpCreate = asyncHandler(async (req, res) => ok(res, await plService.taoBie
 const bpUpdate = asyncHandler(async (req, res) => { await plService.suaBienPhap(req.params.id, req.body, req.user.id); ok(res, null, 'Đã cập nhật'); });
 const bpToggle = asyncHandler(async (req, res) => { await plService.doiTrangThaiBienPhap(req.params.id, req.body.active !== false, req.user.id); ok(res, null, 'Đã cập nhật'); });
 
+// DỌN TEM ĐẾN GIAO — KHÔNG GỬI ERP (03/12/2026, chỉ admin) — xem `donDenGiao.js`.
+const donDenGiao = require('./donDenGiao');
+const donDenGiaoXem = asyncHandler(async (req, res) => ok(res, await donDenGiao.xemTruoc(req.query.ma)));
+const donDenGiaoMot = asyncHandler(async (req, res) => {
+  const b = req.body || {};
+  ok(res, await donDenGiao.donMot(b.temGocId, b.lyDo, req.user.id), 'Đã dọn tem đến giao (không gửi ERP)');
+});
+const donDenGiaoLuot = asyncHandler(async (req, res) => ok(res, await donDenGiao.dsLuot({ tim: req.query.tim, soNgay: req.query.soNgay })));
+const donDenGiaoHoanTac = asyncHandler(async (req, res) => {
+  const b = req.body || {};
+  ok(res, await donDenGiao.hoanTac(b.nguon, b.lyDo, req.user.id), 'Đã hoàn tác lượt dọn tem');
+});
+
 module.exports = {
   plList, plTraTem, plChiTiet, plLuu, bpList, bpCreate, bpUpdate, bpToggle,
   kcsCandidates, kcsTonChuaKiem, recordKcs, gopTem, suaCandidates, recordSua, oqcCandidates, recordOqc,
@@ -241,4 +254,5 @@ module.exports = {
   moLaiKcsList, moLaiSuaList, moLaiKcs, moLaiSua, plMoLaiList, plMoLai,
   cancelKcsLichSu, cancelSuaLichSu, cancelOqcLichSu, plHuy,
   temSuaList, temSuaDeletedList, temSuaHuy, temSuaMo,
+  donDenGiaoXem, donDenGiaoMot, donDenGiaoLuot, donDenGiaoHoanTac,
 };

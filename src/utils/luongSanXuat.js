@@ -9,10 +9,9 @@
 //     phần ÉP ỦI (`giai_doan = 'EP_UI'`). Mỗi phần có sức chứa release RIÊNG (= SL vải × số đầu BTP), lập kế hoạch phần
 //     nào trước cũng được, 2 lệnh chạy song song. Lệnh IN qua Test Run; lệnh ÉP ỦI vào thẳng Chờ chạy (`boQuaTestRun`).
 //   · CÔNG ĐOẠN ĐẦU (mặc định IN; `phan_in.ep_truoc` ⇒ ÉP) — lệnh mang `la_cong_doan_dau` (thứ tự 1/2 · 2/2, chọn lệnh
-//     suy giai đoạn đợt), tem chép sang `tem.cong_doan_dau`: tem không vào KCS (khô ⇒ `CHO_CD_SAU`). Tem công đoạn CUỐI
-//     mới đi KCS → OQC → giao. (03/12/2026 người dùng chốt "2 công đoạn chỉ kiểm 1 lần — in kiếng rồi ép thì chỉ kiểm tem
-//     ép" — đảo bản 26/11 cho mọi công đoạn đi KCS; tem in giữa 26/11–03/12 gắn cờ bằng
-//     `database/scripts/tem_cong_doan_dau_khong_kcs_0312.sql`.)
+//     suy giai đoạn đợt). Tem công đoạn nào khô xong cũng vào KCS; đợt vải đã được KCS ở 1 công đoạn ⇒ tem công đoạn kia
+//     CÙNG ĐỢT tự ẩn khỏi KCS (`tem.cong_doan_dau` = "tem không kiểm KCS", khô ⇒ `CHO_CD_SAU`) — nguồn luật
+//     `modules/quality/anKcsCongDoan.js`; admin mở lại được.
 //   · LOGO: đợt mới từ ERP vào thẳng Kế hoạch (hệ thống tự xác nhận READY), lệnh không qua Test Run / Release 2
 //     (Release 1 ⇒ chờ chạy).
 //   · Tem công đoạn IN của phần in KIẾNG phải nhập loại kiếng + hệ số kiếng.

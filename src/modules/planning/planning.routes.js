@@ -32,6 +32,11 @@ router.get('/release-list', rbac('RELEASE1'), c.releaseList);
 // Sửa kế hoạch 1 lệnh từ sidebar Danh sách release (28/10/2026) — đọc bằng `GET /replan/:lenhId` có sẵn.
 router.put('/release-list/lenh/:lenhId/ke-hoach', rbac('RELEASE1', 'RELEASE2'), c.releaseListSuaKeHoach);
 router.post('/release-list/lenh/:lenhId/huy-ke-hoach-gop', rbac('RELEASE1', 'RELEASE2'), c.releaseListHuyKeHoachGop);
+// 06/12/2026: dòng kế hoạch gốc của lệnh đã gộp — xem / sửa ngày · giờ · chuyền · thợ in · định mức (không SL, không ERP).
+router.get('/release-list/lenh/:lenhId/ke-hoach-goc', rbac('RELEASE1', 'RELEASE2'), c.releaseListKeHoachGoc);
+router.put('/release-list/lenh/:lenhId/ke-hoach-goc', rbac('RELEASE1', 'RELEASE2'), c.releaseListSuaKeHoachGoc);
+// 06/12/2026: hủy kế hoạch dòng thường (lệnh chưa vào sản xuất) ⇒ rollbackLenh đích Release 1; chỉ khi chưa qua ngày KH.
+router.post('/release-list/lenh/:lenhId/huy-ke-hoach', rbac('RELEASE1', 'RELEASE2'), c.releaseListHuyKeHoach);
 router.get('/release1/done', rbac('RELEASE1'), c.release1Done);
 router.get('/release1/sets', rbac('RELEASE1'), c.releaseSets);
 router.post('/release1/set/:setId', rbac('RELEASE1'), c.releaseSet);

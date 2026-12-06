@@ -91,6 +91,8 @@ router.post('/mo-lai-tem/:temId', rbac('PROD_RUN'), rbac.huyXacNhan(), c.reopenP
 router.post('/mo-lai-tem/:temId/lich-su', rbac('PROD_RUN'), c.reopenPrintTem);
 // KHÓA / MỞ KHÓA TAY THEO TỪNG TEM (18/11/2026) — chỉ admin ('*', controller kiểm). Route tĩnh 1 đoạn, không va `/tem/:temId/*`.
 router.post('/khoa-tem', rbac('PROD_RUN'), c.datKhoaTem);
+// MỞ LẠI KCS tem đã ẩn (phần in 2 công đoạn — đợt đã KCS ở công đoạn kia, 06/12/2026) — chỉ admin ('*', controller kiểm).
+router.post('/tem/:temId/mo-lai-kcs', rbac('PROD_RUN'), c.moLaiKcsCongDoan);
 
 // Đóng lệnh sản xuất (= Chạy hoàn tất, khi lệch SL không bấm được ở màn SX) — trang Hủy lệnh xác nhận
 router.get('/dong-lenh/candidates', rbac('PROD_RUN'), c.closeCandidates);
