@@ -1584,8 +1584,8 @@ async function printTem(phieuId, soLuong, actorId, body) {
   const them = meta.btpTruoc ? { btp: qty } : qty;
   if (target > 0) kiemTranIn(target, await repo.getPrintedTach(phieuId), them);
   // Mig 126/127: tem in kiếng ⇒ bắt buộc loại kiếng + hệ số + SL kiếng (trước khi xin mã tem ERP).
-  // ⚠ 06/12/2026 người dùng chốt (thay luật 03/12 "chỉ kiểm tem công đoạn cuối"): tem công đoạn nào khô cũng vào KCS — KHÔNG
-  //   ghi `tem.cong_doan_dau` theo lệnh nữa. Đợt đã có tem công đoạn kia được KCS ⇒ ẩn ngay lúc in (`anKcs.anKhiInTx`).
+  // ⚠ 07/12/2026 người dùng chốt: phần in 2 công đoạn chỉ tem công đoạn CUỐI đi KCS — tem lệnh công đoạn đầu ẩn ngay lúc in
+  //   (`anKcs.anKhiInTx`, nguồn luật `quality/anKcsCongDoan.js`).
   const kieng = await loaiKieng.kiemKiengIn(canNhapKieng(lenh?.luong_sx, lenh?.giai_doan), body);
   const metaCd = { ...kieng, ...(await boSungTem(body, qty)) };
 

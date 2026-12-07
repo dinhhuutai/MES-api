@@ -23,8 +23,8 @@ const { vaoSuaDuocSql, xuLySql, daNhanSql, dangSuaSql, choNhanSql, coNhanSua } =
 //   bị cộng tổng ở bất kỳ đâu, chỉ dùng làm điều kiện `> 0` và hiển thị (đã rà 05/09/2026).
 // ⚠ Tem con vốn đã không lọt màn KCS (`listKcsCand` còn đòi `trang_thai='DA_KHO'`), nhưng để số âm
 //   hiện lên bảng/báo cáo là mời gọi hiểu nhầm — kẹp ở NGUỒN, đừng vá từng màn.
-// ⚠ `tem.cong_doan_dau` (cột mig 126) = TEM KHÔNG KIỂM KCS ⇒ còn kiểm = 0 ⇒ không lên màn KCS / Excel tồn chưa kiểm. Từ
-//   06/12/2026 cờ do luật "KCS 1 công đoạn ⇒ ẩn tem công đoạn kia cùng đợt" đặt (`anKcsCongDoan.js`), admin mở lại được.
+// ⚠ `tem.cong_doan_dau` (cột mig 126) = TEM KHÔNG KIỂM KCS ⇒ còn kiểm = 0 ⇒ không lên màn KCS / Excel tồn chưa kiểm. Cờ do
+//   luật "phần in 2 công đoạn chỉ KCS tem công đoạn cuối" đặt lúc in tem (`anKcsCongDoan.js`), admin mở lại được.
 const conKcsSql = (a = 't.') =>
   `(CASE WHEN ${a}tem_goc_id IS NOT NULL OR ${a}cong_doan_dau THEN 0 ELSE (${a}so_luong + ${a}sl_chenh_lech) - (${a}sl_kcs_dat + ${a}sl_kcs_sua + ${a}sl_kcs_huy) END)`;
 const CON_KCS = conKcsSql();
