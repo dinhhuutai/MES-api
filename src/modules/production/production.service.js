@@ -1608,7 +1608,7 @@ async function printTem(phieuId, soLuong, actorId, body) {
     await anKcs.anKhiInTx(client, newTemId, actorId);
     await repo.logTemPrint(client, { temId: newTemId, maTem, actorId });
     await repo.logNgayCtTem(client, newTemId, body?.ngayCt, actorId);
-    await repo.addTemToXe(client, { temId: newTemId, xeId: xe.id, soLuongPhoi: qty, phut: dryMin }, actorId);
+    await repo.addTemToXe(client, { temId: newTemId, xeId: xe.id, soLuongPhoi: qty, phut: dryMin, theoTem: true }, actorId);
     vaiCho = await nhanVaiChoTx(client, phieuId, actorId, { temId: newTemId });
   });
   await nhoDauCa(caIn, body, actorId);
@@ -1760,7 +1760,7 @@ async function printTemBatch(phieuId, items, actorId, body) {
       await anKcs.anKhiInTx(client, temId, actorId); // 06/12/2026 — xem `printTem`
       await repo.logTemPrint(client, { temId, maTem, actorId });
       await repo.logNgayCtTem(client, temId, body?.ngayCt, actorId);
-      await repo.addTemToXe(client, { temId, xeId: xe.id, soLuongPhoi: it.soLuong, phut: dryMin }, actorId);
+      await repo.addTemToXe(client, { temId, xeId: xe.id, soLuongPhoi: it.soLuong, phut: dryMin, theoTem: true }, actorId);
       const d = it.dotVaiId ? byId.get(it.dotVaiId) : null;
       out.push({
         tem_id: temId, ma_tem: maTem, dot_vai_id: it.dotVaiId, so_luong: it.soLuong,

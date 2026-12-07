@@ -2512,12 +2512,37 @@ async function listTemChoPhoi({ search = '' }) {
   return rows;
 }
 
-async function addTemToXe(client, { temId, xeId, soLuongPhoi, phut }, actorId) {
-  await client.query(
-    `INSERT INTO tem_xe_phoi (tem_id, xe_phoi_id, so_luong_phoi, tg_bd_phoi, tg_kt_phoi, trang_thai, created_by)
-     VALUES ($1,$2,$3,CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + make_interval(mins => $4), 'DANG_PHOI', $5)`,
-    [temId, xeId, soLuongPhoi ?? null, phut || 0, actorId]
-  );
+// MỐC BẮT ĐẦU PHƠI lúc IN TEM (07/12/2026, người dùng chốt — "để thời gian phơi xong được sớm nhất"): chuyền loại MÁY (chuyền
+//   của TEM, `loai_chuyen.ma_loai` = 'MAY') ⇒ mốc "Đến giờ" người in nhập (`MOC_TEM('t.gio_sx_kt')` — cùng công thức Báo cáo sản
+//   xuất: ngày ca + giờ, ca đêm C3/D2 giờ < 06:00 ⇒ +1 ngày; tem không nhập giờ ⇒ lúc in); Bàn / Robot / khác ⇒ lúc in tem.
+//   Khô xong = mốc + thời gian chờ khô. Mốc đã qua ⇒ job `drying.job` (và lúc mở Chờ khô / KCS) đẩy tem sang DA_KHO.
+//   CHỈ dùng lúc in tem (`theoTem`); thêm tem vào xe bằng tay / phơi lại vẫn tính từ BÂY GIỜ.
+async function mocPhoiTemSql() {
+  const chuyen = await chuyenTemSql({ t: 't', ps: 'ps', ls: 'ls' });
+  return `SELECT CASE WHEN lc.ma_loai = 'MAY' THEN ${MOC_TEM('t.gio_sx_kt')} ELSE t.created_date END AS moc
+    FROM tem t
+    LEFT JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id
+    LEFT JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
+    LEFT JOIN chuyen_san_xuat cs ON cs.id = ${chuyen}
+    LEFT JOIN loai_chuyen lc ON lc.id = cs.loai_chuyen_id
+   WHERE t.id = $1`;
+}
+
+async function addTemToXe(client, { temId, xeId, soLuongPhoi, phut, theoTem = false }, actorId) {
+  if (theoTem) {
+    await client.query(
+      `INSERT INTO tem_xe_phoi (tem_id, xe_phoi_id, so_luong_phoi, tg_bd_phoi, tg_kt_phoi, trang_thai, created_by)
+       SELECT $1, $2, $3, COALESCE(m.moc, CURRENT_TIMESTAMP), COALESCE(m.moc, CURRENT_TIMESTAMP) + make_interval(mins => $4), 'DANG_PHOI', $5
+         FROM (SELECT 1) z LEFT JOIN (${await mocPhoiTemSql()}) m ON true`.replace(/\s+/g, ' '),
+      [temId, xeId, soLuongPhoi ?? null, phut || 0, actorId]
+    );
+  } else {
+    await client.query(
+      `INSERT INTO tem_xe_phoi (tem_id, xe_phoi_id, so_luong_phoi, tg_bd_phoi, tg_kt_phoi, trang_thai, created_by)
+       VALUES ($1,$2,$3,CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + make_interval(mins => $4), 'DANG_PHOI', $5)`,
+      [temId, xeId, soLuongPhoi ?? null, phut || 0, actorId]
+    );
+  }
   await client.query("UPDATE tem SET trang_thai='DANG_PHOI', updated_by=$2, updated_date=CURRENT_TIMESTAMP WHERE id=$1", [temId, actorId]);
 }
 
