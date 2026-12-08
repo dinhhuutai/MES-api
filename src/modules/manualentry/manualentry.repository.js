@@ -118,7 +118,7 @@ async function createChainTx(client, p, actorId) {
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,CURRENT_TIMESTAMP) RETURNING id, ma_phan`,
       [maHangId, ma, p.phanIn?.mau_vai || null, p.phanIn?.kich_vai || null, p.phanIn?.kich_phim || null,
         p.phanIn?.tinh_chat_in || null, p.phanIn?.do_in || null, p.phanIn?.mau_in || null,
-        p.phanIn?.so_luong_don_hang ?? null, luongSx === 'IN_KIENG' || luongSx === 'KIENG_KHONG_EP', p.phanIn?.thoi_gian_cho_kho_phut ?? null,
+        p.phanIn?.so_luong_don_hang ?? null, require('../../utils/luongSanXuat').laKieng(luongSx), p.phanIn?.thoi_gian_cho_kho_phut ?? null,
         chuanHoaDsMa(p.phanIn?.barcode), p.phanIn?.ddh_sub_id || null, p.phanIn?.ghi_chu || null, actorId, luongSx]
     );
     phanInId = r.rows[0].id;

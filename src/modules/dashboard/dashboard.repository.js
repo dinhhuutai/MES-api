@@ -968,14 +968,14 @@ async function timViTriPhanIn(q) {
           WHERE d.phan_in_id = ANY($1::uuid[]) AND d.trang_thai NOT IN ('DA_GOP','DA_HUY') AND d.tg_chuyen_ready IS NOT NULL),
        s AS (
          SELECT dot.id, dot.phan_in_id, dot.tg_chuyen_ready, dot.created_date, dot.thu_tu, dot.so_dot, dot.ma_dot_vai,
-                dot.so_luong_vai_ve, dot.han_giao_hang, p.luong_sx, p.tinh_chat_in, x.gd,
+                dot.so_luong_vai_ve, dot.han_giao_hang, p.luong_sx, p.tinh_chat_in, x.gd, ${L.dotInKiengSql('dot', 'p.luong_sx')} AS in_kieng,
                 ${lenhCd('id')} AS lenh_id, ${lenhCd('trang_thai')} AS lenh_tt
            FROM dot JOIN phan_in p ON p.id = dot.phan_in_id
            CROSS JOIN LATERAL unnest(CASE WHEN ${L.haiCongDoanSql('p')}
                THEN (CASE WHEN ${gdDot} IS NULL THEN ARRAY['${L.GD_IN}','${L.GD_EP}'] ELSE ARRAY[${gdDot}] END)
                ELSE ARRAY[NULL::text] END) AS x(gd))
        SELECT s.phan_in_id, s.ma_dot_vai, s.so_luong_vai_ve AS sl, s.han_giao_hang, s.thu_tu, s.so_dot,
-              s.gd, s.luong_sx, s.tinh_chat_in,
+              s.gd, s.luong_sx, s.tinh_chat_in, s.in_kieng,
               ls.ma_lenh_san_xuat AS ma_lenh, cs.ma_chuyen, (${dotStageCase('s')}) AS stage
          FROM s
          LEFT JOIN lenh_san_xuat ls ON ls.id = s.lenh_id
@@ -1014,9 +1014,9 @@ async function timViTriPhanIn(q) {
     if (d.gd && !paEp.has(d.phan_in_id)) paEp.set(d.phan_in_id, await L.paCongDoanEp(d.tinh_chat_in).catch(() => null)); // eslint-disable-line no-await-in-loop
   }
   const dotTheo = new Map();
-  dots.rows.forEach(({ luong_sx: luong, tinh_chat_in: _tc, gd, ...d }) => {
+  dots.rows.forEach(({ luong_sx: luong, tinh_chat_in: _tc, gd, in_kieng: kiengDot, ...d }) => {
     if (!dotTheo.has(d.phan_in_id)) dotTheo.set(d.phan_in_id, []);
-    dotTheo.get(d.phan_in_id).push({ ...d, cong_doan: gd ? L.nhanCongDoan(L.chuanLuong(luong), gd, paEp.get(d.phan_in_id)) : null });
+    dotTheo.get(d.phan_in_id).push({ ...d, cong_doan: gd ? L.nhanCongDoan(L.chuanLuong(luong), gd, paEp.get(d.phan_in_id), !!kiengDot) : null });
   });
   const temTheo = new Map(tems.rows.map((t) => [t.phan_in_id, t]));
   return {

@@ -40,7 +40,7 @@ const laMaEp = (ma) => maGocCua(ma) !== String(ma || '');
 const gdCuaMa = (ma) => (laMaEp(ma) ? GD_EP : GD_IN);
 const chuanCheDo = (v) => (CHE_DO.includes(v) ? v : 'RIENG');
 
-const HAI_CD = ['IN_KIENG', 'IN_EP'];
+const HAI_CD = [...require('./luongSanXuat').HAI_CONG_DOAN];
 // ⚠ Chưa có bộ checklist ép (chưa chạy mig 131) ⇒ mọi công đoạn đọc bộ gốc (như trước bản 14/11) — `gdReady`/`gdReadySql`
 //   đọc cờ này ĐỒNG BỘ; cờ nạp lúc khởi động (cuối file) và mỗi lần `coBoEp()`.
 const _coBoEp = false; // 17/11/2026: bỏ bộ ép — xem `coBoEp` cuối file
@@ -57,7 +57,7 @@ function gdReady(pin, gd) {
 const cheDoSql = (pin = 'pin') => `COALESCE((SELECT to_jsonb(zt)->>'ready_che_do' FROM tinh_chat_in zt
   WHERE zt.dang_hoat_dong AND zt.ma_chuan = upper(regexp_replace(${pin}.tinh_chat_in, '\\s+', '', 'g')) LIMIT 1), 'RIENG')`;
 // SQL: bộ checklist ('IN' | 'EP_UI') công đoạn `gdExpr` (literal hoặc biểu thức SQL) của phần in `pin` đọc.
-const gdReadySql = (pin, gdExpr) => (!_coBoEp ? `'${GD_IN}'` : `(CASE WHEN ${pin}.luong_sx IS NULL OR ${pin}.luong_sx NOT IN ('IN_KIENG','IN_EP') THEN '${GD_IN}'
+const gdReadySql = (pin, gdExpr) => (!_coBoEp ? `'${GD_IN}'` : `(CASE WHEN ${pin}.luong_sx IS NULL OR ${pin}.luong_sx NOT IN (${HAI_CD.map((x) => `'${x}'`).join(',')}) THEN '${GD_IN}'
   ELSE (CASE ${cheDoSql(pin)} WHEN 'MOT_LAN' THEN '${GD_IN}'
              WHEN 'SAU_THEO_DAU' THEN (CASE WHEN ${pin}.ep_truoc THEN '${GD_EP}' ELSE '${GD_IN}' END)
              ELSE (CASE WHEN ${gdExpr} = '${GD_EP}' THEN '${GD_EP}' ELSE '${GD_IN}' END) END) END)`);

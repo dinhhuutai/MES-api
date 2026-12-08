@@ -61,7 +61,10 @@ async function chiTiet(phanInId) {
   toanCanh.gop = Object.fromEntries([...cay.entries()]);
   return {
     phan_in: pin, ready, dot_vai: dots, loai_dot_vai: loaiDotVai, toan_canh: toanCanh, khoa_erp: khoa, dich_lui: DICH_LUI, luong_sx: LUONG_SX,
-    cong_doan_dot_chon: haiCd ? luaChonCongDoan(L, luong, paEp).map((c) => ({ id: c.ma, ten: c.ten })) : [],
+    // Kiếng ủi + In thường: In kiếng / In cùng mã 'IN' (loại đợt quyết định) ⇒ 1 lựa chọn.
+    cong_doan_dot_chon: haiCd ? [...new Map(luaChonCongDoan(L, luong, paEp).map((c) => [c.ma, {
+      id: c.ma, ten: luong === L.LUONG_3CD && c.ma === L.GD_IN ? 'In / In kiếng (đợt 4I = In kiếng)' : luong === L.LUONG_3CD && c.ma === L.CD_CA_HAI ? 'In / In kiếng + Ép' : c.ten,
+    }])).values()] : [],
     co_cot_cong_doan: haiCd ? await L.coCotCdDot() : false,
   };
 }
@@ -199,6 +202,10 @@ async function dungKeHoachBoCongDoan(phanInId, bo) {
   if (!L.laHaiCongDoan(luongCu)) {
     throw new AppError(`Phần in đang ở luồng ${(L.LUONG_SX.find((x) => x.ma === luongCu) || {}).ten || luongCu} (1 công đoạn) — không có công đoạn để bỏ`,
       { status: 409, errorCode: 'KHONG_HAI_CONG_DOAN' });
+  }
+  if (luongCu === L.LUONG_3CD) {
+    throw new AppError('Phần in 3 công đoạn (In kiếng + Ép + In) — bỏ công đoạn bằng cách đổi luồng ở ô "Luồng sản xuất" (hủy lệnh của công đoạn bỏ trước)',
+      { status: 409, errorCode: 'BA_CONG_DOAN' });
   }
   const boGd = L.chuanGd(bo);
   const giuGd = boGd === L.GD_IN ? L.GD_EP : L.GD_IN;
@@ -428,11 +435,14 @@ async function dungKeHoachThemCongDoan(phanInId, epTruocVao) {
       { status: 409, errorCode: 'DA_HAI_CONG_DOAN' });
   }
   const { luong: luongMoi, them } = huong;
+  // Kiếng ủi + In thường (08/12/2026): thêm công đoạn In THƯỜNG — lệnh In kiếng / Ép đang có GIỮ NGUYÊN (khác Logo + In).
+  const inThuong = !!huong.inThuong;
+  const doiLenhCu = them === L.GD_IN && !inThuong;
   const giuGd = them === L.GD_IN ? L.GD_EP : L.GD_IN;
-  const epT = !!epTruocVao;
+  const epT = inThuong ? !!pin.ep_truoc : !!epTruocVao; // In thường: thứ tự không cố định — giữ thứ tự In kiếng / Ép đang có
   const paEp = await L.paCongDoanEp(pin.tinh_chat_in);
-  const nhanThem = L.nhanCongDoan(luongMoi, them, paEp);
-  const nhanGiu = L.nhanCongDoan(luongMoi, giuGd, paEp);
+  const nhanThem = inThuong ? 'In' : L.nhanCongDoan(luongMoi, them, paEp);
+  const nhanGiu = inThuong ? 'In kiếng + Ép' : L.nhanCongDoan(luongMoi, giuGd, paEp);
   const [lenhRaw, kht, dots, hskt] = await Promise.all([
     repo.lenhTheoCongDoan(phanInId), repo.keHoachTamTheoCongDoan(phanInId), repo.dotChoThemCongDoan(phanInId),
     hsktRepo.activeHsktOfPhanIn(phanInId),
@@ -440,11 +450,11 @@ async function dungKeHoachThemCongDoan(phanInId, epTruocVao) {
   const chan = []; const canhBao = [];
 
   // 1) Logo + In: lệnh / kế hoạch tạm đang có (công đoạn duy nhất 'IN' của luồng Logo) thành công đoạn ép.
-  const lenhDoiGd = them === L.GD_IN ? lenhRaw.filter((l) => l.gd === L.GD_IN) : [];
+  const lenhDoiGd = doiLenhCu ? lenhRaw.filter((l) => l.gd === L.GD_IN) : [];
   lenhDoiGd.filter((l) => l.so_phan_in > 1).forEach((l) => {
     chan.push(`Lệnh ${l.ma_lenh_san_xuat} gom ${l.so_phan_in} phần in — đổi công đoạn sẽ kéo theo phần in khác, xử lý tay trước`);
   });
-  const khtDoiGd = them === L.GD_IN ? kht.filter((k) => L.chuanGd(k.gd) === L.GD_IN) : [];
+  const khtDoiGd = doiLenhCu ? kht.filter((k) => L.chuanGd(k.gd) === L.GD_IN) : [];
   if (khtDoiGd.length && !(await L.khtCoCotGd())) {
     chan.push('Kế hoạch tạm chưa có cột công đoạn (chưa chạy mig 128) — xóa kế hoạch tạm của phần in trước');
   }
@@ -455,9 +465,13 @@ async function dungKeHoachThemCongDoan(phanInId, epTruocVao) {
   const qc = dots.length ? await planningRepo.getDotVaiForCompose(dots.map((d) => d.id)) : [];
   const qcMap = new Map(qc.map((r) => [String(r.id), r]));
   const dot = dots.map((d) => {
-    const thuoc = L.dotThuocGd(luongMoi, d.ma_loai, them, d.cong_doan_dot);
+    // In thường: chỉ đợt KHÔNG kiếng (đợt 4I là In kiếng — công đoạn đang có).
+    const thuoc = L.dotThuocGd(luongMoi, d.ma_loai, them, d.cong_doan_dot) && !(inThuong && L.inKiengDot(luongMoi, d.ma_loai));
     return { ...d, thuoc, gd_dot: L.dotGd(luongMoi, d.ma_loai, d.cong_doan_dot), ready: !!(qcMap.get(d.id) || {}).qc_done, sl_moi: thuoc ? d.so_luong : 0 };
   });
+  if (inThuong && !dot.some((d) => d.thuoc)) {
+    canhBao.push('Chưa có đợt vải cho In thường (đợt 3I của ERP mang In thường + Ép) — thêm bằng "Thêm đợt vải", chọn công đoạn In');
+  }
   if (luongMoi === 'IN_KIENG') {
     dot.filter((d) => d.gd_dot === L.GD_EP && (d.ma_lenh || d.co_kht)).forEach((d) => {
       chan.push(`Đợt ${d.ma_dot_vai} (${d.ten_loai || d.ma_loai || 'không rõ loại'}) sẽ thành đợt công đoạn Ép (kiếng ủi: chỉ đợt 4I là In kiếng) `
@@ -495,7 +509,7 @@ async function dungKeHoachThemCongDoan(phanInId, epTruocVao) {
     canhBao.push('Phần in chưa có hồ sơ kỹ thuật — công đoạn In chưa có phương án in (nằm chip Khác ở Release 1)');
   }
   return {
-    pin, luongCu, luongMoi, them, giuGd, epT, nhanThem, nhanGiu, lenhRaw, lenhDoiGd, khtDoiGd, keDau, dot, dotLap, dichKhong,
+    inThuong, doiLenhCu, pin, luongCu, luongMoi, them, giuGd, epT, nhanThem, nhanGiu, lenhRaw, lenhDoiGd, khtDoiGd, keDau, dot, dotLap, dichKhong,
     hskt: hs, canPaIn, goiYPa, chan, canhBao,
   };
 }
@@ -505,7 +519,7 @@ function moTaKeHoachThem(kh) {
   const tenL = (ma) => (L.LUONG_SX.find((x) => x.ma === ma) || {}).ten || ma;
   const doi = new Set(kh.lenhDoiGd.map((l) => l.id));
   return {
-    ma_phan: kh.pin.ma_phan, them: kh.them, nhan_them: kh.nhanThem, nhan_giu: kh.nhanGiu, ep_truoc: kh.epT,
+    ma_phan: kh.pin.ma_phan, them: kh.them, in_thuong: kh.inThuong, nhan_them: kh.nhanThem, nhan_giu: kh.nhanGiu, ep_truoc: kh.epT,
     luong_cu: kh.luongCu, luong_moi: kh.luongMoi, ten_luong_cu: tenL(kh.luongCu), ten_luong_moi: tenL(kh.luongMoi),
     cong_doan_dau: kh.epT ? (kh.them === L.GD_EP ? kh.nhanThem : kh.nhanGiu) : (kh.them === L.GD_IN ? kh.nhanThem : kh.nhanGiu),
     lenh: kh.keDau.map(({ l, dau, viec, nha }) => ({
@@ -568,14 +582,14 @@ async function themCongDoan(phanInId, body = {}, actorId) {
       throw new AppError('Luồng của phần in vừa bị đổi ở nơi khác — tải lại rồi làm lại', { status: 409, errorCode: 'DA_DOI' });
     }
     let lenhDoi = [];
-    if (kh.them === L.GD_IN) {
+    if (kh.doiLenhCu) {
       lenhDoi = (await repo.lenhTheoCongDoan(phanInId, client)).filter((l) => l.gd === L.GD_IN);
       if (lenhDoi.some((l) => l.so_phan_in > 1)) {
         throw new AppError('Vừa có lệnh gom nhiều phần in — tải lại rồi xem trước lại', { status: 409, errorCode: 'DA_DOI' });
       }
       await repo.doiGdLenhTx(client, lenhDoi.map((l) => l.id), L.GD_EP, actorId);
     }
-    const khtDoi = kh.them === L.GD_IN && coCotKht
+    const khtDoi = kh.doiLenhCu && coCotKht
       ? await repo.doiKeHoachTamGdTx(client, kh.khtDoiGd.map((k) => k.id), L.GD_IN, L.GD_EP) : 0;
     await repo.datLuongPhanInTx(client, phanInId, kh.luongMoi, kh.epT, actorId);
     const d = await danhLaiCongDoanDauTx(client, await repo.lenhTheoCongDoan(phanInId, client), kh.luongMoi, kh.epT, actorId);
@@ -676,9 +690,18 @@ const LOAI_DOT_MAC_DINH = 'SO_LUONG';
 // Các lựa chọn công đoạn của đợt tay theo luồng phần in. `ma` = giá trị `cong_doan_dot` (null = phần in 1 công đoạn);
 //   `nut` = nút FE (IN · KIENG · LOGO · EP · CA_HAI); `loai_goi_y` = loại đợt mặc định khi chọn (kiếng ủi In kiếng ⇒ 4I).
 function luaChonCongDoan(L, luong, paEp) {
-  const tenEp = luong === 'IN_KIENG' ? 'Ép' : (L.nhanCongDoan(luong, L.GD_EP, paEp) || 'Logo');
+  const tenEp = luong === 'IN_KIENG' || luong === L.LUONG_3CD ? 'Ép' : (L.nhanCongDoan(luong, L.GD_EP, paEp) || 'Logo');
   const nutEp = tenEp === 'Ép' ? 'EP' : 'LOGO';
   const mot = (nut, ten) => [{ ma: null, nut, ten, gd: [L.GD_IN], loai_goi_y: LOAI_DOT_MAC_DINH }];
+  // Kiếng ủi + In thường: In kiếng và In đều `cong_doan_dot` 'IN' — phân biệt bằng LOẠI ĐỢT (`loai_bat_buoc` 4I / `loai_cam` 4I).
+  if (luong === L.LUONG_3CD) {
+    return [
+      { ma: L.GD_IN, nut: 'KIENG', ten: 'In kiếng', gd: [L.GD_IN], loai_goi_y: L.LOAI_DOT_KIENG, loai_bat_buoc: L.LOAI_DOT_KIENG },
+      { ma: L.GD_IN, nut: 'IN', ten: 'In', gd: [L.GD_IN], loai_goi_y: LOAI_DOT_MAC_DINH, loai_cam: L.LOAI_DOT_KIENG },
+      { ma: L.GD_EP, nut: 'EP', ten: 'Ép', gd: [L.GD_EP], loai_goi_y: LOAI_DOT_MAC_DINH },
+      { ma: L.CD_CA_HAI, nut: 'CA_HAI', ten: 'In + Ép', gd: [L.GD_IN, L.GD_EP], loai_goi_y: LOAI_DOT_MAC_DINH, loai_cam: L.LOAI_DOT_KIENG },
+    ];
+  }
   if (luong === 'IN_KIENG') {
     return [
       { ma: L.GD_IN, nut: 'KIENG', ten: 'In kiếng', gd: [L.GD_IN], loai_goi_y: L.LOAI_DOT_KIENG },
@@ -701,13 +724,14 @@ function luaChonCongDoan(L, luong, paEp) {
 function tenCongDoanDot(L, luong, maLoai, cdDot, paEp) {
   if (!L.laHaiCongDoan(luong)) return congDoanCuaDot(L, luong, maLoai, paEp).map((c) => c.ten).join(' + ');
   const g = L.dotGd(luong, maLoai, cdDot);
-  return (g ? [g] : [L.GD_IN, L.GD_EP]).map((x) => L.nhanCongDoan(luong, x, paEp)).join(' + ');
+  return (g ? [g] : [L.GD_IN, L.GD_EP]).map((x) => L.nhanCongDoan(luong, x, paEp, L.inKiengDot(luong, maLoai))).join(' + ');
 }
 
 // Công đoạn (mã gd + nhãn) mà 1 đợt loại `maLoai` mang, theo luồng phần in.
 function congDoanCuaDot(L, luong, maLoai, paEp) {
   if (luong === 'IN_KIENG') return L.dotGd(luong, maLoai) === L.GD_IN ? [{ gd: L.GD_IN, ten: 'In kiếng' }] : [{ gd: L.GD_EP, ten: 'Ép' }];
   if (luong === 'IN_EP') return [{ gd: L.GD_IN, ten: 'In' }, { gd: L.GD_EP, ten: L.nhanCongDoan(luong, L.GD_EP, paEp) || 'Logo' }];
+  if (luong === L.LUONG_3CD) return L.dotGd(luong, maLoai) === L.GD_IN ? [{ gd: L.GD_IN, ten: 'In kiếng' }] : [{ gd: L.GD_IN, ten: 'In' }, { gd: L.GD_EP, ten: 'Ép' }];
   if (luong === 'LOGO') return [{ gd: L.GD_IN, ten: 'Logo/Ép' }];
   if (luong === 'KIENG_KHONG_EP') return [{ gd: L.GD_IN, ten: 'In kiếng' }];
   return [{ gd: L.GD_IN, ten: 'In' }];
@@ -731,8 +755,8 @@ async function dungKeHoachDotTay(phanInId) {
   ]);
   const loai = loais.map((l) => ({ ...l, cong_doan: congDoanCuaDot(L, luong, l.ma_loai, paEp) }));
   // Nút chọn nhanh theo CÔNG ĐOẠN (FE) ⇒ loại đợt mặc định tương ứng.
-  const nhanh = luong === 'IN_KIENG'
-    ? [{ ma: 'IN_KIENG', ten: 'In kiếng (đợt 4I)' }, { ma: LOAI_DOT_MAC_DINH, ten: 'Ép (đợt 3I)' }]
+  const nhanh = luong === 'IN_KIENG' || luong === L.LUONG_3CD
+    ? [{ ma: 'IN_KIENG', ten: 'In kiếng (đợt 4I)' }, { ma: LOAI_DOT_MAC_DINH, ten: luong === 'IN_KIENG' ? 'Ép (đợt 3I)' : 'In + Ép (đợt 3I)' }]
     : [{ ma: LOAI_DOT_MAC_DINH, ten: congDoanCuaDot(L, luong, LOAI_DOT_MAC_DINH, paEp).map((c) => c.ten).join(' + ') }];
   const canhBao = [];
   if (!dots.length) canhBao.push('Phần in không còn đợt vải sống — nhập SL + hạn giao tay');
@@ -759,6 +783,7 @@ async function themDotVai(phanInId, body = {}, actorId) {
     nhanh: kh.nhanh, hai_cong_doan_chung: kh.luong === 'IN_EP',
     // 25/11/2026: lựa chọn công đoạn tự do (4 nút FE) — `co_cot_cong_doan` = đã chạy mig 139 (chưa ⇒ chỉ chọn theo luật loại đợt).
     cong_doan_chon: kh.chon, cong_doan_mac_dinh: (kh.chon.find((c) => c.ma === L.CD_CA_HAI && kh.luong === 'IN_EP') || kh.chon[0]).ma,
+    nut_mac_dinh: (kh.chon.find((c) => c.ma === L.CD_CA_HAI && kh.luong === 'IN_EP') || kh.chon[0]).nut,
     co_cot_cong_doan: kh.coCot,
     goi_y_nguon: kh.dots.length ? kh.dots[kh.dots.length - 1].id : null,
     dich_ho_tro: DICH_DOT_TAY, chan: [], canh_bao: kh.canhBao,
@@ -774,7 +799,9 @@ async function themDotVai(phanInId, body = {}, actorId) {
   let cdDot = null;
   let cdChon = null;
   if (haiCd && body && Object.prototype.hasOwnProperty.call(body, 'congDoanDot')) {
-    cdChon = kh.chon.find((c) => c.ma === L.chuanCdDot(body.congDoanDot));
+    // `nutCd` (FE mới) phân biệt In kiếng / In của kiếng ủi + In thường (cùng `cong_doan_dot` 'IN').
+    cdChon = (body.nutCd && kh.chon.find((c) => c.nut === String(body.nutCd) && c.ma === L.chuanCdDot(body.congDoanDot)))
+      || kh.chon.find((c) => c.ma === L.chuanCdDot(body.congDoanDot));
     if (!cdChon) {
       throw new AppError(`Phần in ${kh.pin.ma_phan} (${kh.tenLuong}) không có công đoạn này — chọn ${kh.chon.map((c) => c.ten).join(' / ')}, `
         + 'hoặc dùng "Thêm 1 công đoạn" trước', { status: 422, errorCode: 'CONG_DOAN_SAI' });
@@ -789,7 +816,14 @@ async function themDotVai(phanInId, body = {}, actorId) {
       cdDot = null;
     }
   }
-  const loai = cdChon ? { ...loaiGoc, cong_doan: cdChon.gd.map((g) => ({ gd: g, ten: L.nhanCongDoan(kh.luong, g, kh.paEp) })) } : loaiGoc;
+  if (cdChon && cdChon.loai_bat_buoc && loaiGoc.ma_loai !== cdChon.loai_bat_buoc) {
+    throw new AppError(`Đợt ${cdChon.ten} phải là loại đợt In kiếng (4I)`, { status: 422, errorCode: 'LOAI_DOT_SAI' });
+  }
+  if (cdChon && cdChon.loai_cam && loaiGoc.ma_loai === cdChon.loai_cam) {
+    throw new AppError(`Đợt ${cdChon.ten} không được là loại In kiếng (4I) — loại 4I là công đoạn In kiếng`, { status: 422, errorCode: 'LOAI_DOT_SAI' });
+  }
+  const kiengLoai = L.inKiengDot(kh.luong, loaiGoc.ma_loai);
+  const loai = cdChon ? { ...loaiGoc, cong_doan: cdChon.gd.map((g) => ({ gd: g, ten: L.nhanCongDoan(kh.luong, g, kh.paEp, kiengLoai) })) } : loaiGoc;
   const nguon = dotNguonId ? kh.dots.find((d) => d.id === String(dotNguonId)) : null;
   if (dotNguonId && !nguon) throw new AppError('Đợt nguồn không thuộc phần in này / đã hủy', { status: 422, errorCode: 'DOT_NGUON_SAI' });
   const sl = soLuong == null || soLuong === '' ? (nguon ? nguon.so_luong : NaN) : Number(soLuong);

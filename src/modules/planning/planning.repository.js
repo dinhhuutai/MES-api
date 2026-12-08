@@ -35,7 +35,7 @@ const { temTrongKySql } = require('../../utils/ngaySxTem');
 // BTP khác kế hoạch (mig 120): đợt có cờ release được 2 × SL vải (2 đầu tấm vải, 2 kế hoạch) — nguồn luật duy nhất.
 const { coBtpSql, soDauSql, sucChuaSql, conReleaseSql, conRelease, coDauCho } = require('../../utils/btpKhacKh');
 // Luồng sản xuất theo tính chất in (mig 126): phần in 2 công đoạn (in kiếng / in + ép) có phần ÉP ỦI release RIÊNG.
-const {
+const { lenhInKiengSql,
   daRelSql, gdSql, haiCongDoanSql, GD_IN, GD_EP, chuanGd, khtGdSql, khtLaGdSql, khtCoCotGd, paCongDoanSql, boQuaTestRunLenhSql,
   dotThuocGdSql, dotGdSql, gdChinhDotSql,
 } = require('../../utils/luongSanXuat');
@@ -256,6 +256,7 @@ async function lenhDangChayCuaPhanIn(phanInIds, chuyenId, cungNgcLenhId = null) 
      AND (SELECT count(*) FROM phieu_san_xuat p2 WHERE p2.lenh_san_xuat_id = ls.id AND p2.trang_thai <> 'HUY') = 1
      AND ($3::uuid IS NULL OR ${khoaNgcLenhSql('ls.id')} = ${khoaNgcLenhSql('$3::uuid')})
      AND ($3::uuid IS NULL OR ${gdSql('ls')} = (SELECT ${gdSql('l3')} FROM lenh_san_xuat l3 WHERE l3.id = $3::uuid))
+     AND ($3::uuid IS NULL OR ${lenhInKiengSql('ls')} = (SELECT ${lenhInKiengSql('l4')} FROM lenh_san_xuat l4 WHERE l4.id = $3::uuid))
    ORDER BY dv.phan_in_id, (COALESCE(ps.chuyen_id, ls.chuyen_id) IS NOT DISTINCT FROM $2::uuid) DESC,
      (SELECT COALESCE(SUM(t.so_luong), 0) FROM tem t WHERE t.phieu_san_xuat_id = ps.id AND t.trang_thai <> 'HUY') DESC,
      ls.ma_lenh_san_xuat`;

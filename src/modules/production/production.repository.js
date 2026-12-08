@@ -29,6 +29,7 @@ const { khoaNgcLenhSql, khoaNgcSql } = require('../../utils/nhaGiaCong'); // đ�
 const { MOC_TEM } = require('./baoCaoSanXuat');
 const { chuanMaChuyen, chuanMaChuyenSql } = require('../../utils/maChuyen');
 const { loaiChuyenTinhCaSql } = require('../../utils/ca');
+const { lenhInKiengSql } = require('../../utils/luongSanXuat');
 const { laTemSuaSql } = require('../../utils/temCon');
 const { docLocSoLuong, dkSoLuongSql } = require('../../utils/locSoLuong');
 // Tem ĐÃ KHÓA (tự động sau 48 giờ / admin khóa tay từng tem) ⇒ khóa sửa / hủy / mở lại, trừ admin — luật ở `utils/khoaTem.js`.
@@ -226,6 +227,7 @@ async function listProductionCandidates({ search = '', offset = 0, limit = 20 })
       AND ($1 = '' OR ls.ma_lenh_san_xuat ~* $1 OR ${lenhPhanInMatch('ls.id', '$1')})`;
   const dataSql = `
     SELECT ls.id, ls.ma_lenh_san_xuat, ls.so_luong_release, ls.chuyen_id, ls.ngay_ke_hoach, ls.giai_doan, info.luong_sx,
+           (CASE WHEN info.luong_sx = 'KIENG_EP_IN' THEN ${lenhInKiengSql('ls')} END) AS in_kieng,
            cs.ma_chuyen, cs.ten_chuyen, lc.ma_loai AS ma_loai_chuyen, lc.ten_loai AS ten_loai_chuyen,
            info.ten_khach_hang, info.ma_don_hang, info.ma_hang, info.phan_in_id,
            info.mau_vai, info.kich_vai, info.kich_phim, info.ma_phan,
@@ -453,6 +455,7 @@ async function getLenhBasic(lenhId) {
             cs.ma_chuyen, cs.ten_chuyen, ls.chuyen_id AS chuyen_kh_id, ck.ma_chuyen AS ma_chuyen_kh, ck.ten_chuyen AS ten_chuyen_kh,
             ${PHAN_AGG} AS phan_list,
             (CASE WHEN ls.giai_doan = 'EP_UI' THEN 'EP_UI' ELSE 'IN' END) AS giai_doan, ls.la_cong_doan_dau,
+            ${lenhInKiengSql('ls')} AS in_kieng,
             (SELECT pl.luong_sx FROM lenh_sx_dot_vai ll JOIN dot_vai_ve dl ON dl.id = ll.dot_vai_ve_id
                JOIN phan_in pl ON pl.id = dl.phan_in_id
               WHERE ll.lenh_san_xuat_id = COALESCE(ls.lenh_lien_ket_id, ls.id) ORDER BY pl.ma_phan LIMIT 1) AS luong_sx
@@ -1167,6 +1170,7 @@ async function docLenhGopTx(client, ids) {
     `SELECT ls.id, ls.ma_lenh_san_xuat, ls.trang_thai, COALESCE(ps.chuyen_id, ls.chuyen_id) AS chuyen_id,
             COALESCE(ls.so_luong_release,0)::int AS so_luong_release,
             (CASE WHEN ls.giai_doan = 'EP_UI' THEN 'EP_UI' ELSE 'IN' END) AS giai_doan, ls.la_cong_doan_dau,
+            ${lenhInKiengSql('ls')} AS in_kieng,
             ps.id AS phieu_id,
             COALESCE((SELECT SUM(t.so_luong) FROM tem t WHERE t.phieu_san_xuat_id = ps.id AND t.trang_thai <> 'HUY'), 0)::int AS da_in,
             (SELECT COUNT(*) FROM phieu_san_xuat p2 WHERE p2.lenh_san_xuat_id = ls.id AND p2.trang_thai <> 'HUY')::int AS so_phieu,

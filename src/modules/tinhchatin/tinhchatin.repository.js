@@ -7,7 +7,7 @@ const { MA_TCIN_SQL } = require('../../utils/tinhChatIn');
 //   (đã chạy theo luồng cũ; đổi thì dùng Quản trị phần in). Trả số phần in đổi.
 async function apLuongChoPhanInTx(client, ma, luong) {
   const { rowCount } = await client.query(
-    `UPDATE phan_in pin SET luong_sx = $2::varchar, la_in_kieng = ($2::varchar IN ('IN_KIENG','KIENG_KHONG_EP')), luong_sx_tg = CURRENT_TIMESTAMP
+    `UPDATE phan_in pin SET luong_sx = $2::varchar, la_in_kieng = ${require('../../utils/luongSanXuat').laKiengSql('$2::varchar')}, luong_sx_tg = CURRENT_TIMESTAMP
       WHERE ${MA_TCIN_SQL('pin.tinh_chat_in')} = $1 AND NOT pin.luong_sx_sua_tay
         AND pin.luong_sx IS DISTINCT FROM $2::varchar
         AND NOT EXISTS (SELECT 1 FROM dot_vai_ve dv JOIN lenh_sx_dot_vai lsd ON lsd.dot_vai_ve_id = dv.id

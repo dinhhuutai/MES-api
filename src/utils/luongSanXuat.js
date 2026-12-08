@@ -37,10 +37,19 @@ const LUONG_SX = [
   { ma: 'IN_EP', ten: 'In + Logo' },
   { ma: 'LOGO', ten: 'Logo' },
   { ma: 'KIENG_KHONG_EP', ten: 'In kiếng' },
+  { ma: 'KIENG_EP_IN', ten: 'In kiếng + Ép + In' },
 ];
 const MA_LUONG_SX = new Set(LUONG_SX.map((l) => l.ma));
-const HAI_CONG_DOAN = new Set(['IN_KIENG', 'IN_EP']);
-const LUONG_KIENG = new Set(['IN_KIENG', 'KIENG_KHONG_EP']);
+// ⚠⚠ KIẾNG ỦI CÓ IN THƯỜNG `KIENG_EP_IN` (08/12/2026, người dùng chốt: "vừa in kiếng vừa ép vừa in"): 3 công đoạn In kiếng ·
+//   Ép · In nhưng VẪN 2 `giai_doan` ('IN' · 'EP_UI') — công đoạn In của đợt là In KIẾNG hay In THƯỜNG theo LOẠI ĐỢT
+//   (`inKiengDot`: đợt 4I ⇒ In kiếng; đợt khác — ERP 3I — ⇒ In thường + Ép, như đợt In + Logo). Sức chứa release / kế hoạch
+//   tạm đã tính theo đợt × công đoạn ⇒ không đụng nhau. Lệnh In kiếng và lệnh In thường KHÔNG BAO GIỜ gom / gộp chung
+//   (`khoaLoaiIn` / `lenhInKiengSql`). Tem In kiếng nhập kiếng + không KCS (`anKcsCongDoan`); tem In thường đi KCS, gửi ERP
+//   như in thường (không trường kiếng). Thứ tự 3 công đoạn không cố định.
+const LUONG_3CD = 'KIENG_EP_IN';
+const HAI_CONG_DOAN = new Set(['IN_KIENG', 'IN_EP', LUONG_3CD]);
+const LUONG_KIENG = new Set(['IN_KIENG', 'KIENG_KHONG_EP', LUONG_3CD]);
+const DS_SQL = (set) => [...set].map((x) => `'${x}'`).join(',');
 const GD_IN = 'IN';
 const GD_EP = 'EP_UI';
 
@@ -49,14 +58,15 @@ const laHaiCongDoan = (luong) => HAI_CONG_DOAN.has(luong);
 const laLogo = (luong) => luong === 'LOGO';
 // Phần in kiếng (2 công đoạn hoặc đã bỏ ép) — nguồn của cờ gương `phan_in.la_in_kieng`.
 const laKieng = (luong) => LUONG_KIENG.has(luong);
-const laKiengSql = (expr) => `(${expr} IN ('IN_KIENG','KIENG_KHONG_EP'))`;
+const laKiengSql = (expr) => `(${expr} IN (${DS_SQL(LUONG_KIENG)}))`;
 // Công đoạn của 1 lệnh: chỉ 'EP_UI' là ép, còn lại (IN / NULL / '') là in.
 const chuanGd = (gd) => (gd === GD_EP ? GD_EP : GD_IN);
 // Công đoạn ĐẦU của phần in 2 công đoạn (null nếu 1 công đoạn).
 const congDoanDau = (luong, epTruoc) => (laHaiCongDoan(luong) ? (epTruoc ? GD_EP : GD_IN) : null);
 const laCongDoanDau = (luong, epTruoc, gd) => congDoanDau(luong, epTruoc) === chuanGd(gd);
 // Tem công đoạn IN của phần in kiếng (kể cả kiếng đã bỏ ép) ⇒ bắt buộc loại kiếng + hệ số.
-const canNhapKieng = (luong, gd) => laKieng(luong) && chuanGd(gd) === GD_IN;
+//   KIENG_EP_IN: chỉ lệnh In của đợt kiếng (`kiengDot` — lệnh loader trả `in_kieng`).
+const canNhapKieng = (luong, gd, kiengDot) => laKieng(luong) && chuanGd(gd) === GD_IN && (luong !== LUONG_3CD || kiengDot === true);
 // LỆNH KHÔNG QUA TEST RUN — vào thẳng Chờ chạy (`RELEASE_2`) ngay lúc tạo: phần in LOGO (mig 126) · công đoạn ÉP ỦI của phần
 //   in 2 công đoạn (11/11/2026, người dùng chốt: "in cho qua Test Run, còn ép ủi vào thẳng chờ sản xuất"). Nguồn DUY NHẤT —
 //   mọi đường tạo lệnh (Release 1 · Xác nhận kế hoạch tạm · Gom đợt vải · Lập lại KH từ gia công về xưởng) gọi hàm này.
@@ -68,6 +78,7 @@ const boQuaTestRunLenhSql = (ls = 'ls') => `(${ls}.giai_doan = '${GD_EP}' OR (EX
 // Luồng của phần in 2 công đoạn sau khi BỎ công đoạn `bo` ('IN' | 'EP_UI') — null nếu không phải 2 công đoạn.
 function luongSauKhiBo(luong, bo) {
   if (!laHaiCongDoan(luong)) return null;
+  if (luong === LUONG_3CD) return null; // 3 công đoạn: "In" mơ hồ (kiếng / thường) ⇒ đổi luồng ở ô Luồng sản xuất
   if (chuanGd(bo) === GD_IN) return 'LOGO';
   return luong === 'IN_KIENG' ? 'KIENG_KHONG_EP' : 'THUONG';
 }
@@ -79,14 +90,17 @@ const THEM_CONG_DOAN = {
   THUONG: { luong: 'IN_EP', them: GD_EP },
   KIENG_KHONG_EP: { luong: 'IN_KIENG', them: GD_EP },
   LOGO: { luong: 'IN_EP', them: GD_IN },
+  IN_KIENG: { luong: LUONG_3CD, them: GD_IN, inThuong: true }, // kiếng ủi + In thường: đợt In thường thêm bằng "Thêm đợt vải"
 };
 const luongSauKhiThem = (luong) => THEM_CONG_DOAN[chuanLuong(luong)] || null;
 
 // Nhãn công đoạn hiện ở màn hình — null với phần in 1 công đoạn (không vẽ badge). Kiếng ủi ⇒ "In kiếng" / "Ép" (16/11/2026).
 //   18/11/2026: công đoạn ép của In + Logo ⇒ "Logo" (từ 17/11 không còn In + Ép); `pa` = 4 (Ép) ⇒ "Ép" (gương FE `tenCdEp`).
-function nhanCongDoan(luong, gd, pa) {
+//   KIENG_EP_IN: công đoạn In ⇒ `kiengDot` true "In kiếng" · false "In" · không biết ⇒ "In / In kiếng".
+function nhanCongDoan(luong, gd, pa, kiengDot) {
   if (!laHaiCongDoan(luong)) return null;
-  if (chuanGd(gd) === GD_EP) return luong === 'IN_KIENG' || Number(pa) === 4 ? 'Ép' : 'Logo';
+  if (chuanGd(gd) === GD_EP) return luong === 'IN_KIENG' || luong === LUONG_3CD || Number(pa) === 4 ? 'Ép' : 'Logo';
+  if (luong === LUONG_3CD) return kiengDot === true ? 'In kiếng' : kiengDot === false ? 'In' : 'In / In kiếng';
   return luong === 'IN_KIENG' ? 'In kiếng' : 'In';
 }
 
@@ -102,7 +116,7 @@ function daRelSql(dv = 'dv', gd = `'${GD_IN}'`) {
 // SQL: điều kiện lệnh `ls` thuộc phần IN (dùng trong câu tổng hợp đã có JOIN lệnh).
 const laPhanInSql = (ls = 'ls') => `${ls}.giai_doan IS DISTINCT FROM '${GD_EP}'`;
 // SQL: phần in `pin` có 2 công đoạn.
-const haiCongDoanSql = (pin = 'pin') => `(${pin}.luong_sx IN ('IN_KIENG','IN_EP'))`;
+const haiCongDoanSql = (pin = 'pin') => `(${pin}.luong_sx IN (${DS_SQL(HAI_CONG_DOAN)}))`;
 
 // ⚠⚠ ĐỢT VẢI THEO CÔNG ĐOẠN (16/11/2026, người dùng chốt) — phần in KIẾNG ỦI (luồng IN_KIENG = In kiếng + Ép) được ERP gửi
 //   lên 2 LẦN, mỗi lần (= 1 đợt vải) là MỘT công đoạn, nhìn `loaikd`: **4I (loại đợt `IN_KIENG`) ⇒ công đoạn In kiếng ('IN')**;
@@ -116,7 +130,7 @@ const haiCongDoanSql = (pin = 'pin') => `(${pin}.luong_sx IN ('IN_KIENG','IN_EP'
 //   chỉ công đoạn phần in đang có) · sửa đợt ở Quản trị phần in · ERP tự đặt 'CA_HAI' cho đợt MỚI khi tính chất in bật
 //   "Chỉ 1 tờ TDTHĐH" (`tinh_chat_in.mot_tdthdh` — kiếng ủi ERP chỉ gửi 1 lần ⇒ MES tự có công đoạn còn lại). Phần in 1 công
 //   đoạn: cột bị bỏ qua. Đọc qua `to_jsonb` ⇒ chạy cả khi chưa chạy mig 139 (thiếu cột ⇒ luật cũ).
-const LUONG_THEO_DOT = new Set(['IN_KIENG']);
+const LUONG_THEO_DOT = new Set(['IN_KIENG', LUONG_3CD]);
 const LOAI_DOT_KIENG = 'IN_KIENG'; // loại đợt của loaikd 4I (`erpsync.service LOAIKD_MAP`)
 const CD_CA_HAI = 'CA_HAI';
 const CD_DOT = [GD_IN, GD_EP, CD_CA_HAI];
@@ -128,8 +142,11 @@ function dotGd(luong, maLoaiDot, cdDot = null) {
   const cd = chuanCdDot(cdDot);
   if (cd) return cd === CD_CA_HAI ? null : cd;
   if (!theoDot(luong)) return null;
+  if (luong === LUONG_3CD) return maLoaiDot === LOAI_DOT_KIENG ? GD_IN : null; // 4I In kiếng · đợt khác In thường + Ép
   return maLoaiDot === LOAI_DOT_KIENG ? GD_IN : GD_EP;
 }
+// Công đoạn In của đợt là IN KIẾNG? Kiếng ủi / in kiếng ⇒ luôn; KIENG_EP_IN ⇒ đợt 4I; còn lại không.
+const inKiengDot = (luong, maLoaiDot) => (luong === LUONG_3CD ? maLoaiDot === LOAI_DOT_KIENG : luong === 'IN_KIENG' || luong === 'KIENG_KHONG_EP');
 const dotThuocGd = (luong, maLoaiDot, gd, cdDot = null) => { const g = dotGd(luong, maLoaiDot, cdDot); return !g || g === chuanGd(gd); };
 // Đợt của phần in 2 công đoạn mang CẢ 2 công đoạn (READY xác nhận 1 lần, Release 1 tách 2 dòng).
 const dotCaHai = (luong, maLoaiDot, cdDot = null) => laHaiCongDoan(luong) && dotGd(luong, maLoaiDot, cdDot) === null;
@@ -140,12 +157,24 @@ const cdDotSql = (dv = 'dv') => `(SELECT to_jsonb(zcd)->>'cong_doan_dot' FROM do
 function dotGdSql(dv = 'dv', luongExpr = null) {
   const l = luongExpr || `(SELECT zgp.luong_sx FROM phan_in zgp WHERE zgp.id = ${dv}.phan_in_id)`;
   const theoLoai = `(CASE WHEN ${dv}.loai_dot_vai_id = (SELECT zgl.id FROM loai_dot_vai zgl WHERE zgl.ma_loai = '${LOAI_DOT_KIENG}' LIMIT 1) THEN '${GD_IN}' ELSE '${GD_EP}' END)`;
-  return `(CASE ${l} WHEN 'IN_KIENG' THEN NULLIF(COALESCE(${cdDotSql(dv)}, ${theoLoai}), '${CD_CA_HAI}') WHEN 'IN_EP' THEN NULLIF(COALESCE(${cdDotSql(dv)}, '${CD_CA_HAI}'), '${CD_CA_HAI}') END)`;
+  const theoLoai3 = `(CASE WHEN ${dv}.loai_dot_vai_id = (SELECT zgl3.id FROM loai_dot_vai zgl3 WHERE zgl3.ma_loai = '${LOAI_DOT_KIENG}' LIMIT 1) THEN '${GD_IN}' ELSE '${CD_CA_HAI}' END)`;
+  return `(CASE ${l} WHEN 'IN_KIENG' THEN NULLIF(COALESCE(${cdDotSql(dv)}, ${theoLoai}), '${CD_CA_HAI}') WHEN 'IN_EP' THEN NULLIF(COALESCE(${cdDotSql(dv)}, '${CD_CA_HAI}'), '${CD_CA_HAI}')`
+    + ` WHEN '${LUONG_3CD}' THEN NULLIF(COALESCE(${cdDotSql(dv)}, ${theoLoai3}), '${CD_CA_HAI}') END)`;
 }
+// SQL boolean: công đoạn In của đợt `dv` là In KIẾNG (gương `inKiengDot`).
+const dotInKiengSql = (dv = 'dv', luongExpr = null) => {
+  const l = luongExpr || `(SELECT zkp.luong_sx FROM phan_in zkp WHERE zkp.id = ${dv}.phan_in_id)`;
+  return `(CASE ${l} WHEN 'IN_KIENG' THEN true WHEN 'KIENG_KHONG_EP' THEN true WHEN '${LUONG_3CD}' THEN COALESCE(${dv}.loai_dot_vai_id = (SELECT zkl.id FROM loai_dot_vai zkl WHERE zkl.ma_loai = '${LOAI_DOT_KIENG}' LIMIT 1), false) ELSE false END)`;
+};
+// SQL boolean: lệnh `ls` là lệnh IN KIẾNG (lệnh In có đợt kiếng — lệnh không trộn kiếng / thường nên EXISTS là đủ).
+const lenhInKiengSql = (ls = 'ls') => `(${ls}.giai_doan IS DISTINCT FROM '${GD_EP}' AND EXISTS (SELECT 1 FROM lenh_sx_dot_vai zkx
+  JOIN dot_vai_ve zkd ON zkd.id = zkx.dot_vai_ve_id WHERE zkx.lenh_san_xuat_id = ${ls}.id AND ${dotInKiengSql('zkd')}))`;
+// Khóa "loại in" khi gom đợt / gộp lệnh: chỉ phần in KIENG_EP_IN tách In kiếng ('K') với In thường ('T'); còn lại ''.
+const khoaLoaiIn = (luong, gd, kiengDot) => (luong === LUONG_3CD && chuanGd(gd) === GD_IN ? (kiengDot ? 'K' : 'T') : '');
 // SQL boolean: đợt `dv` của phần in 2 công đoạn mang CẢ 2 công đoạn (gương `dotCaHai`).
 const dotCaHaiSql = (dv = 'dv', luongExpr = null) => {
   const l = luongExpr || `(SELECT zgp2.luong_sx FROM phan_in zgp2 WHERE zgp2.id = ${dv}.phan_in_id)`;
-  return `(COALESCE(${l} IN ('IN_KIENG','IN_EP'), false) AND ${dotGdSql(dv, luongExpr)} IS NULL)`;
+  return `(COALESCE(${l} IN (${DS_SQL(HAI_CONG_DOAN)}), false) AND ${dotGdSql(dv, luongExpr)} IS NULL)`;
 };
 // SQL: đợt `dv` có phần của công đoạn `gd` (literal 'IN' / 'EP_UI' hoặc biểu thức).
 const dotThuocGdSql = (dv, gd, luongExpr = null) => `(COALESCE(${dotGdSql(dv, luongExpr)}, ${gd}) = ${gd})`;
@@ -221,7 +250,7 @@ async function luongTheoTinhChat(tinhChatIn) {
 }
 
 module.exports = {
-  LUONG_SX, MA_LUONG_SX, HAI_CONG_DOAN, GD_IN, GD_EP,
+  LUONG_SX, MA_LUONG_SX, HAI_CONG_DOAN, GD_IN, GD_EP, LUONG_3CD, LUONG_KIENG, inKiengDot, dotInKiengSql, lenhInKiengSql, khoaLoaiIn,
   chuanLuong, laHaiCongDoan, laLogo, laKieng, laKiengSql, luongSauKhiBo, luongSauKhiThem, boQuaTestRun, boQuaTestRunLenhSql,
   chuanGd, congDoanDau, laCongDoanDau, canNhapKieng, nhanCongDoan,
   gdSql, daRelSql, laPhanInSql, haiCongDoanSql, khtGdSql, khtLaGdSql, khtCoCotGd, PAIN_EP, paCongDoanSql,

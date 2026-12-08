@@ -21,7 +21,7 @@ async function ganLuongSx(pinId, tinhChatIn) {
   if (co[0].luong_sx) return co[0].luong_sx;
   const luong = await luongTheoTinhChat(tinhChatIn);
   const { rows } = await query(
-    `UPDATE phan_in SET luong_sx = COALESCE(luong_sx, $2), la_in_kieng = (COALESCE(luong_sx, $2) IN ('IN_KIENG','KIENG_KHONG_EP')),
+    `UPDATE phan_in SET luong_sx = COALESCE(luong_sx, $2), la_in_kieng = ${require('../../utils/luongSanXuat').laKiengSql('COALESCE(luong_sx, $2)')},
             luong_sx_tg = CURRENT_TIMESTAMP
       WHERE id = $1 RETURNING luong_sx`.replace(/\s+/g, ' '),
     [pinId, luong]

@@ -39,7 +39,7 @@ const { coCotBtp, datSoDauTx, coDauCho } = require('../../utils/btpKhacKh'); // 
 // Luồng theo tính chất in (mig 126, 09/11/2026): phần ÉP ỦI của phần in 2 công đoạn · Logo + công đoạn ép bỏ Test Run
 //   (`boQuaTestRun` — 11/11/2026).
 const {
-  GD_IN, GD_EP, chuanGd, laHaiCongDoan, laCongDoanDau, nhanCongDoan, khtCoCotGd, boQuaTestRun,
+  GD_IN, GD_EP, chuanGd, laHaiCongDoan, laCongDoanDau, nhanCongDoan, khtCoCotGd, boQuaTestRun, khoaLoaiIn, inKiengDot,
 } = require('../../utils/luongSanXuat');
 
 const TEST_TRAM = 'TEST_RUN';
@@ -704,7 +704,8 @@ async function releasePhanIn({ dotVaiIds, chuyenId, soLuongRelease, ngayKeHoach,
   const nhomMap = new Map();
   for (const p of plan) {
     const dv = cById[p.dvId];
-    const k = `${dv?.phan_in_id || p.dvId}|${khoaNgc(dv?.nha_gia_cong)}`;
+    // 08/12/2026: kiếng ủi có In thường — đợt In kiếng và đợt In thường của cùng phần in không chung lệnh (`khoaLoaiIn`).
+    const k = `${dv?.phan_in_id || p.dvId}|${khoaNgc(dv?.nha_gia_cong)}|${khoaLoaiIn(dv?.luong_sx, GD_IN, inKiengDot(dv?.luong_sx, dv?.ma_loai_dot_vai))}`;
     if (!nhomMap.has(k)) nhomMap.set(k, []);
     nhomMap.get(k).push(p);
   }
@@ -841,6 +842,12 @@ async function createDotSanXuat({ items, chuyenId, ngayKeHoach, tgBdKh, tgKtKh, 
       { status: 422, errorCode: 'KHAC_NHA_GIA_CONG' });
   }
 
+  // Kiếng ủi có In thường (08/12/2026): đợt In kiếng và đợt In thường không chung 1 lệnh.
+  const loaiIn = [...new Set(plan.map((p) => { const d = byId[p.dotVaiId] || {}; return khoaLoaiIn(d.luong_sx, gd, inKiengDot(d.luong_sx, d.ma_loai_dot_vai)); }))];
+  if (loaiIn.length > 1) {
+    throw new AppError('Đợt In kiếng và đợt In thường là 2 công đoạn — gom riêng từng công đoạn', { status: 422, errorCode: 'KHAC_CONG_DOAN' });
+  }
+
   // CHỈ gộp các đợt vải CÙNG PHẦN IN (code phần) vào 1 đợt SX. Muốn gom nhiều phần in cùng màu → dùng Gom set (READY).
   const pins = new Set();
   for (const p of plan) {
@@ -922,7 +929,7 @@ async function createDotSanXuat({ items, chuyenId, ngayKeHoach, tgBdKh, tgKtKh, 
   sockets.emit('dashboard:refresh', {});
   return {
     ...(await getLenhDetail(lenhId)), skipped_test: diTat, so_luong_release: tongSL, giai_doan: gd,
-    cong_doan: nhanCongDoan(dv0.luong_sx, gd), tho_in_chua_luu: thoInChuaLuu,
+    cong_doan: nhanCongDoan(dv0.luong_sx, gd, null, inKiengDot(dv0.luong_sx, dv0.ma_loai_dot_vai)), tho_in_chua_luu: thoInChuaLuu,
   };
 }
 

@@ -37,7 +37,7 @@ const LUONG_DAT_TEN = [
   { ma: 'KIENG_LOGO', ten: 'In kiếng + Logo', cd: { kieng: true, logo: true }, sx: 'IN_KIENG' },
   { ma: 'LOGO_EP', ten: 'Logo + Ép', cd: { logo: true, ep: true }, sx: 'LOGO', tam: true },
   { ma: 'IN_VA_KIENG', ten: 'In + In kiếng', cd: { in: true, kieng: true }, sx: 'KIENG_KHONG_EP', tam: true },
-  { ma: 'BA_CONG_DOAN', ten: 'In + In kiếng + Ép', cd: { in: true, kieng: true, ep: true }, sx: 'IN_KIENG', tam: true },
+  { ma: 'BA_CONG_DOAN', ten: 'In + In kiếng + Ép', cd: { in: true, kieng: true, ep: true }, sx: 'KIENG_EP_IN' }, // 08/12/2026 có luồng
 ];
 const khoaCd = (cd) => CD_KHOA.map((k) => (cd && cd[k] ? 1 : 0)).join('');
 // ⚠⚠ KHÔNG CÓ CÔNG ĐOẠN "IN RỒI ÉP" (17/11/2026, người dùng chốt: "sẽ không có công đoạn in rồi ép, nên không có 3I là ép với
@@ -47,7 +47,9 @@ const khoaCd = (cd) => CD_KHOA.map((k) => (cd && cd[k] ? 1 : 0)).join('');
 //   CoEp ⇒ công đoạn đó là **Logo** (`epThanhLogo`, không còn Ép); có CoIn + CoEp ⇒ **In + Logo** = 1 phần in 2 công đoạn
 //   (luồng `IN_EP`: mỗi đợt ra 2 dòng In + Logo ở Release 1, 2 lệnh độc lập, lập / chạy cái nào trước cũng được) ⇒ tổ hợp
 //   In + Logo ĐƯỢC lưu khi `dspLogo`. In + Ép vẫn chặn.
-const khongInRoiEp = (cd, dspLogo = false) => !!(cd && cd.in && (cd.ep || (cd.logo && !dspLogo)));
+//   08/12/2026: ĐÚNG tổ hợp In + In kiếng + Ép (kiếng ủi có In thường, `BA_CONG_DOAN` ⇒ `KIENG_EP_IN`) được dùng.
+const laBaCongDoan = (cd) => !!(cd && cd.in && cd.kieng && cd.ep && !cd.logo);
+const khongInRoiEp = (cd, dspLogo = false) => !!(cd && cd.in && !laBaCongDoan(cd) && (cd.ep || (cd.logo && !dspLogo)));
 const epThanhLogo = (cd) => ({ ...cdDu(cd), logo: !!(cd && (cd.logo || cd.ep)), ep: false });
 // Luồng sản xuất tạm cho tổ hợp chưa đặt tên (≥ 3 công đoạn…): có kiếng ⇒ kiếng (+ ép nếu có loại ép); có In + loại ép ⇒ IN_EP…
 function sxTam(cd) {

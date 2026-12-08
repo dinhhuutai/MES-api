@@ -4,6 +4,7 @@
 //   "ẩn tem công đoạn đầu (in kiếng) CHỈ đối với tính chất in Kiếng ủi" — In + Ép / In + Logo KHÔNG ẩn tem nào, cả 2 công
 //   đoạn đi KCS như in thường). Thay luật 06/12 "KCS 1 công đoạn ⇒ ẩn tem công đoạn kia cùng đợt". NGUỒN LUẬT DUY NHẤT.
 //
+//   · KIENG_EP_IN (kiếng ủi có In thường): tem lệnh In kiếng ẩn như trên; tem In thường + tem Ép đi KCS.
 //   · Tem của lệnh công đoạn đầu của phần in luồng kiếng ủi `IN_KIENG` (`anCongDoanDauSql`: `lenh_san_xuat.la_cong_doan_dau`
 //     + `phan_in.luong_sx = 'IN_KIENG'` — tính chất KIENG UI / KIENG UI DQ / T+KIENG UI… theo *Hệ thống › Tính chất in*)
 //     ⇒ ẨN NGAY LÚC IN (`anKhiInTx`): `tem.cong_doan_dau = true` (= "tem không kiểm KCS": `conKcsSql` = 0, khô ⇒ `CHO_CD_SAU`,
@@ -18,7 +19,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 const { query, withTransaction } = require('../../config/db');
 const AppError = require('../../utils/AppError');
-const { gdSql } = require('../../utils/luongSanXuat');
+const { gdSql, LUONG_3CD, lenhInKiengSql } = require('../../utils/luongSanXuat');
 
 const HD_AN = 'AN_KCS_CONG_DOAN_KHAC';
 const HD_MO = 'MO_LAI_KCS_CONG_DOAN';
@@ -31,11 +32,14 @@ const daMoLaiSql = (t) => `EXISTS (SELECT 1 FROM audit_log zmo WHERE zmo.ten_ban
 // Sổ cái tem `t` còn trống (chưa KCS / OQC / giao gì).
 const soCaiTrongSql = (t) => `(COALESCE(${t}.sl_kcs_dat,0) + COALESCE(${t}.sl_kcs_sua,0) + COALESCE(${t}.sl_kcs_huy,0)
   + COALESCE(${t}.sl_oqc_dat,0) + COALESCE(${t}.sl_da_giao,0)) = 0`;
-// Lệnh `ls` thuộc diện ẨN TEM (08/12/2026): công đoạn đầu của phần in luồng kiếng ủi (`IN_KIENG`).
+// Lệnh `ls` thuộc diện ẨN TEM (08/12/2026): công đoạn đầu của phần in luồng kiếng ủi (`IN_KIENG`) · lệnh IN KIẾNG của phần in
+//   kiếng ủi có In thường (`KIENG_EP_IN` — thứ tự không cố định nên không dựa cờ công đoạn đầu; tem In thường + tem Ép đi KCS).
 const LUONG_AN_CD_DAU = 'IN_KIENG';
-const anCongDoanDauSql = (ls) => `(COALESCE(${ls}.la_cong_doan_dau, false) AND EXISTS (SELECT 1 FROM lenh_sx_dot_vai zlx
+const anCongDoanDauSql = (ls) => `((COALESCE(${ls}.la_cong_doan_dau, false) AND EXISTS (SELECT 1 FROM lenh_sx_dot_vai zlx
   JOIN dot_vai_ve zld ON zld.id = zlx.dot_vai_ve_id JOIN phan_in zlp ON zlp.id = zld.phan_in_id
-  WHERE zlx.lenh_san_xuat_id = ${ls}.id AND zlp.luong_sx = '${LUONG_AN_CD_DAU}'))`;
+  WHERE zlx.lenh_san_xuat_id = ${ls}.id AND zlp.luong_sx = '${LUONG_AN_CD_DAU}'))
+  OR (EXISTS (SELECT 1 FROM lenh_sx_dot_vai zlx3 JOIN dot_vai_ve zld3 ON zld3.id = zlx3.dot_vai_ve_id JOIN phan_in zlp3 ON zlp3.id = zld3.phan_in_id
+       WHERE zlx3.lenh_san_xuat_id = ${ls}.id AND zlp3.luong_sx = '${LUONG_3CD}') AND ${lenhInKiengSql(ls)}))`;
 // Lệnh `lb` có chung đợt (SL > 0) với 1 lệnh KHÁC CÔNG ĐOẠN mà lệnh đó có tem gốc sống (chưa được admin mở lại) với ≥ 1
 //   lượt KCS chưa hủy ⇒ tem của `lb` phải ẩn. Dùng lúc in tem + lúc xét lại sau hủy.
 const coKcsCongDoanKhacSql = (lb) => `EXISTS (SELECT 1 FROM lenh_sx_dot_vai zxb

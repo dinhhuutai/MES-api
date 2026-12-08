@@ -37,7 +37,7 @@ const { chanTemKhoa, BANG_KHOA, HD_KHOA, HD_MO } = require('../../utils/khoaTem'
 //   kiếng đang dùng. KHÔNG trả gợi ý / giá trị lần in trước — người in tự nhập cả 3 ô (10/11/2026, người dùng chốt).
 //   Lỗi đọc (thiếu bảng) ⇒ { can, ds: [] } — sidebar vẫn mở được, in tem sẽ báo lỗi rõ.
 async function kiengCuaLenh(lenh) {
-  const can = canNhapKieng(lenh && lenh.luong_sx, lenh && lenh.giai_doan);
+  const can = canNhapKieng(lenh && lenh.luong_sx, lenh && lenh.giai_doan, !!(lenh && lenh.in_kieng));
   if (!can) return { can: false };
   try {
     return { can: true, ds: await loaiKiengRepo.danhSach() };
@@ -110,7 +110,7 @@ async function getRun(lenhId) {
            //   công THẬT của phiếu (đã dùng cho các tem đã in) — 24/11/2026.
            phan_cong: phieu && phieu.trang_thai === 'DANG_CHAY' ? await phanCongHienThi(lenh, phieu, phanCong) : phanCong,
            goi_y_tem: await goiYTemMeta(lenhId, phieu?.id),
-           cong_doan: nhanCongDoan(lenh.luong_sx, lenh.giai_doan), // "In kiếng" / "In" / "Ép" (kiếng ủi) / "Ép/Logo" — null với phần in 1 công đoạn
+           cong_doan: nhanCongDoan(lenh.luong_sx, lenh.giai_doan, null, !!lenh.in_kieng), // "In kiếng" / "In" / "Ép" (kiếng ủi) / "Ép/Logo" — null với phần in 1 công đoạn
            // Phần in 2 công đoạn ⇒ lệnh của công đoạn CÒN LẠI (sidebar hiện khung công đoạn — chống bấm nhầm lệnh). Lỗi ⇒ [].
            cong_doan_khac: nhanCongDoan(lenh.luong_sx, lenh.giai_doan)
              ? await repo.lenhCongDoanKhac(lenhId, lenh.giai_doan).catch(() => []) : [],
@@ -1135,8 +1135,9 @@ async function gopLenhCungPhan(lenhIds, actorId, { lyDo = '' } = {}) {
       throw new AppError('Chỉ gộp các lệnh cùng chuyền', { status: 409, errorCode: 'KHAC_CHUYEN' });
     }
     // Mig 126: lệnh IN và lệnh ÉP ỦI của cùng phần in 2 công đoạn là 2 công đoạn khác nhau — không bao giờ cộng chung.
-    if (new Set(ds.map((l) => l.giai_doan || 'IN')).size !== 1) {
-      throw new AppError('Các lệnh khác công đoạn (in / ép ủi) — không gộp số lượng chung', { status: 409, errorCode: 'KHAC_CONG_DOAN' });
+    //   08/12/2026: kiếng ủi có In thường — lệnh In kiếng và lệnh In thường cũng là 2 công đoạn (`in_kieng`).
+    if (new Set(ds.map((l) => `${l.giai_doan || 'IN'}|${l.giai_doan === 'EP_UI' ? '' : (l.in_kieng ? 'K' : 'T')}`)).size !== 1) {
+      throw new AppError('Các lệnh khác công đoạn (in / in kiếng / ép ủi) — không gộp số lượng chung', { status: 409, errorCode: 'KHAC_CONG_DOAN' });
     }
     // Đợt khác nhà gia công không cộng chung (27/10/2026, người dùng chốt) — mỗi lệnh 1 NGC và cùng NGC.
     if (new Set(ds.map((l) => l.ngc_khoa || '')).size !== 1 || ds.some((l) => String(l.ngc_khoa || '').includes('|'))) {
@@ -1586,7 +1587,7 @@ async function printTem(phieuId, soLuong, actorId, body) {
   // Mig 126/127: tem in kiếng ⇒ bắt buộc loại kiếng + hệ số + SL kiếng (trước khi xin mã tem ERP).
   // ⚠ 07–08/12/2026 người dùng chốt: KIẾNG ỦI chỉ tem ép đi KCS — tem in kiếng (công đoạn đầu) ẩn ngay lúc in; phần in 2 công
   //   đoạn khác không ẩn (`anKcs.anKhiInTx`, nguồn luật `quality/anKcsCongDoan.js`).
-  const kieng = await loaiKieng.kiemKiengIn(canNhapKieng(lenh?.luong_sx, lenh?.giai_doan), body);
+  const kieng = await loaiKieng.kiemKiengIn(canNhapKieng(lenh?.luong_sx, lenh?.giai_doan, !!lenh?.in_kieng), body);
   const metaCd = { ...kieng, ...(await boSungTem(body, qty)) };
 
   // In tem xong tự đưa vào xe phơi mặc định + bắt đầu đếm ngược ngay.
@@ -1723,7 +1724,7 @@ async function printTemBatch(phieuId, items, actorId, body) {
   }
   // Mig 126/127: tem in kiếng ⇒ bắt buộc loại kiếng + hệ số + SL kiếng cho TỪNG TEM (dòng); tem công đoạn đầu không
   //   vào KCS. Kiểm hết trước khi xin mã tem ERP.
-  const canKieng = canNhapKieng(lenh?.luong_sx, lenh?.giai_doan);
+  const canKieng = canNhapKieng(lenh?.luong_sx, lenh?.giai_doan, !!lenh?.in_kieng);
   const nhoKieng = new Map();
   for (const it of list) {
     const d = it.dotVaiId ? byId.get(it.dotVaiId) : null;

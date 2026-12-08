@@ -20,8 +20,9 @@ const { qcDotGdSql } = require('../../utils/giuReadyCongDoan');
 const { CHO_GN_SQL } = require('../../utils/traVeGn');
 
 const TEN_CD = (luong, gd) => {
-  if (gd === 'EP_UI') return luong === 'IN_KIENG' ? 'Ép' : 'Ép/Logo';
+  if (gd === 'EP_UI') return luong === 'IN_KIENG' || luong === 'KIENG_EP_IN' ? 'Ép' : 'Ép/Logo';
   if (luong === 'LOGO') return 'Logo';
+  if (luong === 'KIENG_EP_IN') return 'In / In kiếng';
   if (luong === 'IN_KIENG' || luong === 'KIENG_KHONG_EP') return 'In kiếng';
   return 'In';
 };
@@ -116,7 +117,8 @@ async function viTriPhanIn(phanInId) {
   return {
     phan_in: {
       ma_phan: pin.ma_phan, mau_muc: pin.mau_in, mau_vai: pin.mau_vai, kich_vai: pin.kich_vai, tinh_chat_in: pin.tinh_chat_in,
-      cong_doan: pin.luong_sx === 'IN_EP' || pin.luong_sx === 'IN_KIENG' ? `2 công đoạn (${TEN_CD(pin.luong_sx, 'IN')} + ${TEN_CD(pin.luong_sx, 'EP_UI')})` : `1 công đoạn (${TEN_CD(pin.luong_sx, 'IN')})`,
+      cong_doan: pin.luong_sx === 'KIENG_EP_IN' ? '3 công đoạn (In kiếng + Ép + In)'
+        : pin.luong_sx === 'IN_EP' || pin.luong_sx === 'IN_KIENG' ? `2 công đoạn (${TEN_CD(pin.luong_sx, 'IN')} + ${TEN_CD(pin.luong_sx, 'EP_UI')})` : `1 công đoạn (${TEN_CD(pin.luong_sx, 'IN')})`,
       khach: pin.ten_khach_hang, don_hang: pin.ma_don_hang, ma_hang: pin.ma_hang, sldh: pin.so_luong_don_hang,
       con_hieu_luc: pin.dang_hoat_dong, dang_o_giao_nhan: pin.dang_o_giao_nhan,
     },
