@@ -1,16 +1,16 @@
 'use strict';
 // ─────────────────────────────────────────────────────────────────────────────
-// PHẦN IN 2 CÔNG ĐOẠN — CHỈ TEM CÔNG ĐOẠN CUỐI ĐI KCS (07/12/2026, người dùng chốt: "cố định công đoạn được kiểm — in kiếng
-//   với ép thì in kiếng không KCS"; thay luật 06/12 "KCS 1 công đoạn ⇒ ẩn tem công đoạn kia cùng đợt" — kiếng ủi mỗi công đoạn
-//   1 đợt ERP nên luật theo đợt không bao giờ ẩn được, tem in kiếng tồn KCS). NGUỒN LUẬT DUY NHẤT — đừng chép ra chỗ khác.
+// KIẾNG ỦI — TEM IN KIẾNG (công đoạn đầu) KHÔNG ĐI KCS, chỉ tem ép đi KCS (07/12/2026 người dùng chốt; 08/12/2026 thu hẹp:
+//   "ẩn tem công đoạn đầu (in kiếng) CHỈ đối với tính chất in Kiếng ủi" — In + Ép / In + Logo KHÔNG ẩn tem nào, cả 2 công
+//   đoạn đi KCS như in thường). Thay luật 06/12 "KCS 1 công đoạn ⇒ ẩn tem công đoạn kia cùng đợt". NGUỒN LUẬT DUY NHẤT.
 //
-//   · Tem của lệnh CÔNG ĐOẠN ĐẦU (`lenh_san_xuat.la_cong_doan_dau` — chỉ lệnh của phần in 2 công đoạn mới mang; mặc định
-//     IN = in kiếng / in trước ép, `phan_in.ep_truoc` ⇒ ÉP) ⇒ ẨN NGAY LÚC IN (`anKhiInTx`): `tem.cong_doan_dau = true` (= "tem
-//     không kiểm KCS": `conKcsSql` = 0, khô ⇒ `CHO_CD_SAU`, ngoài trạm KCS / Excel tồn). Vết `tem` · `AN_KCS_CONG_DOAN_KHAC`
-//     `nguon` = `CONG_DOAN_DAU`. Chỉ tem công đoạn CUỐI đi KCS → OQC → giao.
+//   · Tem của lệnh công đoạn đầu của phần in luồng kiếng ủi `IN_KIENG` (`anCongDoanDauSql`: `lenh_san_xuat.la_cong_doan_dau`
+//     + `phan_in.luong_sx = 'IN_KIENG'` — tính chất KIENG UI / KIENG UI DQ / T+KIENG UI… theo *Hệ thống › Tính chất in*)
+//     ⇒ ẨN NGAY LÚC IN (`anKhiInTx`): `tem.cong_doan_dau = true` (= "tem không kiểm KCS": `conKcsSql` = 0, khô ⇒ `CHO_CD_SAU`,
+//     ngoài trạm KCS / Excel tồn). Vết `tem` · `AN_KCS_CONG_DOAN_KHAC` `nguon` = `CONG_DOAN_DAU`. Chỉ tem ép đi KCS → OQC → giao.
 //   · Lưới an toàn: khi 1 tem T (công đoạn cuối) được KCS (`recordKcs` — gồm hàng đợi tích tem —, `donDenGiao`, Mở lại lượt
-//     KCS) ⇒ tem công đoạn ĐẦU cùng đợt còn sót chưa ẩn (sổ cái trống, chưa được admin mở lại) ⇒ ẩn (`anSauKcsTx`).
-//     KHÔNG BAO GIỜ ẩn tem công đoạn cuối.
+//     KCS) ⇒ tem in kiếng (`anCongDoanDauSql`) cùng đợt còn sót chưa ẩn (sổ cái trống, chưa được admin mở lại) ⇒ ẩn
+//     (`anSauKcsTx`). KHÔNG BAO GIỜ ẩn tem công đoạn cuối, không ẩn tem phần in ngoài kiếng ủi.
 //   · Admin (chỉ '*') MỞ LẠI tem đã ẩn ⇒ `cong_doan_dau = false`, `CHO_CD_SAU` ⇒ `DA_KHO`, vết `MO_LAI_KCS_CONG_DOAN`; tem đã mở
 //     lại không bao giờ bị ẩn lại và KCS của nó không ẩn tem nào.
 //   · Hủy xác nhận KCS / hoàn tác dọn đến giao (`xetLaiTx`) KHÔNG nhả tem công đoạn đầu (lý do ẩn là cố định).
@@ -31,6 +31,11 @@ const daMoLaiSql = (t) => `EXISTS (SELECT 1 FROM audit_log zmo WHERE zmo.ten_ban
 // Sổ cái tem `t` còn trống (chưa KCS / OQC / giao gì).
 const soCaiTrongSql = (t) => `(COALESCE(${t}.sl_kcs_dat,0) + COALESCE(${t}.sl_kcs_sua,0) + COALESCE(${t}.sl_kcs_huy,0)
   + COALESCE(${t}.sl_oqc_dat,0) + COALESCE(${t}.sl_da_giao,0)) = 0`;
+// Lệnh `ls` thuộc diện ẨN TEM (08/12/2026): công đoạn đầu của phần in luồng kiếng ủi (`IN_KIENG`).
+const LUONG_AN_CD_DAU = 'IN_KIENG';
+const anCongDoanDauSql = (ls) => `(COALESCE(${ls}.la_cong_doan_dau, false) AND EXISTS (SELECT 1 FROM lenh_sx_dot_vai zlx
+  JOIN dot_vai_ve zld ON zld.id = zlx.dot_vai_ve_id JOIN phan_in zlp ON zlp.id = zld.phan_in_id
+  WHERE zlx.lenh_san_xuat_id = ${ls}.id AND zlp.luong_sx = '${LUONG_AN_CD_DAU}'))`;
 // Lệnh `lb` có chung đợt (SL > 0) với 1 lệnh KHÁC CÔNG ĐOẠN mà lệnh đó có tem gốc sống (chưa được admin mở lại) với ≥ 1
 //   lượt KCS chưa hủy ⇒ tem của `lb` phải ẩn. Dùng lúc in tem + lúc xét lại sau hủy.
 const coKcsCongDoanKhacSql = (lb) => `EXISTS (SELECT 1 FROM lenh_sx_dot_vai zxb
@@ -65,7 +70,7 @@ async function anSauKcsTx(client, temId, { kcsId = null, nguon = 'KCS', actorId 
               (SELECT array_agg(DISTINCT xb.dot_vai_ve_id::text) FROM lenh_sx_dot_vai xb JOIN lenh_sx_dot_vai xa ON xa.dot_vai_ve_id = xb.dot_vai_ve_id
                 WHERE xb.lenh_san_xuat_id = lb.id AND xa.lenh_san_xuat_id = tt.lid AND COALESCE(xb.so_luong,0) > 0 AND COALESCE(xa.so_luong,0) > 0) AS dots
          FROM tt JOIN lenh_san_xuat lb ON lb.trang_thai <> 'HUY' AND lb.id <> tt.lid AND ${gdSql('lb')} <> tt.g
-                                     AND COALESCE(lb.la_cong_doan_dau, false)
+                                     AND ${anCongDoanDauSql('lb')}
          JOIN phieu_san_xuat pb ON pb.lenh_san_xuat_id = lb.id
          JOIN tem b ON b.phieu_san_xuat_id = pb.id
         WHERE b.tem_goc_id IS NULL AND b.trang_thai <> 'HUY' AND NOT COALESCE(b.cong_doan_dau, false) AND NOT ${daMoLaiSql('b')}
@@ -89,16 +94,16 @@ async function anSauKcsTx(client, temId, { kcsId = null, nguon = 'KCS', actorId 
   return rows.map((r) => ({ id: r.id, ma_tem: r.ma_tem }));
 }
 
-// LÚC IN TEM (trong transaction in, sau `createTem`): tem của lệnh CÔNG ĐOẠN ĐẦU ⇒ ẩn luôn (không đi KCS).
+// LÚC IN TEM (trong transaction in, sau `createTem`): tem in kiếng của kiếng ủi (`anCongDoanDauSql`) ⇒ ẩn luôn (không đi KCS).
 async function anKhiInTx(client, temId, actorId) {
   const { rows } = await client.query(mot(`UPDATE tem t SET cong_doan_dau = true, updated_by = $2, updated_date = CURRENT_TIMESTAMP
        FROM phieu_san_xuat ps JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
       WHERE t.id = $1 AND ps.id = t.phieu_san_xuat_id AND t.tem_goc_id IS NULL AND NOT COALESCE(t.cong_doan_dau, false)
-        AND COALESCE(ls.la_cong_doan_dau, false)
+        AND ${anCongDoanDauSql('ls')}
      RETURNING t.id, t.ma_tem, t.trang_thai, ${gdSql('ls')} AS g`), [temId, actorId]);
   if (rows.length) {
     await ghiVet(client, HD_AN, [{ ...rows[0], trang_thai_cu: rows[0].trang_thai, cdd_cu: false }],
-      { cong_doan: rows[0].g, nguon: NGUON_CD_DAU, ly_do: 'Tem công đoạn đầu — chỉ tem công đoạn cuối đi KCS' }, actorId);
+      { cong_doan: rows[0].g, nguon: NGUON_CD_DAU, ly_do: 'Tem in kiếng (kiếng ủi) — chỉ tem ép đi KCS' }, actorId);
   }
   return rows.length > 0;
 }
@@ -125,7 +130,7 @@ async function xetLaiTx(client, { kcsIds = [], nguon = null, actorId = null, lyD
        SELECT t.id, t.trang_thai AS tt_cu FROM bi JOIN tem t ON t.id = bi.id
          JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
         WHERE COALESCE(t.cong_doan_dau, false) AND t.trang_thai <> 'HUY' AND ${soCaiTrongSql('t')} AND NOT ${coKcsCongDoanKhacSql('ls')}
-          AND NOT COALESCE(ls.la_cong_doan_dau, false))
+          AND NOT ${anCongDoanDauSql('ls')})
      UPDATE tem SET cong_doan_dau = false,
             trang_thai = CASE WHEN tem.trang_thai = 'CHO_CD_SAU' THEN 'DA_KHO' ELSE tem.trang_thai END,
             updated_by = $3, updated_date = CURRENT_TIMESTAMP
@@ -167,5 +172,5 @@ async function lyDoAn(temIds) {
 }
 
 module.exports = {
-  HD_AN, HD_MO, HD_NHA, NGUON_CD_DAU, anSauKcsTx, anKhiInTx, xetLaiTx, moLai, lyDoAn, coKcsCongDoanKhacSql,
+  HD_AN, HD_MO, HD_NHA, NGUON_CD_DAU, LUONG_AN_CD_DAU, anCongDoanDauSql, anSauKcsTx, anKhiInTx, xetLaiTx, moLai, lyDoAn, coKcsCongDoanKhacSql,
 };
