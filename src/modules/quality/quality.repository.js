@@ -1396,7 +1396,7 @@ async function temDoneByDate(table, lsIn) {
     SELECT x.created_date AS tg, nd.ho_ten AS nguoi, t.ma_tem AS ma, t.id AS tem_id,
            x.${qtyCol} AS so_luong, x.${kiemCol} AS so_luong_kiem${oqcCols}${suaCols}${kcsCols}${cotChuyen},
            info.ten_khach_hang, info.ma_don_hang, info.ma_hang, info.ma_phan, info.mau_vai, info.kich_vai, info.kich_phim,
-           info.tinh_chat_in, info.han_giao_hang
+           info.tinh_chat_in, info.han_giao_hang, info.nha_gia_cong
     FROM ${table} x JOIN tem t ON t.id = x.tem_id
     LEFT JOIN nguoi_dung nd ON nd.id = x.created_by
     ${TEM_INFO_LATERAL}

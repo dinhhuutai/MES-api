@@ -18,10 +18,26 @@ const TOI_DA_TIM = 500;
 const TU_KHOA_TOI_THIEU = 3;
 const VN = "AT TIME ZONE 'Asia/Ho_Chi_Minh'";
 
-// Đọc `?date` + `?q` của request ⇒ { date, tim } (đúng 1 trong 2 có giá trị).
+// KHOẢNG NGÀY (`?den`, 08/12/2026 — Đã hoàn thành OQC chọn nhiều ngày): có `date` + `den` ⇒ mọi lượt từ `date` tới `den`
+//   (đảo nếu ngược; tối đa `TOI_DA_NGAY` ngày). 1 tham số SQL mang "từ|đến" (`giaTri`) ⇒ câu cũ không đổi số tham số.
+//   Chỉ có tác dụng ở câu dùng `ngayHoacTim` + `giaTri`; màn không gửi `den` thì y như cũ.
+const TOI_DA_NGAY = 62;
+const NGAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+// Đọc `?date` + `?den` + `?q` của request ⇒ { date, den, tim } (ngày hoặc tìm, không cả hai).
 function thamSoLichSu(qs = {}) {
-  const date = String(qs.date || '').trim();
-  if (date) return { date, tim: null };
+  let date = String(qs.date || '').trim();
+  let den = String(qs.den || '').trim();
+  if (date) {
+    if (!NGAY_RE.test(den) || !NGAY_RE.test(date) || den === date) return { date, tim: null };
+    if (den < date) [date, den] = [den, date];
+    const soNgay = (Date.parse(`${den}T00:00:00Z`) - Date.parse(`${date}T00:00:00Z`)) / 86400000 + 1;
+    if (soNgay > TOI_DA_NGAY) {
+      const AppError = require('./AppError');
+      throw new AppError(`Chọn tối đa ${TOI_DA_NGAY} ngày`, { status: 422, errorCode: 'KHOANG_NGAY_QUA_DAI' });
+    }
+    return { date, den, tim: null };
+  }
   const q = String(qs.q || '').trim();
   // `timTem` (20/11/2026): mã tem ERP 12 số ⇒ bỏ 2 số đầu ⇒ gõ nhãn 16 / tem 15 / tem 17 đều khớp phần đuôi.
   if (q.length >= TU_KHOA_TOI_THIEU) return { date: null, tim: mauTim(timTem(q)) };
@@ -30,7 +46,7 @@ function thamSoLichSu(qs = {}) {
 
 // Nhận cả chuỗi ngày cũ (service gọi kiểu cũ) lẫn object { date, tim }.
 const chuan = (ls) => (ls && typeof ls === 'object' ? ls : { date: ls || ngayHomNayVN(), tim: null });
-const giaTri = (ls) => (ls.date ? ls.date : ls.tim);
+const giaTri = (ls) => (ls.date ? (ls.den ? `${ls.date}|${ls.den}` : ls.date) : ls.tim);
 const gioiHan = (ls) => (ls.date ? '' : ` LIMIT ${TOI_DA_TIM}`);
 
 // Phần in khớp mẫu (code phần hoặc mã TDTHĐH — danh sách mã ngăn dấu phẩy nên khớp CHỨA là đủ).
@@ -47,7 +63,11 @@ const temKhop = (t, p) =>
   `(${t}.ma_tem ~* ${p} OR ${t}.id IN (SELECT tcn.tem_goc_id FROM tem tcn WHERE tcn.tem_goc_id IS NOT NULL AND tcn.ma_tem ~* ${p}) OR ${t}.tem_goc_id IN (SELECT tgc.id FROM tem tgc WHERE tgc.ma_tem ~* ${p}) OR ${t}.phieu_san_xuat_id IN (SELECT pp.id FROM phieu_san_xuat pp WHERE ${lenhKhop('pp.lenh_san_xuat_id', p)}) OR ${t}.dot_vai_ve_id IN (SELECT dt.id FROM dot_vai_ve dt WHERE ${phanInKhop('dt.phan_in_id', p)}))`;
 
 // Điều kiện thay cho "(cột thời gian giờ VN)::date = $p::date".
-const ngayHoacTim = (ls, cotTg, p, khop) => (ls.date ? `(${cotTg} ${VN})::date = ${p}::date` : `(${khop})`);
+const ngayHoacTim = (ls, cotTg, p, khop) => {
+  if (!ls.date) return `(${khop})`;
+  if (ls.den) return `(${cotTg} ${VN})::date BETWEEN split_part(${p}, '|', 1)::date AND split_part(${p}, '|', 2)::date`;
+  return `(${cotTg} ${VN})::date = ${p}::date`;
+};
 
 // Danh sách code phần của 1 lệnh — để dòng lịch sử mang code phần (ô tìm FE quét được).
 const maPhanLenhSql = (lenhCol) =>
