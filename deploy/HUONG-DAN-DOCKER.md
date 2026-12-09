@@ -5,7 +5,7 @@
 
 - Máy chủ: **SV-BACKUP 10.84.40.34**: Windows Server 2012 R2, i5-10400 (12 luồng), 32 GB RAM, C: SSD 224 GB, D: 1,8 TB.
   Đang chạy API ERP (cổng 5000) + SQL Server.
-- Máy ảo MES (tạo mới): **Ubuntu Server 24.04**, **6 luồng CPU, 16 GB RAM, ổ 50 GB trên C:**, IP LAN tĩnh.
+- Máy ảo MES (tạo mới): **Ubuntu Server 24.04**, **6 luồng CPU, 16 GB RAM, ổ 60 GB trên C:**, IP LAN tĩnh.
   IP máy ảo **`10.84.40.250`** (đã giữ chỗ trên FortiGate theo MAC máy ảo, xem 4.8). Gateway `10.84.40.254`, DNS `8.8.8.8`.
 
 ```
@@ -128,27 +128,30 @@ thể mất tới 24–48 giờ ⇒ làm sớm.
 
 ### 3.1 Chụp lại DNS hiện tại
 Đăng nhập trang quản lý tên miền PA Việt Nam (tài khoản công ty) › `thuanhunglongan.com` › *Quản lý DNS / Bản ghi* ⇒
-**chụp màn hình toàn bộ danh sách**. Bản ghi tra được từ ngoài (08/12/2026). Trong trang PA có thể còn nhiều hơn,
-nhất là TXT (DKIM) và tên con:
+**chụp màn hình toàn bộ danh sách**. Danh sách đầy đủ trong trang PA (09/12/2026), 12 bản ghi. Nameserver cũ:
+`ns1.pavietnam.vn`, `ns2.pavietnam.vn`, `nsbak.pavietnam.net` (mục *Thay đổi DNS*):
 
-| Loại | Tên | Giá trị |
-|---|---|---|
-| A | `@` | 103.77.162.35 |
-| A | `www` | 103.77.162.35 |
-| A | `mail` | 103.77.162.35 |
-| A | `webmail` | 103.77.162.35 |
-| A | `mes` | 171.237.176.73 (VPS MES) |
-| A | `api-mes` | 171.237.176.73 (VPS MES) |
-| MX | `@` | `mail.thuanhunglongan.com` |
-| TXT | `@` | `v=spf1 a mx ~all` |
-| TXT | `@` | `google-site-verification=-7gwjrRbe0sim0yORPi7w1jfwmJBwuCpo7WOmkUeISU` |
+| Loại | Tên | Giá trị | Ghi chú |
+|---|---|---|---|
+| A | `@` | 103.77.162.35 | website |
+| A | `www` | 103.77.162.35 | website |
+| A | `*` | 103.77.162.35 | mọi tên con khác (vd `webmail`) |
+| A | `mail` | 103.77.162.35 | email |
+| A | `ftp` | 103.77.162.35 | |
+| A | `mes` | 171.237.176.73 (VPS) | MES ⇒ ngày chuyển sang tunnel |
+| A | `api-mes` | 171.237.176.73 (VPS) | API MES cũ ⇒ ngày chuyển sang tunnel |
+| A | `api` | 171.237.176.73 (VPS) | tên cũ của MES (URL ảnh đại diện) ⇒ ngày chuyển sang tunnel |
+| A | `noibo` | 171.237.176.73 (VPS) | MES, tên website nội bộ ⇒ ngày chuyển sang tunnel |
+| MX | `@` | `mail.thuanhunglongan.com` (ưu tiên 10) | email |
+| TXT | `@` | `v=spf1 a mx ~all` | email |
+| TXT | `@` | `google-site-verification=-7gwjrRbe0sim0yORPi7w1jfwmJBwuCpo7WOmkUeISU` | |
 
 ### 3.2 Thêm tên miền vào Cloudflare
 1. Tạo tài khoản https://dash.cloudflare.com/sign-up bằng **email công ty** (không dùng email cá nhân, để người khác tiếp
    quản được). Bật xác thực 2 lớp: *My Profile › Authentication*. 🔑
 2. *Add a domain* › gõ `thuanhunglongan.com` › *Quick scan for DNS records* › gói **Free**.
 3. Cloudflare hiện các bản ghi quét được ⇒ **so từng dòng** với ảnh chụp 3.1. Thiếu dòng nào thì *Add record* thêm tay.
-4. Cột *Proxy status*: **tắt hết thành mây xám (DNS only)**: `@`, `www`, `mail`, `webmail`, `mes`, `api-mes`.
+4. Cột *Proxy status*: **tắt hết thành mây xám (DNS only)**: mọi bản ghi A (`@`, `www`, `*`, `mail`, `ftp`, `mes`, `api-mes`, `api`, `noibo`).
    Mây xám = Cloudflare chỉ trả lời "địa chỉ ở đâu", lưu lượng vẫn đi thẳng như cũ. (⚠ `mail` để mây cam là **email hỏng**.)
 5. Cloudflare đưa 2 **nameserver** dạng `xxx.ns.cloudflare.com` ⇒ chép lại.
 
@@ -185,7 +188,7 @@ Mọi lệnh Phần 4 chạy trên **SV-BACKUP**: RDP vào, mở **PowerShell b�
 Get-PSDrive C,D | Select-Object Name,@{n='TrongGB';e={[math]::Round($_.Free/1GB)}}
 Get-CimInstance Win32_OperatingSystem | Select-Object @{n='RamTrongGB';e={[math]::Round($_.FreePhysicalMemory/1MB)}}
 ```
-- C: phải trống **≥ 60 GB** (ổ ảo tối đa 50 GB + chừa cho Windows). Thiếu ⇒ dừng, báo lại.
+- C: phải trống **≥ 80 GB** (ổ ảo tối đa 60 GB + chừa ~20 GB cho Windows). Thiếu ⇒ dừng, báo lại.
 - RAM trống phải ≥ 18 GB (máy ảo lấy cố định 16 GB).
 
 ### 4.2 Giới hạn RAM của SQL Server (hỏi người quản lý ERP trước)
@@ -238,11 +241,11 @@ Trên **máy tính của bạn** (trình duyệt trên Windows 2012 R2 quá cũ,
 (`ubuntu-24.04.x-live-server-amd64.iso`, ~3 GB) từ https://ubuntu.com/download/server. Chép sang SV-BACKUP vào thư mục
 **`D:\ISO\`** (chép qua thư mục chia sẻ hoặc dán qua RDP).
 
-### 4.8 Tạo máy ảo (6 CPU · 16 GB · ổ 50 GB trên C:)
+### 4.8 Tạo máy ảo (6 CPU · 16 GB · ổ 60 GB trên C:)
 PowerShell (admin) trên SV-BACKUP. Sửa tên file ISO cho đúng bản đã tải:
 ```powershell
 mkdir C:\HyperV -Force
-New-VM -Name "MES" -Generation 2 -MemoryStartupBytes 16GB -NewVHDPath "C:\HyperV\MES.vhdx" -NewVHDSizeBytes 50GB -SwitchName "LAN" -Path "C:\HyperV"
+New-VM -Name "MES" -Generation 2 -MemoryStartupBytes 16GB -NewVHDPath "C:\HyperV\MES.vhdx" -NewVHDSizeBytes 60GB -SwitchName "LAN" -Path "C:\HyperV"
 Set-VMProcessor -VMName "MES" -Count 6
 Set-VMMemory -VMName "MES" -DynamicMemoryEnabled $false
 Set-VMNetworkAdapter -VMName "MES" -StaticMacAddress "00155D0A2850"
@@ -256,7 +259,8 @@ vmconnect localhost MES
 - MAC cố định `00:15:5d:0a:28:50` ⇒ FortiGate (DHCP server `edit 6`, cổng `internal`) **giữ chỗ** `10.84.40.250` cho MAC
   này (`config reserved-address` › `edit 8`). Router cấp tự động cả dải `.1–.253`, nên không giữ chỗ thì có ngày IP máy ảo
   bị cấp trùng cho máy khác.
-- Ổ ảo **tự giãn**: mới tạo chỉ vài GB, lớn dần tới tối đa 50 GB (MES thực dùng ~15–20 GB).
+- Ổ ảo **tự giãn**: mới tạo chỉ vài GB, lớn dần tới tối đa 60 GB (MES thực dùng ~15–20 GB). ⚠ C: SV-BACKUP còn ~86 GB trống ⇒ ổ ảo
+  giãn hết thì C: còn ~26 GB: thỉnh thoảng xem C: trống, sao lưu luôn đặt ở D:.
 - `AutomaticStartAction Start`: SV-BACKUP khởi động lại thì máy ảo tự bật sau 60 giây.
   `AutomaticStopAction ShutDown`: tắt SV-BACKUP thì máy ảo được tắt đúng cách.
 - Cửa sổ máy ảo báo không khởi động được từ ISO (*No UEFI-compatible file system*…) ⇒ xóa máy ảo rồi tạo lại bản Gen 1:
@@ -277,7 +281,7 @@ Màn hình đầu chọn *Try or Install Ubuntu Server* (Enter). Dùng phím mũ
 | Network | Chọn card `eth0` › *Edit IPv4* › **Manual**: Subnet `10.84.40.0/24` (theo mask đã ghi: `255.255.255.0` = `/24`) · Address `10.84.40.250` · Gateway (như đã ghi) · Name servers (như đã ghi, cách nhau dấu phẩy; thêm `8.8.8.8`) › Save |
 | Proxy | Để trống |
 | Mirror | Để mặc định, chờ nó kiểm xong rồi Done |
-| Storage | *Use an entire disk* · **BỎ tích** *Set up this disk as an LVM group* (để Ubuntu dùng trọn 50 GB) |
+| Storage | *Use an entire disk* · **BỎ tích** *Set up this disk as an LVM group* (để Ubuntu dùng trọn 60 GB) |
 | Profile | Your name `MES` · Server name `mes` · Username **`mesadmin`** · mật khẩu mạnh 🔑 |
 | Ubuntu Pro | Skip for now |
 | SSH | **Tích *Install OpenSSH server*** |
@@ -508,10 +512,9 @@ docker compose exec db pg_dump -h 171.237.176.73 -U claude_agent_mes -d THLA -Fc
 ./capnhat.sh --khong-pull
 ```
    Chế độ `that` **giữ nguyên các công tắc API ERP như VPS** ⇒ từ đây máy ảo gửi ERP thật (trong LAN).
-4. **Cloudflare**, trang tên miền › *DNS › Records*: **xóa** 2 bản ghi A `mes` và `api-mes` (đang trỏ VPS).
-   Rồi *Zero Trust › Networks › Tunnels › mes › Public Hostname*:
-   - thêm `mes` → HTTP `web:80`
-   - thêm `api-mes` → HTTP `web:80`
+4. **Cloudflare**, trang tên miền › *DNS › Records*: **xóa** 4 bản ghi A `mes`, `api-mes`, `api`, `noibo` (đang trỏ VPS).
+   Rồi *Zero Trust › Networks › Tunnels › mes › Public Hostname*: thêm 4 tên, mỗi tên → HTTP `web:80`:
+   - `mes`, `api-mes`, `api`, `noibo`
    - xóa `mes-moi`
 
    Hiệu lực sau 1–5 phút.
@@ -523,8 +526,8 @@ docker compose exec db pg_dump -h 171.237.176.73 -U claude_agent_mes -d THLA -Fc
    - Xưởng **in 1 tem thật**, kiểm bên ERP thấy phiếu
 6. Báo xưởng dùng lại (app tự tải bản mới).
 
-**Phương án lùi** (chỉ trong giờ đầu, khi VPS còn hạn): VPS `pm2 start mes` + ở Cloudflare xóa 2 public hostname `mes`,
-`api-mes` của tunnel, thêm lại 2 bản ghi A `mes`, `api-mes` → `171.237.176.73` (**mây xám**). Dữ liệu nhập trên máy mới
+**Phương án lùi** (chỉ trong giờ đầu, khi VPS còn hạn): VPS `pm2 start mes` + ở Cloudflare xóa 4 public hostname `mes`,
+`api-mes`, `api`, `noibo` của tunnel, thêm lại 4 bản ghi A đó → `171.237.176.73` (**mây xám**). Dữ liệu nhập trên máy mới
 trong khoảng đó sẽ mất ⇒ quyết nhanh.
 
 ### 7.3 Sau khi chạy ổn (trong tuần đầu)

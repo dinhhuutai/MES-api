@@ -2717,6 +2717,8 @@ async function slLenhTheoId(ids) {
 }
 
 // Câu đọc dòng Danh sách release theo điều kiện `dk` trên `ls` (tham số `thamSo`).
+// `phuong_an_in` = PA THEO CÔNG ĐOẠN CỦA LỆNH (lệnh ép ủi ⇒ Ép / Logo — `paCongDoanSql`), cùng nguồn cột PA của Lập lại KH /
+//   Release 2 / Test Run; panel tra cứu phần in hiện số này (PA của HSKT là PA công đoạn In — lệnh ép kiếng ủi ra "Bàn" là sai).
 async function docDongRelease(dk, thamSo, { tinhGiaiDoan = true } = {}) {
   // `tho_in_kh` (mig 111) = thợ in KẾ HOẠCH chọn lúc Release 1; cột "Thợ in" hiện phân công thật trước, chưa có thì kế hoạch.
   const colTho = (await coCotThoInKh()) ? 'ls.tho_in_kh' : 'NULL::text AS tho_in_kh';
@@ -2731,6 +2733,7 @@ async function docDongRelease(dk, thamSo, { tinhGiaiDoan = true } = {}) {
            ${tinhGiaiDoan ? dominantStageScalar('pin.id') : 'NULL::text'} AS giai_doan_hien_tai,
            cs.ma_chuyen, cs.ten_chuyen, cs.dinh_muc_gio, lc.ma_loai AS ma_loai_chuyen, lc.ten_loai AS ten_loai_chuyen,
            pin.ma_phan, pin.mau_vai, pin.kich_vai, pin.kich_phim, pin.so_luong_don_hang, pin.tinh_chat_in,
+           ${paCongDoanSql(HSKT_SUB('pin.id', 'h.phuong_an_in'), 'ls.giai_doan', 'pin.id')} AS phuong_an_in,
            mh.ma_hang, mh.ten_ma_hang, dh.ma_don_hang, dh.so_po, kh.ten_khach_hang,
            u.ho_ten AS owner,
            pv.sl_release_phan, pv.slnv, pv.han_giao, pv.khuon_ok, pv.muc_ok,

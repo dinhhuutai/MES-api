@@ -34,7 +34,7 @@
 | Ổ cứng | — | SSD 224 GB + HDD 1,8 TB |
 | Tải hiện tại | — | gần 0% CPU |
 
-Dữ liệu MES hiện khoảng 400 MB ⇒ SV-BACKUP dư sức. Máy ảo MES được cấp **6 luồng CPU, 16 GB RAM, ổ 50 GB trên SSD (C:)** —
+Dữ liệu MES hiện khoảng 400 MB ⇒ SV-BACKUP dư sức. Máy ảo MES được cấp **6 luồng CPU, 16 GB RAM, ổ 60 GB trên SSD (C:)** —
 khoảng một nửa tài nguyên máy; phần còn lại cho API ERP và SQL Server.
 
 ---

@@ -911,6 +911,19 @@ async function recordOqc(temId, body, actorId) {
   if (dsLoiChoGiao.length !== idsLoi.length) {
     throw new AppError('Lỗi cho giao không có trong Danh mục lỗi (hoặc đã tắt) — chọn lại', { status: 422, errorCode: 'LOI_KHONG_HOP_LE' });
   }
+  // SL LỖI CHO GIAO (09/12/2026, người dùng: "dưới chỗ lỗi cho nhập thêm số lượng lỗi cho giao") — KHÔNG bắt buộc; số nguyên ≥ 0,
+  //   ≤ SL chờ OQC của nguồn (cả lô đi giao). Lưu cùng vết `LOI_CHO_GIAO_OQC` (`sl_loi`) ⇒ chỉ khi có lỗi cho giao. Đạt ⇒ bỏ.
+  const slLoiRaw = body.slLoiChoGiao;
+  let slLoiChoGiao = null;
+  if (idsLoi.length && slLoiRaw != null && String(slLoiRaw).trim() !== '') {
+    slLoiChoGiao = Number(slLoiRaw);
+    if (!Number.isInteger(slLoiChoGiao) || slLoiChoGiao < 0) {
+      throw new AppError('SL lỗi cho giao phải là số nguyên ≥ 0', { status: 422, errorCode: 'SL_LOI_CHO_GIAO_SAI' });
+    }
+    if (slLoiChoGiao > pending) {
+      throw new AppError(`SL lỗi cho giao (${slLoiChoGiao}) vượt SL chờ OQC của nguồn ${nhan} (${pending})`, { status: 422, errorCode: 'SL_LOI_CHO_GIAO_VUOT' });
+    }
+  }
 
   // ĐẠT / cho giao ngoại lệ → TOÀN BỘ phần chờ OQC của nguồn qua "chờ giao".
   const quaGiao = (ketQua === 'DAT' || choGiao) ? pending : 0;
@@ -931,7 +944,7 @@ async function recordOqc(temId, body, actorId) {
       nguon, slQuaGiao: quaGiao,
     }, actorId);
     await repo.luuNguoiKiemOqc(client, oqcId, nguoiKiem, actorId);
-    await repo.luuLoiChoGiaoOqc(client, oqcId, dsLoiChoGiao, actorId);
+    await repo.luuLoiChoGiaoOqc(client, oqcId, dsLoiChoGiao, actorId, slLoiChoGiao);
     if (guiKh) await repo.luuGuiKhKiemTra(client, oqcId, actorId);
     // Giờ transaction − 1 ms ⇒ trước giờ lượt (cùng CURRENT_TIMESTAMP) ⇒ lượt này mang dấu "Có trả về".
     if (ghiNhan) {
@@ -995,7 +1008,8 @@ async function oqcHistory(date) {
     chi_tiet: `Nguồn ${src(r.nguon)} · Bốc mẫu ${q0(r.so_luong_kiem)} · Đạt ${q0(r.so_luong_dat)} · Qua giao ${q0(r.sl_qua_giao)}`
       + (r.nguoi_kiem ? ` · Người kiểm ${r.nguoi_kiem}` : '')
       + (r.owner_cho_giao ? ` · Owner cho giao ${r.owner_cho_giao}${r.ly_do_cho_giao ? ` (${r.ly_do_cho_giao})` : ''}` : '')
-      + (r.ma_loi_cho_giao ? ` · Lỗi cho giao ${r.ma_loi_cho_giao} — ${r.ten_loi_cho_giao || ''}` : ''),
+      + (r.ma_loi_cho_giao ? ` · Lỗi cho giao ${r.ma_loi_cho_giao} — ${r.ten_loi_cho_giao || ''}` : '')
+      + (r.sl_loi_cho_giao != null && r.sl_loi_cho_giao !== '' ? ` · SL lỗi cho giao ${r.sl_loi_cho_giao}` : ''),
   })));
 }
 

@@ -18,7 +18,10 @@
 
 const { query, withTransaction } = require('../../config/db');
 const { chuyenTemSql } = require('../../utils/temChuyen');
-const { ngaySxTemSql, temTrongKySql, caTemSql, chuanDsCa, temThuocCaSql } = require('../../utils/ngaySxTem');
+const { ngaySxTemSql, temTrongKySql, caTemSql, chuanDsCa, temThuocCaSql, CA_TEM } = require('../../utils/ngaySxTem');
+
+// Thứ tự hiện ô CA (người dùng: C1, C2, C3, D1, D2, HC).
+const THU_TU_CA = ['C1', 'C2', 'C3', 'D1', 'D2', 'HC'];
 const planningService = require('../planning/planning.service');
 
 const KHOA_DONG = 'ds_release_sx';
@@ -48,6 +51,8 @@ const VN = "AT TIME ZONE 'Asia/Ho_Chi_Minh'";
 //     release của dòng) — Release SL = SL release − phần này (FE).
 //   · `sl_in_bs_cty` / `sl_in_bs_khach` = Σ SL bổ sung do công ty / khách CỦA TEM (mig 135) của tem trong kỳ — mức LỆNH như
 //     `sl_in` (chỉ ở dòng đầu của lệnh). In BS = cty + khách · In SL = SL IN − In BS (FE).
+// `ngay_in_xong` (cột "Hạn hoàn thành") = ngày SX lớn nhất của tem gốc lệnh in TRONG kỳ · `ca_in` (cột "CA") = các mã ca của
+//   tem đó (C1 · C2 · C3 · D1 · D2 · HC; tem không mã ca bỏ qua).
 async function dsReleaseSx(tuNgay, denNgay, { ca } = {}) {
   const ngay = tuNgay;
   const den = denNgay || tuNgay;
@@ -135,10 +140,13 @@ async function dsReleaseSx(tuNgay, denNgay, { ca } = {}) {
               COALESCE(SUM(tm.so_luong) FILTER (WHERE ${NGAY_TM} < $2::date
                         OR (tm.ma_tem LIKE 'HT-%' AND (tm.created_date ${VN})::date <= $3::date)
                         OR (tm.ma_tem NOT LIKE 'HT-%' AND ${NGAY_TM} BETWEEN $2::date AND $3::date
-                            AND cardinality($4::text[]) > 0 AND ${caTemSql('tm')} <> ALL($4::text[]))), 0)::int AS sl_in_truoc
+                            AND cardinality($4::text[]) > 0 AND ${caTemSql('tm')} <> ALL($4::text[]))), 0)::int AS sl_in_truoc,
+              to_char(max(${NGAY_TM}) FILTER (WHERE tm.ma_tem NOT LIKE 'HT-%' AND ${TRONG_KY}), 'YYYY-MM-DD') AS ngay_in_xong,
+              array_agg(DISTINCT ${caTemSql('tm')}) FILTER (WHERE tm.ma_tem NOT LIKE 'HT-%' AND ${TRONG_KY}
+                        AND ${caTemSql('tm')} = ANY($5::text[])) AS ds_ca
          FROM phieu_san_xuat ps JOIN tem tm ON tm.phieu_san_xuat_id = ps.id AND tm.trang_thai <> 'HUY' AND tm.tem_goc_id IS NULL
         WHERE ps.lenh_san_xuat_id = ANY($1::uuid[]) GROUP BY 1`.replace(/\s+/g, ' '),
-      [lenhIds, ngay, den, dsCa]
+      [lenhIds, ngay, den, dsCa, CA_TEM]
     ),
     // Vải hư / thiếu của kỳ. Lọc ca ⇒ chỉ dòng GẮN TEM thuộc ca đó (dòng không gắn tem không biết ca ⇒ bỏ).
     query(
@@ -301,6 +309,11 @@ async function dsReleaseSx(tuNgay, denNgay, { ca } = {}) {
       sl_in_truoc_lenh: dau ? ((slInLenh.get(r.lenh_id) || {}).sl_in_truoc || 0) : null,
       sl_in_bs_cty: dau ? ((slInLenh.get(r.lenh_id) || {}).bs_cty || 0) : null,
       sl_in_bs_khach: dau ? ((slInLenh.get(r.lenh_id) || {}).bs_khach || 0) : null,
+      // HẠN HOÀN THÀNH = ngày SX (mã ngày ca) của tem CUỐI của lệnh in trong kỳ · CA = các ca của tem trong kỳ (mức lệnh,
+      //   mọi dòng của lệnh cùng giá trị — không cộng dồn nên không cần chỉ ở dòng đầu).
+      ngay_in_xong: (slInLenh.get(r.lenh_id) || {}).ngay_in_xong || null,
+      ca_in: ((slInLenh.get(r.lenh_id) || {}).ds_ca || [])
+        .sort((a, b) => THU_TU_CA.indexOf(a) - THU_TU_CA.indexOf(b)).join(', '),
       sl_release_bs: Math.min(relBsMap.get(`${r.lenh_id}|${r.phan_in_id}`) || 0,
         Number(r.sl_release_phan ?? r.so_luong_release) || 0),
       vai_hu: [...vaiPin, ...vaiChung].reduce((a, v) => a + v.hu, 0),
