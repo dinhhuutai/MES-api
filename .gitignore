@@ -1,6 +1,8 @@
 node_modules/
 .env
 .env.local
+deploy/backend.env
+deploy/sao-luu/
 *.log
 dist/
 coverage/

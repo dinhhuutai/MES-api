@@ -1,0 +1,102 @@
+# THLA MES chạy bằng Docker (máy ảo Ubuntu trên SV-BACKUP). Hướng dẫn đầy đủ: deploy/HUONG-DAN-DOCKER.md
+# Thư mục trên máy chủ:  /opt/mes/backend (repo MES-api, chứa file này)  +  /opt/mes/frontend (repo MES)
+# Chạy (đứng ở /opt/mes/backend/deploy):  ./capnhat.sh       — lấy code mới + build + khởi động lại
+#
+# 4 container:
+#   db          PostgreSQL 17 — KHÔNG mở cổng ra ngoài máy ảo (chỉ api thấy). Dữ liệu ở volume `pgdata`.
+#   api         backend Node (Express + socket.io) — cổng 5000 TRONG mạng docker, không mở ra ngoài.
+#   web         nginx: phục vụ giao diện + chuyển /api, /socket.io, /uploads vào api. Mở cổng 80 của máy ảo.
+#   cloudflared Cloudflare Tunnel — chỉ chạy khi bật profile "tunnel" (bước đổi tên miền).
+name: mes
+
+# Log mỗi container tối đa 5 file × 20 MB (mặc định Docker KHÔNG giới hạn ⇒ ổ 50 GB đầy dần).
+x-log: &log
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    logging: *log
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Chua dat POSTGRES_PASSWORD trong deploy/.env}
+      POSTGRES_DB: THLA
+      TZ: Asia/Ho_Chi_Minh
+      PGTZ: Asia/Ho_Chi_Minh
+    # Máy ảo 16 GB RAM, DB ~400 MB: 2 GB đệm là dư; phần RAM còn lại để OS cache.
+    command: >
+      postgres
+      -c shared_buffers=2GB
+      -c effective_cache_size=10GB
+      -c work_mem=16MB
+      -c maintenance_work_mem=512MB
+      -c max_connections=100
+      -c random_page_cost=1.1
+      -c timezone=Asia/Ho_Chi_Minh
+      -c log_timezone=Asia/Ho_Chi_Minh
+    shm_size: 1g
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./sao-luu:/sao-luu            # file dump để restore / file sao lưu hằng ngày
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d THLA"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ../..
+      dockerfile: backend/deploy/backend.Dockerfile
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-khong-ro}
+    restart: unless-stopped
+    logging: *log
+    env_file: ./backend.env
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PORT: "5000"
+      UPLOAD_ROOT: /data/uploads
+      TZ: Asia/Ho_Chi_Minh
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  web:
+    build:
+      context: ../..
+      dockerfile: backend/deploy/frontend.Dockerfile
+    restart: unless-stopped
+    logging: *log
+    ports:
+      - "80:80"
+    depends_on:
+      - api
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    logging: *log
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    depends_on:
+      - web
+
+volumes:
+  pgdata:
+  uploads:

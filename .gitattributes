@@ -1,0 +1,4 @@
+# Script chạy trên máy ảo Ubuntu phải giữ xuống dòng kiểu Linux.
+*.sh text eol=lf
+deploy/nginx.conf text eol=lf
+deploy/*.Dockerfile text eol=lf
