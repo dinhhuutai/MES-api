@@ -119,7 +119,7 @@ Người dùng (điện thoại 4G, máy ngoài công ty, máy trong xưởng)
 
 | Rủi ro | Mức | Cách giảm |
 |---|---|---|
-| Mất điện / mất internet ở công ty ⇒ người **ngoài** công ty không vào được MES (VPS ở trung tâm dữ liệu thì không bị) | Trung bình | UPS cho SV-BACKUP + router. Mất internet nhưng còn điện: trong xưởng vẫn vào được bằng địa chỉ nội bộ `http://10.84.40.50` (không dùng được camera quét). |
+| Mất điện / mất internet ở công ty ⇒ người **ngoài** công ty không vào được MES (VPS ở trung tâm dữ liệu thì không bị) | Trung bình | UPS cho SV-BACKUP + router. Mất internet nhưng còn điện: trong xưởng vẫn vào được bằng địa chỉ nội bộ `http://10.84.40.250` (không dùng được camera quét). |
 | SV-BACKUP hỏng phần cứng ⇒ cả ERP-API và MES cùng ngừng | Thấp | Sao lưu hằng ngày + chép ra ngoài hằng tuần; dựng lại trên máy khác bằng Docker trong vài giờ. |
 | Windows Server 2012 R2 hết hỗ trợ bảo mật | Trung bình | MES nằm trong máy ảo Ubuntu riêng, không mở cổng nào ra internet. Về lâu dài nên nâng cấp Windows của SV-BACKUP. |
 | Chép thiếu dòng DNS làm hỏng email/website | Thấp | Làm cùng IT, so từng dòng trước khi đổi; Cloudflare tự quét sẵn phần lớn. |
@@ -144,7 +144,7 @@ Người dùng (điện thoại 4G, máy ngoài công ty, máy trong xưởng)
 
 ## 8. Cần cấp trên / IT hỗ trợ
 1. Duyệt khởi động lại SV-BACKUP 1 lần (ngoài giờ) để bật Hyper-V.
-2. IT cấp 1 địa chỉ IP nội bộ cố định cho máy ảo MES (vd `10.84.40.50`).
+2. IT cấp 1 địa chỉ IP nội bộ cố định cho máy ảo MES (vd `10.84.40.250`).
 3. Tài khoản quản lý tên miền ở PA Việt Nam (để đổi nơi giữ DNS) + IT cùng kiểm danh bạ DNS email/website.
 4. Chốt giờ ngừng MES 30–45 phút ngoài ca cho ngày chuyển.
 5. (Nên có) UPS cho SV-BACKUP và router.

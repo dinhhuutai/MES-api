@@ -63,6 +63,7 @@ router.get('/san-luong/chuyen', asyncHandler(async (req, res) => {
 const COT_LENH = [
   'lenh_id', 'ma_lenh_san_xuat', 'trang_thai', 'chuyen_kh_id', 'la_ke_hoach', 'so_luong_release', 'tg_bd_kh', 'tg_kt_kh',
   'ngay_kh', 'ten_khach_hang', 'ma_don_hang', 'ma_hang', 'ma_phan', 'mau_vai', 'kich_vai', 'kich_phim', 'phan_list', 'tt',
+  'kh_phan', // phần kế hoạch gốc khi gộp lệnh: { ma_lenh, chuyen_kh_id, sl, tg_bd_kh, tg_kt_kh } — chỉ số, không tên người
 ];
 const ngayHomNayVN = () => new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
 router.get('/san-luong/to', asyncHandler(async (req, res) => {

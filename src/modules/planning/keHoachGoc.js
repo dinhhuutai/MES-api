@@ -100,10 +100,9 @@ function cacPhan(id, nguon, slTheoId, daQua = new Set()) {
   return [{ id, sl: rieng }, ...phanCon];
 }
 
-// rows = dòng `releaseListByDate` (lệnh sống của ngày) · trả mảng dòng đã tách theo kế hoạch gốc.
-async function tachKeHoachGoc(rows, date, mode) {
-  if (mode !== 'KE_HOACH' && mode !== 'RELEASE') return rows;
-  const songIds = [...new Set(rows.map((r) => String(r.lenh_id)))];
+// LÕI chung: họ gộp quanh các lệnh SỐNG `songIds` của ngày + lệnh nguồn (HỦY vì gộp) của ngày. null = ngày không dính gộp.
+//   Trả { nguonNgay, lenhTheoId, gocSong, phanCua, tomTat } — `phanCua(goc)` = Map lệnh → SL phần kế hoạch nằm trong lệnh `goc`.
+async function hoGopNgay(songIds, date, mode) {
   const nguonNgay = await repo.lenhGopTheoNgay(date, mode);
 
   // Bao đóng họ gộp: đi lên (nguồn → đích) và đi xuống (đích → nguồn) tới khi không thêm lệnh mới.
@@ -123,7 +122,7 @@ async function tachKeHoachGoc(rows, date, mode) {
       if (a.hanh_dong === 'GOP_LENH_SX') (v.tu_lenh_ids || []).forEach((s) => ho.add(String(s)));
     });
   }
-  if (!auditGop.length) return rows; // ngày này không có lệnh nào dính gộp — đường nhanh
+  if (!auditGop.length) return null; // ngày này không có lệnh nào dính gộp — đường nhanh
 
   const hoIds = [...ho];
   const [auditDatLai, slRows] = await Promise.all([repo.auditGopLenh(hoIds, HD_DAT_LAI), repo.slLenhTheoId(hoIds)]);
@@ -158,6 +157,16 @@ async function tachKeHoachGoc(rows, date, mode) {
   const tomTat = (goc, boId) => [...phanCua(goc).entries()]
     .filter(([id, sl]) => id !== boId && sl > 0)
     .map(([id, sl]) => ({ lenh_id: id, ma_lenh: lenhTheoId.get(id)?.ma_lenh_san_xuat || '', sl, ngay_ke_hoach: lenhTheoId.get(id)?.ngay_ke_hoach || null }));
+  return { nguonNgay, lenhTheoId, gocSong, phanCua, tomTat };
+}
+
+// rows = dòng `releaseListByDate` (lệnh sống của ngày) · trả mảng dòng đã tách theo kế hoạch gốc.
+async function tachKeHoachGoc(rows, date, mode) {
+  if (mode !== 'KE_HOACH' && mode !== 'RELEASE') return rows;
+  const songIds = [...new Set(rows.map((r) => String(r.lenh_id)))];
+  const h = await hoGopNgay(songIds, date, mode);
+  if (!h) return rows;
+  const { nguonNgay, phanCua, gocSong, tomTat } = h;
 
   // 1) Dòng lệnh sống của ngày: chỉ còn phần RIÊNG của lệnh.
   const out = [];
@@ -203,6 +212,26 @@ async function tachKeHoachGoc(rows, date, mode) {
     return so(a.ten_chuyen, b.ten_chuyen) || so(a.ten_khach_hang, b.ten_khach_hang) || so(a.ma_don_hang, b.ma_don_hang)
       || (tg(a.created_date) - tg(b.created_date)) || so(a.lenh_id, b.lenh_id) || so(a.ma_phan, b.ma_phan);
   });
+}
+
+// KẾ HOẠCH NGÀY THEO KẾ HOẠCH GỐC cho chỗ chỉ cần SỐ (Theo dõi tổ / Tổng nhà máy — `production/theoDoiTo.js`), cùng luật dòng của
+//   Danh sách release (ngày kế hoạch): `songIds` = lệnh sống có ngày KH = `date`. Trả null (không dính gộp ⇒ SL lệnh giữ nguyên)
+//   hoặc { rieng: Map lệnh sống → SL phần riêng (chỉ lệnh có phần gộp vào; ≤ 0 = cả SL là kế hoạch ngày khác),
+//          nguon: [{ id: lệnh nguồn của ngày (HỦY vì gộp), goc: lệnh đang mang SL, sl }] }.
+async function phanKeHoachNgay(songIds, date) {
+  const ids = [...new Set((songIds || []).map(String))];
+  const h = await hoGopNgay(ids, date, 'KE_HOACH');
+  if (!h) return null;
+  const rieng = new Map();
+  ids.forEach((id) => { const p = h.phanCua(id); if (p.size > 1) rieng.set(id, p.get(id) || 0); });
+  const nguon = [];
+  h.nguonNgay.forEach((s) => {
+    const goc = h.gocSong(s);
+    if (!goc) return;
+    const sl = h.phanCua(goc).get(s) || 0;
+    if (sl > 0) nguon.push({ id: s, goc, sl });
+  });
+  return { rieng, nguon };
 }
 
 // CÂY GỘP của các lệnh SỐNG `gocIds` (02/12/2026 — Quản trị phần in "Tách kế hoạch đã gộp ra để hủy"): Map gốc → danh sách nguồn
@@ -257,4 +286,4 @@ async function cayGop(gocIds) {
   return out;
 }
 
-module.exports = { tachKeHoachGoc, cacPhan, nguonHieuLuc, mocDatLai, cayGop };
+module.exports = { tachKeHoachGoc, phanKeHoachNgay, cacPhan, nguonHieuLuc, mocDatLai, cayGop };

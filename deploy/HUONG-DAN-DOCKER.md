@@ -6,10 +6,10 @@
 - Máy chủ: **SV-BACKUP 10.84.40.34**: Windows Server 2012 R2, i5-10400 (12 luồng), 32 GB RAM, C: SSD 224 GB, D: 1,8 TB.
   Đang chạy API ERP (cổng 5000) + SQL Server.
 - Máy ảo MES (tạo mới): **Ubuntu Server 24.04**, **6 luồng CPU, 16 GB RAM, ổ 50 GB trên C:**, IP LAN tĩnh.
-  Trong hướng dẫn ghi IP máy ảo là **`10.84.40.50`**: IT cấp IP khác thì thay ở MỌI chỗ.
+  IP máy ảo **`10.84.40.250`** (đã giữ chỗ trên FortiGate theo MAC máy ảo, xem 4.8). Gateway `10.84.40.254`, DNS `8.8.8.8`.
 
 ```
-Người dùng ──https──> Cloudflare ──tunnel──> [máy ảo Ubuntu 10.84.40.50]
+Người dùng ──https──> Cloudflare ──tunnel──> [máy ảo Ubuntu 10.84.40.250]
                                               ├─ web  (nginx: giao diện + chuyển /api, /socket.io)
                                               ├─ api  (backend Node) ──LAN──> API ERP 10.84.40.34:5000
                                               ├─ db   (PostgreSQL 17, không mở ra ngoài)
@@ -245,6 +245,7 @@ mkdir C:\HyperV -Force
 New-VM -Name "MES" -Generation 2 -MemoryStartupBytes 16GB -NewVHDPath "C:\HyperV\MES.vhdx" -NewVHDSizeBytes 50GB -SwitchName "LAN" -Path "C:\HyperV"
 Set-VMProcessor -VMName "MES" -Count 6
 Set-VMMemory -VMName "MES" -DynamicMemoryEnabled $false
+Set-VMNetworkAdapter -VMName "MES" -StaticMacAddress "00155D0A2850"
 Set-VMFirmware -VMName "MES" -EnableSecureBoot Off
 Add-VMDvdDrive -VMName "MES" -Path "D:\ISO\ubuntu-24.04.3-live-server-amd64.iso"
 Set-VMFirmware -VMName "MES" -FirstBootDevice (Get-VMDvdDrive -VMName "MES")
@@ -252,6 +253,9 @@ Set-VM -Name "MES" -AutomaticStartAction Start -AutomaticStartDelay 60 -Automati
 Start-VM -Name "MES"
 vmconnect localhost MES
 ```
+- MAC cố định `00:15:5d:0a:28:50` ⇒ FortiGate (DHCP server `edit 6`, cổng `internal`) **giữ chỗ** `10.84.40.250` cho MAC
+  này (`config reserved-address` › `edit 8`). Router cấp tự động cả dải `.1–.253`, nên không giữ chỗ thì có ngày IP máy ảo
+  bị cấp trùng cho máy khác.
 - Ổ ảo **tự giãn**: mới tạo chỉ vài GB, lớn dần tới tối đa 50 GB (MES thực dùng ~15–20 GB).
 - `AutomaticStartAction Start`: SV-BACKUP khởi động lại thì máy ảo tự bật sau 60 giây.
   `AutomaticStopAction ShutDown`: tắt SV-BACKUP thì máy ảo được tắt đúng cách.
@@ -270,7 +274,7 @@ Màn hình đầu chọn *Try or Install Ubuntu Server* (Enter). Dùng phím mũ
 | Language | English |
 | Keyboard | English (US) |
 | Type of install | **Ubuntu Server** (KHÔNG chọn *minimized*) |
-| Network | Chọn card `eth0` › *Edit IPv4* › **Manual**: Subnet `10.84.40.0/24` (theo mask đã ghi: `255.255.255.0` = `/24`) · Address `10.84.40.50` · Gateway (như đã ghi) · Name servers (như đã ghi, cách nhau dấu phẩy; thêm `8.8.8.8`) › Save |
+| Network | Chọn card `eth0` › *Edit IPv4* › **Manual**: Subnet `10.84.40.0/24` (theo mask đã ghi: `255.255.255.0` = `/24`) · Address `10.84.40.250` · Gateway (như đã ghi) · Name servers (như đã ghi, cách nhau dấu phẩy; thêm `8.8.8.8`) › Save |
 | Proxy | Để trống |
 | Mirror | Để mặc định, chờ nó kiểm xong rồi Done |
 | Storage | *Use an entire disk* · **BỎ tích** *Set up this disk as an LVM group* (để Ubuntu dùng trọn 50 GB) |
@@ -283,7 +287,7 @@ Chờ cài (~10 phút) › *Reboot now*. Nếu báo *remove the installation med
 
 Kiểm mạng ngay trong cửa sổ máy ảo:
 ```bash
-ip -4 addr show eth0        # thấy 10.84.40.50
+ip -4 addr show eth0        # thấy 10.84.40.250
 ping -c 3 10.84.40.34       # SV-BACKUP
 ping -c 3 google.com        # ra internet + DNS
 ```
@@ -299,7 +303,7 @@ Gỡ ISO khỏi máy ảo (trên SV-BACKUP): `Set-VMDvdDrive -VMName MES -Path $
 ### 5.1 Vào máy ảo bằng SSH
 Từ máy Windows 10/11 của bạn (PowerShell thường):
 ```powershell
-ssh mesadmin@10.84.40.50
+ssh mesadmin@10.84.40.250
 ```
 Lần đầu hỏi `Are you sure…` ⇒ gõ `yes`, rồi nhập mật khẩu `mesadmin`. **Mọi lệnh Phần 5–8 chạy trong cửa sổ SSH này**
 (dấu nhắc dạng `mesadmin@mes:~$`).
@@ -333,9 +337,9 @@ curl -sS -m 60 -o /dev/null -w "%{http_code} %{time_total}s\n" "http://10.84.40.
 ```
 Ra `200 …s` là thông. Treo / lỗi ⇒ tường lửa Windows trên SV-BACKUP chặn ⇒ trên SV-BACKUP (PowerShell admin):
 ```powershell
-New-NetFirewallRule -DisplayName "MES may ao -> API ERP 5000" -Direction Inbound -Protocol TCP -LocalPort 5000 -RemoteAddress 10.84.40.50 -Action Allow
+New-NetFirewallRule -DisplayName "MES may ao -> API ERP 5000" -Direction Inbound -Protocol TCP -LocalPort 5000 -RemoteAddress 10.84.40.250 -Action Allow
 ```
-Vẫn chặn ⇒ Kaspersky: thêm luật cho phép cổng 5000 từ 10.84.40.50 trong *Firewall › Packet rules*.
+Vẫn chặn ⇒ Kaspersky: thêm luật cho phép cổng 5000 từ 10.84.40.250 trong *Firewall › Packet rules*.
 
 ### 5.5 Lấy code từ GitHub
 Repo là riêng tư ⇒ tạo token chỉ đọc. GitHub › ảnh đại diện › *Settings › Developer settings › Personal access tokens ›
@@ -372,7 +376,7 @@ nano backend.env
 Điền:
 - `PGPASSWORD=<chuỗi 2>`
 - `JWT_SECRET=<chuỗi 3>`
-- `PUBLIC_BASE_URL=http://10.84.40.50`
+- `PUBLIC_BASE_URL=http://10.84.40.250`
 
 Giữ nguyên các dòng ERP: bản thử trỏ ERP vào địa chỉ không tồn tại, cố ý để không gửi chứng từ thật.
 
@@ -386,7 +390,7 @@ ls -lh sao-luu/                      # file ~40–60 MB
 ```
 `pg_dump` hỏi mật khẩu `claude_agent_mes` (trong `backend\.env` máy dev); chạy ~4 phút.
 (Hoặc dùng file đã sao lưu ở bước 0: từ máy bạn chạy
-`scp D:\saoluu\THLA_xxx.dump mesadmin@10.84.40.50:/opt/mes/backend/deploy/sao-luu/THLA_vps.dump`.)
+`scp D:\saoluu\THLA_xxx.dump mesadmin@10.84.40.250:/opt/mes/backend/deploy/sao-luu/THLA_vps.dump`.)
 
 Nạp vào DB của máy ảo:
 ```bash
@@ -408,7 +412,7 @@ docker compose ps        # db, api: healthy · web: running
 Lỗi ⇒ `docker compose logs --tail=100 api` rồi gửi log cho Claude.
 
 ### 5.9 Thử trong mạng LAN
-Máy tính trong công ty mở **http://10.84.40.50** → đăng nhập bằng tài khoản thật (dữ liệu là bản sao).
+Máy tính trong công ty mở **http://10.84.40.250** → đăng nhập bằng tài khoản thật (dữ liệu là bản sao).
 ⚠ Báo người thử: đây là **bản thử**, làm gì trên đó không vào sổ thật và không sang ERP. Camera quét mã / cài app **không**
 chạy trên `http://` (cần HTTPS ở 5.10).
 
@@ -419,7 +423,7 @@ docker run --rm -it --network mes_default cloudflare/cloudflared:latest tunnel -
 Trong log có dòng `https://<chuỗi-ngẫu-nhiên>.trycloudflare.com` ⇒ mở trên điện thoại **dùng 4G**. Thử xong `Ctrl+C`
 để tắt; mỗi lần chạy link đổi khác.
 Log báo không nối được (`failed to dial`, `timeout`) ⇒ tường lửa / router công ty chặn chiều ra **cổng 7844**
-(TCP + UDP) tới Cloudflare ⇒ nhờ IT mở chiều đi ra cho IP 10.84.40.50.
+(TCP + UDP) tới Cloudflare ⇒ nhờ IT mở chiều đi ra cho IP 10.84.40.250.
 
 ### 5.11 Danh sách thử (đánh dấu khi xong)
 - [ ] Đăng nhập, Dashboard, danh sách lớn (Đơn hàng, READY, Kế hoạch): tốc độ so với VPS
@@ -466,7 +470,7 @@ xưởng ⇒ bản thử MES với tên miền thật, có HTTPS. Thử lại da
 Trong lúc này `mes.thuanhunglongan.com` VẪN là VPS: người dùng chưa bị ảnh hưởng.
 
 ### 6.3 Đường dẫn: không phải sửa code
-- Giao diện bản Docker gọi API **cùng địa chỉ với trang** (`REACT_APP_BASE_URL` rỗng) ⇒ chạy đúng trên `10.84.40.50`,
+- Giao diện bản Docker gọi API **cùng địa chỉ với trang** (`REACT_APP_BASE_URL` rỗng) ⇒ chạy đúng trên `10.84.40.250`,
   `mes-moi…`, `mes…` mà không đổi gì.
 - Backend chỉ có `PUBLIC_BASE_URL` trong `backend.env` (đổi ở ngày chuyển).
 - `api-mes.thuanhunglongan.com` (địa chỉ API cũ) sẽ trỏ vào cùng máy ở ngày chuyển, cho máy nào còn giữ giao diện cũ.
@@ -591,7 +595,7 @@ Sửa xong và push bản đúng ⇒ đưa về nhánh chính: `git -C /opt/mes/
 ### 8.3 Chạy migration SQL
 Từ máy dev chép file lên máy ảo rồi chạy bằng user `postgres`:
 ```powershell
-scp D:\THLA\MES\database\migrations\150_xxx.sql mesadmin@10.84.40.50:/tmp/
+scp D:\THLA\MES\database\migrations\150_xxx.sql mesadmin@10.84.40.250:/tmp/
 ```
 ```bash
 ./sao-luu.sh                                                                 # sao lưu trước khi đổi schema
@@ -610,7 +614,7 @@ Mật khẩu mes_app hỏi lúc chạy = `PGPASSWORD` trong `backend.env`.
 | Hiện tượng | Xem / làm |
 |---|---|
 | Trang báo **502 Bad Gateway** | Backend chết / đang khởi động: `docker compose ps` · `docker compose logs --tail=100 api` · `docker compose restart api` |
-| Ngoài công ty không vào được, trong LAN `http://10.84.40.50` vẫn vào | Đường hầm: `docker compose logs --tail=50 cloudflared` · `docker compose --profile tunnel restart cloudflared` · trang Zero Trust › Tunnels xem `mes` có HEALTHY. Mất internet công ty ⇒ chờ mạng |
+| Ngoài công ty không vào được, trong LAN `http://10.84.40.250` vẫn vào | Đường hầm: `docker compose logs --tail=50 cloudflared` · `docker compose --profile tunnel restart cloudflared` · trang Zero Trust › Tunnels xem `mes` có HEALTHY. Mất internet công ty ⇒ chờ mạng |
 | Không vào được cả trong LAN | Máy ảo tắt? Trên SV-BACKUP: `Get-VM MES` · `Start-VM MES`. Bật rồi mà vẫn không ⇒ SSH vào `docker compose ps` |
 | Gửi ERP lỗi hàng loạt | Từ máy ảo: lệnh kiểm ở 5.4. Không ra 200 ⇒ API ERP trên SV-BACKUP đang ngừng |
 | Ổ đầy | `df -h /` · `docker system df` · `docker builder prune -f` (dọn đệm build, an toàn). Tăng ổ: mục 8.6 |
