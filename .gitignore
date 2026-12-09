@@ -6,3 +6,4 @@ deploy/sao-luu/
 *.log
 dist/
 coverage/
+.env*.bak
