@@ -322,6 +322,16 @@ date                         # phải ra giờ Việt Nam (+07)
 ```
 
 ### 5.3 Cài Docker
+⚠ **Mạng công ty rớt im lặng gói 1500 byte** (`ping -M do -s 1472 8.8.8.8` mất hết, `-s 1372` qua) ⇒ HTTPS treo
+(`TLS handshake timeout` khi kéo image). Đặt MTU 1400 cho máy ảo TRƯỚC khi cài Docker:
+```bash
+printf 'network:\n  version: 2\n  ethernets:\n    eth0:\n      mtu: 1400\n' | sudo tee /etc/netplan/60-mtu.yaml
+sudo chmod 600 /etc/netplan/60-mtu.yaml && sudo netplan apply
+sudo mkdir -p /etc/docker && echo '{ "mtu": 1400 }' | sudo tee /etc/docker/daemon.json
+```
+(`docker-compose.yml` cũng đặt MTU 1400 cho mạng giữa các container.) Gốc nằm ở router: nhờ IT kẹp MSS 1452 trên FortiGate
+thì mọi máy trong xưởng đều hết lỗi gói lớn.
+
 ```bash
 curl -fsSL https://get.docker.com | sudo sh
 sudo usermod -aG docker mesadmin

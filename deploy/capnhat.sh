@@ -26,7 +26,7 @@ for i in $(seq 1 30); do
   if curl -fsS http://127.0.0.1/api/health >/dev/null 2>&1; then
     curl -fsS http://127.0.0.1/api/health; echo
     echo "OK — commit phải là $GIT_COMMIT"
-    # Dọn image cũ + bộ nhớ đệm build quá 7 ngày (ổ máy ảo chỉ 50 GB).
+    # Dọn image cũ + bộ nhớ đệm build quá 7 ngày (ổ máy ảo chỉ 60 GB).
     docker image prune -f >/dev/null
     docker builder prune -f --filter until=168h >/dev/null
     exit 0

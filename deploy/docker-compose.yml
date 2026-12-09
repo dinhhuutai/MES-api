@@ -9,7 +9,7 @@
 #   cloudflared Cloudflare Tunnel — chỉ chạy khi bật profile "tunnel" (bước đổi tên miền).
 name: mes
 
-# Log mỗi container tối đa 5 file × 20 MB (mặc định Docker KHÔNG giới hạn ⇒ ổ 50 GB đầy dần).
+# Log mỗi container tối đa 5 file × 20 MB (mặc định Docker KHÔNG giới hạn ⇒ ổ 60 GB đầy dần).
 x-log: &log
   driver: json-file
   options:
@@ -96,6 +96,13 @@ services:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
     depends_on:
       - web
+
+# Mạng công ty chỉ cho gói ≤ ~1492 byte và không báo lại (MTU black hole) ⇒ gói 1500 ra internet rớt im lặng
+# (HTTPS / TLS treo: Docker Hub, web push, Cloudflare Tunnel…). Máy ảo + Docker đặt MTU 1400 (HUONG-DAN 5.3).
+networks:
+  default:
+    driver_opts:
+      com.docker.network.driver.mtu: "1400"
 
 volumes:
   pgdata:
