@@ -28,7 +28,8 @@ router.get('/history', rbac('DELIVERY_VIEW', 'DELIVERY_MANAGE'), c.history);
 router.get('/done', rbac('DELIVERY_VIEW', 'DELIVERY_MANAGE'), c.done);
 // DONE DELIVERY theo phần in (19/11/2026, `doneDelivery.js`) — route tĩnh, đặt TRƯỚC `/:id`. Hủy xác nhận = admin
 //   (`DONE_DELIVERY_HUY` là mã giả, chỉ quyền '*' qua được).
-router.get('/done-delivery', rbac('DELIVERY_VIEW', 'DELIVERY_MANAGE'), c.dsDoneDelivery);
+// + `DONE_VIEW` (mig 140): module DONE ở Trang chủ cho các phòng ban khác.
+router.get('/done-delivery', rbac('DELIVERY_VIEW', 'DELIVERY_MANAGE', 'DONE_VIEW'), c.dsDoneDelivery);
 router.post('/done-delivery/:phanInId/xac-nhan', rbac('DELIVERY_MANAGE'), c.xacNhanDone);
 router.post('/done-delivery/:phanInId/huy-xac-nhan', rbac('DONE_DELIVERY_HUY'), c.huyXacNhanDone);
 // Danh sách phiếu hủy được — trang *Hệ thống → Hủy lệnh xác nhận* (tab "Hủy phiếu giao").

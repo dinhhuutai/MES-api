@@ -43,7 +43,8 @@ router.get('/oqc/done', rbac('OQC'), c.oqcDone);
 // Danh mục lỗi ĐANG DÙNG cho ô "Lỗi cho giao" của OQC (01/12/2026) — cùng hàm QC in-line, mở theo quyền OQC.
 router.get('/oqc/loai-loi', rbac('OQC'), c.inlineLoaiLoi);
 // Danh sách finish: 29/10/2026 chuyển nút từ màn OQC sang Xác nhận chạy › "Danh sách & theo dõi" ⇒ mở cho Sản xuất.
-router.get('/oqc/finish-list', rbac('OQC', 'PROD_RUN', 'PROD_MONITOR'), c.oqcFinishList);
+// + `FINISH_VIEW` (mig 140): module Finish ở Trang chủ (danh sách đã finish) cho các phòng ban khác.
+router.get('/oqc/finish-list', rbac('OQC', 'PROD_RUN', 'PROD_MONITOR', 'FINISH_VIEW'), c.oqcFinishList);
 // FINISH THEO 7 ĐIỀU KIỆN (18/11/2026, `utils/dieuKienFinish.js`): "Chuyển finish" ở modal (người thao tác Xác nhận chạy / OQC);
 //   trang admin "Mở điều kiện finish" — `FINISH_MO_DIEU_KIEN` là mã quyền CHỈ admin ('*') có (không nằm trong bảng permission).
 router.get('/finish/mo-dieu-kien', rbac('FINISH_MO_DIEU_KIEN'), c.finishDsMoDieuKien);

@@ -117,6 +117,8 @@ app.use('/api/planning', planningRoutes);
 app.use('/api/production', productionRoutes);
 app.use('/api/quality', qualityRoutes);
 app.use('/api/giao-hang', deliveryRoutes);
+// Module Finish (mig 140) — Báo cáo tổng finish + điều phối chưa finish.
+app.use('/api/finish', require('./modules/finish/finish.routes'));
 app.use('/api/wf', wfconfigRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 // Dashboard > KPI READY (5 KPI + bảng theo dõi phần in qua 23 cột checklist) + trang chọn đơn
