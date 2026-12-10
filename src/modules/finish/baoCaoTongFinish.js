@@ -192,7 +192,10 @@ const chuoi = (v, max, ten) => {
   return s;
 };
 
-async function luuDieuPhoi(phanInId, body, actorId) {
+// `o.audit` / `o.suKien` (10/12/2026): DÙNG CHUNG cho điều phối CHƯA DONE (`doneDelivery.AUDIT_DIEU_PHOI_DONE`) — cùng 3 ô,
+//   cùng luật, khác `ten_bang` audit + sự kiện socket.
+async function luuDieuPhoi(phanInId, body, actorId, o = {}) {
+  const audit = o.audit || AUDIT_DIEU_PHOI;
   const nguyenNhan = chuoi(body?.nguyenNhan, 1000, 'Nguyên nhân / điểm vướng');
   const owner = chuoi(body?.owner, 200, 'Owner');
   const han = String(body?.hanXuLy ?? '').trim();
@@ -203,17 +206,17 @@ async function luuDieuPhoi(phanInId, body, actorId) {
   // ⚠ `clock_timestamp()`: dòng MỚI NHẤT theo `thoi_gian` thắng — 2 lần lưu liền nhau vẫn phân được thứ tự.
   await query(`INSERT INTO audit_log (ten_bang, id_ban_ghi, hanh_dong, gia_tri_moi, nguoi_thuc_hien_id, thoi_gian, created_by)
     VALUES ($1, $2, 'LUU', $3::jsonb, $4, clock_timestamp(), $4)`.replace(/\s+/g, ' '),
-  [AUDIT_DIEU_PHOI, String(phanInId), JSON.stringify(giaTri), actorId]);
-  sockets.emit('finish:dieu-phoi', { phan_in_id: phanInId });
+  [audit, String(phanInId), JSON.stringify(giaTri), actorId]);
+  sockets.emit(o.suKien || 'finish:dieu-phoi', { phan_in_id: phanInId });
   return { phan_in_id: phanInId, ...giaTri };
 }
 
-async function lichSuDieuPhoi(phanInId) {
+async function lichSuDieuPhoi(phanInId, audit = AUDIT_DIEU_PHOI) {
   const { rows } = await query(`SELECT a.thoi_gian AS tg, a.gia_tri_moi->>'nguyen_nhan' AS nguyen_nhan, a.gia_tri_moi->>'owner' AS owner,
       a.gia_tri_moi->>'han_xu_ly' AS han_xu_ly, nd.ho_ten AS nguoi
     FROM audit_log a LEFT JOIN nguoi_dung nd ON nd.id = a.nguoi_thuc_hien_id
     WHERE a.ten_bang = $1 AND a.id_ban_ghi = $2 ORDER BY a.thoi_gian DESC, a.id DESC LIMIT 100`.replace(/\s+/g, ' '),
-  [AUDIT_DIEU_PHOI, String(phanInId)]);
+  [audit, String(phanInId)]);
   return rows;
 }
 

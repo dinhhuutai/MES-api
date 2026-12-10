@@ -76,8 +76,27 @@ const huyXacNhanDone = asyncHandler(async (req, res) => ok(res,
   await doneDelivery.huyXacNhanDone(kiemPhanIn(req.params.phanInId), req.body && req.body.lyDo, req.user.id),
   'Đã hủy xác nhận DONE'));
 
+// Khách ký nhận (tích nhiều) · hủy ký nhận · tra mã · điều phối chưa DONE (10/12/2026, mig 141).
+const kyNhanDone = asyncHandler(async (req, res) => {
+  const ids = (req.body && req.body.phanInIds) || [];
+  if (!Array.isArray(ids) || ids.some((x) => !UUID_RE.test(String(x || '')))) {
+    throw new AppError('Danh sách phần in không hợp lệ', { status: 422, errorCode: 'PHAN_IN_SAI' });
+  }
+  const kq = await doneDelivery.kyNhanNhieu(ids, req.body.ghiChu, req.user.id);
+  return ok(res, kq, `Đã tích ký nhận ${kq.ok.length} phần in${kq.bo_qua.length ? ` · bỏ qua ${kq.bo_qua.length}` : ''}`);
+});
+const huyKyNhanDone = asyncHandler(async (req, res) => ok(res,
+  await doneDelivery.huyKyNhan(kiemPhanIn(req.params.phanInId), req.body && req.body.lyDo, req.user.id),
+  'Đã hủy ký nhận'));
+const traCuuKyNhanDone = asyncHandler(async (req, res) => ok(res, await doneDelivery.traCuuKyNhan(req.query.ma)));
+const luuDieuPhoiDone = asyncHandler(async (req, res) => ok(res,
+  await doneDelivery.luuDieuPhoiDone(kiemPhanIn(req.params.phanInId), req.body, req.user.id), 'Đã lưu điều phối'));
+const lichSuDieuPhoiDone = asyncHandler(async (req, res) => ok(res,
+  await doneDelivery.lichSuDieuPhoiDone(kiemPhanIn(req.params.phanInId))));
+
 module.exports = {
   temSanSang, tonKcs, list, detail, create, confirm, temChoTich, tich, boTich, traCuuTich,
   history, done, cancelable, huy, guiLaiErp, datGiaoHangTai, datKlg,
   dsDoneDelivery, xacNhanDone, huyXacNhanDone,
+  kyNhanDone, huyKyNhanDone, traCuuKyNhanDone, luuDieuPhoiDone, lichSuDieuPhoiDone,
 };

@@ -30,8 +30,15 @@ router.get('/done', rbac('DELIVERY_VIEW', 'DELIVERY_MANAGE'), c.done);
 //   (`DONE_DELIVERY_HUY` là mã giả, chỉ quyền '*' qua được).
 // + `DONE_VIEW` (mig 140): module DONE ở Trang chủ cho các phòng ban khác.
 router.get('/done-delivery', rbac('DELIVERY_VIEW', 'DELIVERY_MANAGE', 'DONE_VIEW'), c.dsDoneDelivery);
-router.post('/done-delivery/:phanInId/xac-nhan', rbac('DELIVERY_MANAGE'), c.xacNhanDone);
+// 10/12/2026 (mig 141): Xác nhận DONE giao thiếu = TP Bán hàng `DONE_XAC_NHAN_THIEU` (thay DELIVERY_MANAGE) · khách ký nhận
+//   `DONE_KY_NHAN` (tích nhiều + tra mã) · điều phối chưa DONE `DONE_DIEU_PHOI`. Route tĩnh `/done-delivery/ky-nhan…` trước `/:id`.
+router.get('/done-delivery/ky-nhan/tra-cuu', rbac('DONE_KY_NHAN'), c.traCuuKyNhanDone);
+router.post('/done-delivery/ky-nhan', rbac('DONE_KY_NHAN'), c.kyNhanDone);
+router.post('/done-delivery/:phanInId/huy-ky-nhan', rbac('DONE_KY_NHAN'), c.huyKyNhanDone);
+router.post('/done-delivery/:phanInId/xac-nhan', rbac('DONE_XAC_NHAN_THIEU'), c.xacNhanDone);
 router.post('/done-delivery/:phanInId/huy-xac-nhan', rbac('DONE_DELIVERY_HUY'), c.huyXacNhanDone);
+router.put('/done-delivery/:phanInId/dieu-phoi', rbac('DONE_DIEU_PHOI'), c.luuDieuPhoiDone);
+router.get('/done-delivery/:phanInId/dieu-phoi', rbac('DELIVERY_VIEW', 'DELIVERY_MANAGE', 'DONE_VIEW'), c.lichSuDieuPhoiDone);
 // Danh sách phiếu hủy được — trang *Hệ thống → Hủy lệnh xác nhận* (tab "Hủy phiếu giao").
 router.get('/huy/cancelable', rbac('DELIVERY_VIEW', 'DELIVERY_MANAGE'), c.cancelable);
 
