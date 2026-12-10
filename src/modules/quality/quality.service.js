@@ -823,6 +823,24 @@ function idsLoiChoGiao(body) {
     .map((x) => String(x == null ? '' : x).trim()).filter(Boolean);
   return [...new Set(ds)];
 }
+// SL TỪNG LỖI cho giao (10/12/2026): `raw` = [{ id, sl }] (hoặc object { id: sl }) ⇒ Map id → số nguyên ≥ 0, chỉ lỗi có trong
+//   `ids` (lỗi đã chọn), ô trống bỏ qua; số sai ⇒ 422 `SL_LOI_CHO_GIAO_SAI`.
+function docSlTungLoi(raw, ids) {
+  const m = new Map();
+  if (!raw || !ids.length) return m;
+  const cap = Array.isArray(raw) ? raw.map((x) => [x && x.id, x && x.sl]) : Object.entries(raw);
+  const coId = new Set(ids.map(String));
+  cap.forEach(([id, sl]) => {
+    const k = String(id == null ? '' : id).trim();
+    if (!coId.has(k) || sl == null || String(sl).trim() === '') return;
+    const n = Number(sl);
+    if (!Number.isInteger(n) || n < 0) {
+      throw new AppError('SL từng lỗi cho giao phải là số nguyên ≥ 0', { status: 422, errorCode: 'SL_LOI_CHO_GIAO_SAI' });
+    }
+    m.set(k, n);
+  });
+  return m;
+}
 
 // ----- OQC (còn phần chờ kiểm cuối: con_oqc > 0) -----
 async function listOqcCandidates({ search, filters }) {
@@ -913,7 +931,17 @@ async function recordOqc(temId, body, actorId) {
   }
   // SL LỖI CHO GIAO (09/12/2026, người dùng: "dưới chỗ lỗi cho nhập thêm số lượng lỗi cho giao") — KHÔNG bắt buộc; số nguyên ≥ 0,
   //   ≤ SL chờ OQC của nguồn (cả lô đi giao). Lưu cùng vết `LOI_CHO_GIAO_OQC` (`sl_loi`) ⇒ chỉ khi có lỗi cho giao. Đạt ⇒ bỏ.
-  const slLoiRaw = body.slLoiChoGiao;
+  // ⚠ SL TỪNG LỖI (10/12/2026, người dùng: "có nhiều lỗi thì mỗi 1 lỗi là nhập số lượng lỗi" — Excel QCO tách mỗi lỗi 1 dòng):
+  //   `slLoiTheoLoi` = [{ id, sl }] (chỉ lỗi đã chọn; ô trống không gửi). Có ⇒ SL lỗi cho giao = TỔNG các lỗi (bỏ `slLoiChoGiao`).
+  //   Không đạt (không phải gửi KH kiểm tra) + ≥ 2 lỗi ⇒ BẮT BUỘC đủ SL mọi lỗi (422 `THIEU_SL_TUNG_LOI`); 1 lỗi ⇒ không bắt buộc.
+  const slTheoId = docSlTungLoi(body.slLoiTheoLoi, idsLoi);
+  if (ketQua === 'KHONG_DAT' && idsLoi.length >= 2) {
+    const thieu = dsLoiChoGiao.filter((l) => !slTheoId.has(String(l.id))).map((l) => l.ma_loi);
+    if (thieu.length) {
+      throw new AppError(`Nhiều lỗi cho giao: nhập số lượng từng lỗi (thiếu ${thieu.join(', ')})`, { status: 422, errorCode: 'THIEU_SL_TUNG_LOI' });
+    }
+  }
+  const slLoiRaw = slTheoId.size ? [...slTheoId.values()].reduce((s, n) => s + n, 0) : body.slLoiChoGiao;
   let slLoiChoGiao = null;
   if (idsLoi.length && slLoiRaw != null && String(slLoiRaw).trim() !== '') {
     slLoiChoGiao = Number(slLoiRaw);
@@ -944,7 +972,7 @@ async function recordOqc(temId, body, actorId) {
       nguon, slQuaGiao: quaGiao,
     }, actorId);
     await repo.luuNguoiKiemOqc(client, oqcId, nguoiKiem, actorId);
-    await repo.luuLoiChoGiaoOqc(client, oqcId, dsLoiChoGiao, actorId, slLoiChoGiao);
+    await repo.luuLoiChoGiaoOqc(client, oqcId, dsLoiChoGiao, actorId, slLoiChoGiao, slTheoId);
     if (guiKh) await repo.luuGuiKhKiemTra(client, oqcId, actorId);
     // Giờ transaction − 1 ms ⇒ trước giờ lượt (cùng CURRENT_TIMESTAMP) ⇒ lượt này mang dấu "Có trả về".
     if (ghiNhan) {
@@ -1008,7 +1036,10 @@ async function oqcHistory(date) {
     chi_tiet: `Nguồn ${src(r.nguon)} · Bốc mẫu ${q0(r.so_luong_kiem)} · Đạt ${q0(r.so_luong_dat)} · Qua giao ${q0(r.sl_qua_giao)}`
       + (r.nguoi_kiem ? ` · Người kiểm ${r.nguoi_kiem}` : '')
       + (r.owner_cho_giao ? ` · Owner cho giao ${r.owner_cho_giao}${r.ly_do_cho_giao ? ` (${r.ly_do_cho_giao})` : ''}` : '')
-      + (r.ma_loi_cho_giao ? ` · Lỗi cho giao ${r.ma_loi_cho_giao} — ${r.ten_loi_cho_giao || ''}` : '')
+      // Có SL từng lỗi (10/12/2026) ⇒ "L01 — Tróc ×12; L05 — Lem ×10".
+      + (r.ma_loi_cho_giao ? ` · Lỗi cho giao ${(Array.isArray(r.ds_loi_cho_giao) && r.ds_loi_cho_giao.some((l) => l.sl_loi != null)
+        ? r.ds_loi_cho_giao.map((l) => `${l.ma_loi} — ${l.ten_loi || ''}${l.sl_loi != null ? ` ×${l.sl_loi}` : ''}`).join('; ')
+        : `${r.ma_loi_cho_giao} — ${r.ten_loi_cho_giao || ''}`)}` : '')
       + (r.sl_loi_cho_giao != null && r.sl_loi_cho_giao !== '' ? ` · SL lỗi cho giao ${r.sl_loi_cho_giao}` : ''),
   })));
 }

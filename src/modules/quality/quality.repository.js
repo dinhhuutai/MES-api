@@ -1095,6 +1095,7 @@ async function oqcHistoryByDate(lsIn) {
             x.so_luong_dat, x.so_luong_loi, x.so_luong_kiem, x.nguon, x.sl_qua_giao, t.ma_tem,
             ${NGUOI_KIEM_OQC_SQL('x')} AS nguoi_kiem, ${OWNER_CHO_GIAO_SQL('x')} AS owner_cho_giao, x.ly_do_cho_giao,
             ${LOI_CHO_GIAO_OQC_SQL('x', 'ma_loi')} AS ma_loi_cho_giao, ${LOI_CHO_GIAO_OQC_SQL('x', 'ten_loi')} AS ten_loi_cho_giao, ${LOI_CHO_GIAO_OQC_SQL('x', 'sl_loi')} AS sl_loi_cho_giao,
+            ${DS_LOI_CHO_GIAO_OQC_SQL('x')} AS ds_loi_cho_giao,
             ${TRA_VE_TRUOC_OQC_SQL('x', 't')},
             ${LS.maPhanTemSql('t')} AS ma_phan
      FROM oqc x JOIN tem t ON t.id = x.tem_id
@@ -1190,18 +1191,25 @@ const OWNER_CHO_GIAO_SQL = (x) => `(SELECT ndo.ho_ten FROM nguoi_dung ndo WHERE 
 const LOI_CHO_GIAO_OQC_SQL = (x, truong) => `(SELECT a.gia_tri_moi->>'${truong}' FROM audit_log a
   WHERE a.ten_bang = 'oqc' AND a.id_ban_ghi = ${x}.id::text AND a.hanh_dong = 'LOI_CHO_GIAO_OQC'
   ORDER BY a.thoi_gian DESC LIMIT 1)`;
+// Danh sách lỗi cho giao (jsonb mảng `[{ loai_loi_id, ma_loi, ten_loi, sl_loi? }]`, lượt 1 lỗi trước 02/12 ⇒ NULL) — Excel QCO tách
+//   mỗi lỗi 1 dòng Mục 2, sidebar / lịch sử hiện SL từng lỗi (10/12/2026).
+const DS_LOI_CHO_GIAO_OQC_SQL = (x) => `(SELECT a.gia_tri_moi->'ds' FROM audit_log a
+  WHERE a.ten_bang = 'oqc' AND a.id_ban_ghi = ${x}.id::text AND a.hanh_dong = 'LOI_CHO_GIAO_OQC'
+  ORDER BY a.thoi_gian DESC LIMIT 1)`;
 // 02/12/2026 (chọn NHIỀU lỗi / tem): `loi` = 1 lỗi hoặc MẢNG lỗi ⇒ `gia_tri_moi` = { ds: [{ loai_loi_id, ma_loi, ten_loi }],
 //   loai_loi_id: lỗi đầu, ma_loi / ten_loi: NỐI ", " theo thứ tự chọn } — 2 trường nối giữ nguyên cách đọc của `LOI_CHO_GIAO_OQC_SQL`
 //   (Lịch sử · Đã hoàn thành · Excel QCO hiện "L01, L05" / "Tróc, Lem"), `ds` để tách từng lỗi khi cần.
 // 09/12/2026: `slLoi` (số nguyên | null) = SL lỗi cho giao ⇒ `gia_tri_moi.sl_loi` (đọc `LOI_CHO_GIAO_OQC_SQL(x, 'sl_loi')`).
-async function luuLoiChoGiaoOqc(client, oqcId, loi, actorId, slLoi = null) {
+// 10/12/2026: `slTheoId` (Map id lỗi → số nguyên) = SL TỪNG LỖI ⇒ `ds[i].sl_loi` (đọc `DS_LOI_CHO_GIAO_OQC_SQL`); `sl_loi` = tổng.
+async function luuLoiChoGiaoOqc(client, oqcId, loi, actorId, slLoi = null, slTheoId = null) {
   const ds = (Array.isArray(loi) ? loi : [loi]).filter(Boolean);
   if (!oqcId || !ds.length) return;
+  const slCua = (l) => (slTheoId && slTheoId.has(String(l.id)) ? { sl_loi: slTheoId.get(String(l.id)) } : {});
   const giaTri = {
     loai_loi_id: String(ds[0].id),
     ma_loi: ds.map((l) => l.ma_loi).join(', '),
     ten_loi: ds.map((l) => l.ten_loi).join(', '),
-    ds: ds.map((l) => ({ loai_loi_id: String(l.id), ma_loi: l.ma_loi, ten_loi: l.ten_loi })),
+    ds: ds.map((l) => ({ loai_loi_id: String(l.id), ma_loi: l.ma_loi, ten_loi: l.ten_loi, ...slCua(l) })),
     ...(slLoi != null ? { sl_loi: slLoi } : {}),
   };
   await client.query(
@@ -1320,6 +1328,7 @@ async function cotOqcThem() {
            x.lan_kiem_cua_phan, x.so_luong_dat AS sl_mau_dat,
            ${NGUOI_KIEM_OQC_SQL('x')} AS nguoi_kiem, ${OWNER_CHO_GIAO_SQL('x')} AS owner_cho_giao, x.ly_do_cho_giao,
            ${LOI_CHO_GIAO_OQC_SQL('x', 'ma_loi')} AS ma_loi_cho_giao, ${LOI_CHO_GIAO_OQC_SQL('x', 'ten_loi')} AS ten_loi_cho_giao, ${LOI_CHO_GIAO_OQC_SQL('x', 'sl_loi')} AS sl_loi_cho_giao,
+           ${DS_LOI_CHO_GIAO_OQC_SQL('x')} AS ds_loi_cho_giao,
            ${TRA_VE_TRUOC_OQC_SQL('x', 't')},
            (SELECT COALESCE(a.gia_tri_moi->>'id_mes', a.gia_tri_moi->'gui'->>'IDMES') FROM audit_log a
              WHERE a.ten_bang = 'oqc' AND a.id_ban_ghi = x.id::text AND a.hanh_dong = 'ERP_GUI_OQC'
