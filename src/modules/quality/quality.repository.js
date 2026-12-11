@@ -1027,7 +1027,7 @@ const TRA_VE_TRUOC_OQC_SQL = (x = 'x', t = 't') => `
       AND qtv.created_date < ${x}.created_date ORDER BY qtv.created_date DESC LIMIT 1) AS ly_do_tra_ve,
   ${GUI_KH_KIEM_TRA_SQL(x)} AS gui_kh_kiem_tra,
   (SELECT jsonb_agg(jsonb_build_object('so_lan', gn.gia_tri_moi->'so_lan', 'loi', gn.gia_tri_moi->'loi', 'ly_do', gn.gia_tri_moi->'ly_do',
-      'sl_loi', gn.gia_tri_moi->'sl_loi', 'sl_kiem', gn.gia_tri_moi->'sl_kiem', 'luc', gn.thoi_gian) ORDER BY gn.thoi_gian)
+      'sl_loi', gn.gia_tri_moi->'sl_loi', 'sl_kiem', gn.gia_tri_moi->'sl_kiem', 'ds_loi', gn.gia_tri_moi->'ds_loi', 'luc', gn.thoi_gian) ORDER BY gn.thoi_gian)
      FROM audit_log gn WHERE gn.ten_bang = 'oqc' AND gn.id_ban_ghi = ${x}.id::text AND gn.hanh_dong = 'GHI_NHAN_TRA_VE') AS ghi_nhan_tra_ve`;
 
 // SỐ LẦN OQC TRẢ VỀ của 1 TEM GỐC (báo cáo CLSP / Kiểm hàng, 03/12/2026): cờ thật 'OQC' / 'OQC_SUA' + 'OQC_GHI_NHAN', tạo trước
@@ -1057,7 +1057,8 @@ async function luuGuiKhKiemTra(client, oqcId, actorId) {
 //   (giờ lượt OQC; NULL = giờ transaction — dùng trong `recordOqc` cùng transaction với lượt) − 1 ms. Vết `oqc` · `GHI_NHAN_TRA_VE`
 //   (id các dòng) ⇒ hủy xác nhận lượt OQC thì đổi các dòng sang 'OQC_GN_HUY' (`huyGhiNhanTraVeCuaLuot`).
 // SL lỗi / SL kiểm của lần ghi nhận (06/12/2026, không bắt buộc) lưu ở vết + nối vào lý do của dòng `qc_tra_ve` (hiện ở Lịch sử QC trả về).
-async function ghiNhanTraVeOqc(client, { oqcId, gocId, soLan, loi, lyDo, slLoi = null, slKiem = null, truocLuc = null }, actorId) {
+// 10/12/2026: `dsLoi` = [{ loai_loi_id, ma_loi, ten_loi, sl_loi? }] (SL TỪNG LỖI) ⇒ vết `ds_loi`; `loi` (chuỗi) đã mang " ×SL".
+async function ghiNhanTraVeOqc(client, { oqcId, gocId, soLan, loi, lyDo, slLoi = null, slKiem = null, dsLoi = null, truocLuc = null }, actorId) {
   const soSl = [slLoi != null ? `SL lỗi ${slLoi}` : '', slKiem != null ? `SL kiểm ${slKiem}` : ''].filter(Boolean).join(' / ');
   const { rows } = await client.query(
     `INSERT INTO qc_tra_ve (loai, tem_id, checklist_list, ly_do, da_xu_ly, created_by, created_date, updated_by, updated_date)
@@ -1069,7 +1070,7 @@ async function ghiNhanTraVeOqc(client, { oqcId, gocId, soLan, loi, lyDo, slLoi =
   await client.query(
     `INSERT INTO audit_log (ten_bang, id_ban_ghi, hanh_dong, gia_tri_moi, nguoi_thuc_hien_id, thoi_gian, created_by)
      VALUES ('oqc', $1, 'GHI_NHAN_TRA_VE', $2::jsonb, $3::uuid, clock_timestamp(), $3::uuid)`.replace(/\s+/g, ' '),
-    [String(oqcId), JSON.stringify({ tem_goc_id: gocId, so_lan: soLan, loi, ly_do: lyDo, sl_loi: slLoi, sl_kiem: slKiem, qc_tra_ve_ids: ids }), actorId || null]);
+    [String(oqcId), JSON.stringify({ tem_goc_id: gocId, so_lan: soLan, loi, ly_do: lyDo, sl_loi: slLoi, sl_kiem: slKiem, ...(dsLoi ? { ds_loi: dsLoi } : {}), qc_tra_ve_ids: ids }), actorId || null]);
   return ids;
 }
 async function huyGhiNhanTraVeCuaLuot(oqcId, actorId) {
@@ -1095,7 +1096,7 @@ async function oqcHistoryByDate(lsIn) {
             x.so_luong_dat, x.so_luong_loi, x.so_luong_kiem, x.nguon, x.sl_qua_giao, t.ma_tem,
             ${NGUOI_KIEM_OQC_SQL('x')} AS nguoi_kiem, ${OWNER_CHO_GIAO_SQL('x')} AS owner_cho_giao, x.ly_do_cho_giao,
             ${LOI_CHO_GIAO_OQC_SQL('x', 'ma_loi')} AS ma_loi_cho_giao, ${LOI_CHO_GIAO_OQC_SQL('x', 'ten_loi')} AS ten_loi_cho_giao, ${LOI_CHO_GIAO_OQC_SQL('x', 'sl_loi')} AS sl_loi_cho_giao,
-            ${DS_LOI_CHO_GIAO_OQC_SQL('x')} AS ds_loi_cho_giao,
+            ${DS_LOI_CHO_GIAO_OQC_SQL('x')} AS ds_loi_cho_giao, ${LOI_CHO_GIAO_OQC_SQL('x', 'ghi_chu')} AS ghi_chu_loi_cho_giao,
             ${TRA_VE_TRUOC_OQC_SQL('x', 't')},
             ${LS.maPhanTemSql('t')} AS ma_phan
      FROM oqc x JOIN tem t ON t.id = x.tem_id
@@ -1201,7 +1202,8 @@ const DS_LOI_CHO_GIAO_OQC_SQL = (x) => `(SELECT a.gia_tri_moi->'ds' FROM audit_l
 //   (Lịch sử · Đã hoàn thành · Excel QCO hiện "L01, L05" / "Tróc, Lem"), `ds` để tách từng lỗi khi cần.
 // 09/12/2026: `slLoi` (số nguyên | null) = SL lỗi cho giao ⇒ `gia_tri_moi.sl_loi` (đọc `LOI_CHO_GIAO_OQC_SQL(x, 'sl_loi')`).
 // 10/12/2026: `slTheoId` (Map id lỗi → số nguyên) = SL TỪNG LỖI ⇒ `ds[i].sl_loi` (đọc `DS_LOI_CHO_GIAO_OQC_SQL`); `sl_loi` = tổng.
-async function luuLoiChoGiaoOqc(client, oqcId, loi, actorId, slLoi = null, slTheoId = null) {
+// 10/12/2026: `ghiChu` = GHI CHÚ LỖI CHO GIAO (người dùng nhập ở form OQC) ⇒ `gia_tri_moi.ghi_chu` ⇒ cột "Ghi chú" Excel QCO.
+async function luuLoiChoGiaoOqc(client, oqcId, loi, actorId, slLoi = null, slTheoId = null, ghiChu = null) {
   const ds = (Array.isArray(loi) ? loi : [loi]).filter(Boolean);
   if (!oqcId || !ds.length) return;
   const slCua = (l) => (slTheoId && slTheoId.has(String(l.id)) ? { sl_loi: slTheoId.get(String(l.id)) } : {});
@@ -1211,6 +1213,7 @@ async function luuLoiChoGiaoOqc(client, oqcId, loi, actorId, slLoi = null, slThe
     ten_loi: ds.map((l) => l.ten_loi).join(', '),
     ds: ds.map((l) => ({ loai_loi_id: String(l.id), ma_loi: l.ma_loi, ten_loi: l.ten_loi, ...slCua(l) })),
     ...(slLoi != null ? { sl_loi: slLoi } : {}),
+    ...(ghiChu ? { ghi_chu: ghiChu } : {}),
   };
   await client.query(
     `INSERT INTO audit_log (ten_bang, id_ban_ghi, hanh_dong, gia_tri_moi, nguoi_thuc_hien_id, thoi_gian, created_by)
@@ -1328,7 +1331,7 @@ async function cotOqcThem() {
            x.lan_kiem_cua_phan, x.so_luong_dat AS sl_mau_dat,
            ${NGUOI_KIEM_OQC_SQL('x')} AS nguoi_kiem, ${OWNER_CHO_GIAO_SQL('x')} AS owner_cho_giao, x.ly_do_cho_giao,
            ${LOI_CHO_GIAO_OQC_SQL('x', 'ma_loi')} AS ma_loi_cho_giao, ${LOI_CHO_GIAO_OQC_SQL('x', 'ten_loi')} AS ten_loi_cho_giao, ${LOI_CHO_GIAO_OQC_SQL('x', 'sl_loi')} AS sl_loi_cho_giao,
-           ${DS_LOI_CHO_GIAO_OQC_SQL('x')} AS ds_loi_cho_giao,
+           ${DS_LOI_CHO_GIAO_OQC_SQL('x')} AS ds_loi_cho_giao, ${LOI_CHO_GIAO_OQC_SQL('x', 'ghi_chu')} AS ghi_chu_loi_cho_giao,
            ${TRA_VE_TRUOC_OQC_SQL('x', 't')},
            (SELECT COALESCE(a.gia_tri_moi->>'id_mes', a.gia_tri_moi->'gui'->>'IDMES') FROM audit_log a
              WHERE a.ten_bang = 'oqc' AND a.id_ban_ghi = x.id::text AND a.hanh_dong = 'ERP_GUI_OQC'

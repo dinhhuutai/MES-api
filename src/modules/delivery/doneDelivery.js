@@ -93,7 +93,8 @@ async function docGiao(ids, db = { query }) {
       CASE WHEN kn.hanh_dong = 'KY_NHAN_KH' THEN jsonb_build_object('tg', kn.thoi_gian, 'ngay', ${NGAY('kn.thoi_gian')},
         'ghi_chu', kn.ghi_chu, 'nguoi', kn.ho_ten, 'phieu_ids', kn.phieu_ids) END AS ky_nhan,
       CASE WHEN dp.id_ban_ghi IS NOT NULL THEN jsonb_build_object('nguyen_nhan', dp.gia_tri_moi->>'nguyen_nhan',
-        'owner', dp.gia_tri_moi->>'owner', 'han_xu_ly', dp.gia_tri_moi->>'han_xu_ly', 'tg', dp.thoi_gian, 'nguoi', dp.ho_ten) END AS dieu_phoi
+        'owner', dp.gia_tri_moi->>'owner', 'han_xu_ly', dp.gia_tri_moi->>'han_xu_ly', 'ghi_chu', dp.gia_tri_moi->>'ghi_chu',
+        'tg', dp.thoi_gian, 'nguoi', dp.ho_ten) END AS dieu_phoi
     FROM ung LEFT JOIN ag ON ag.phan_in_id = ung.u LEFT JOIN ph ON ph.phan_in_id = ung.u
     LEFT JOIN xn ON xn.id_ban_ghi = ung.u::text LEFT JOIN kn ON kn.id_ban_ghi = ung.u::text
     LEFT JOIN dp ON dp.id_ban_ghi = ung.u::text`;
@@ -353,6 +354,6 @@ const luuDieuPhoiDone = (phanInId, body, actorId) => dieuPhoi.luuDieuPhoi(phanIn
 const lichSuDieuPhoiDone = (phanInId) => dieuPhoi.lichSuDieuPhoi(phanInId, AUDIT_DIEU_PHOI_DONE);
 
 module.exports = {
-  AUDIT_DONE, AUDIT_DIEU_PHOI_DONE, danhSachDone, docDone, danhGiaDone, xacNhanDone, huyXacNhanDone,
+  AUDIT_DONE, AUDIT_DIEU_PHOI_DONE, danhSachDone, docDone, docGiao, ungVien, danhGiaDone, ghiChuDone, xacNhanDone, huyXacNhanDone,
   kyNhanNhieu, huyKyNhan, traCuuKyNhan, luuDieuPhoiDone, lichSuDieuPhoiDone,
 };

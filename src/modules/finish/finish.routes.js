@@ -25,6 +25,13 @@ router.get('/bao-cao-tong', rbac('FINISH_VIEW'), asyncHandler(async (req, res) =
   const { tu, den } = khoangNgayTuQuery(req.query, 93);
   return ok(res, await svc.baoCaoTongFinish(tu, den));
 }));
+// Báo cáo tổng DONE DELIVERY (11/12/2026 — trang đầu module DONE, `delivery/baoCaoTongDone.js`).
+router.get('/done/bao-cao-tong', rbac('DONE_VIEW'), asyncHandler(async (req, res) => {
+  const { tu, den } = khoangNgayTuQuery(req.query, 93);
+  return ok(res, await require('../delivery/baoCaoTongDone').baoCaoTongDone(tu, den));
+}));
+router.get('/phan-in/:phanInId/dot-vai', rbac('FINISH_VIEW', 'DONE_VIEW'),
+  asyncHandler(async (req, res) => ok(res, await svc.dotVaiPhanIn(idPhanIn(req)))));
 router.get('/dieu-phoi/:phanInId/lich-su', rbac('FINISH_VIEW'),
   asyncHandler(async (req, res) => ok(res, await svc.lichSuDieuPhoi(idPhanIn(req)))));
 router.put('/dieu-phoi/:phanInId', rbac('FINISH_DIEU_PHOI'),

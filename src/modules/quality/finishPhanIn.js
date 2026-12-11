@@ -63,6 +63,14 @@ const UNG = {
       JOIN dot_vai_ve dv ON dv.id = l.dot_vai_ve_id
      WHERE ps.trang_thai = 'HOAN_TAT' AND ps.tg_kt >= ${T0} AND ps.tg_kt < ${T1}
     ${MO_DANG_MO}`,
+  // Báo cáo tổng finish (`modules/finish/baoCaoTongFinish.js`): đợt sống HẠN GIAO ≤ ngày cuối (tồn chưa finish chuyển tiếp)
+  //   + phần in có thể finish trong khoảng (tem tích giao / Chuyển finish trong khoảng). Lọc đã / chưa ở nơi gọi.
+  BAO_CAO: `SELECT v.phan_in_id FROM dot_vai_ve v WHERE v.trang_thai NOT IN ('DA_GOP','DA_HUY') AND v.han_giao_hang <= $2::date
+    UNION SELECT ${PIN_CUA_TEM} FROM tem t JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id
+      JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
+     WHERE t.da_tich_giao AND t.trang_thai <> 'HUY' AND t.tg_tich_giao >= ${T0} AND t.tg_tich_giao < ${T1}
+    UNION SELECT a.id_ban_ghi::uuid FROM audit_log a WHERE a.ten_bang = '${AUDIT_FINISH}' AND a.hanh_dong = 'CHUYEN_FINISH'
+       AND a.thoi_gian >= ${T0} AND a.thoi_gian < ${T1}`,
   IDS: 'SELECT unnest($1::uuid[])',
 };
 

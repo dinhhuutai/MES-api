@@ -368,7 +368,7 @@ async function nhaTemCongDoanDauTx(client, lenhIds, actorId) {
             trang_thai = CASE WHEN t.trang_thai = 'CHO_CD_SAU' THEN 'DA_KHO' ELSE t.trang_thai END,
             updated_by = $2, updated_date = CURRENT_TIMESTAMP
        FROM phieu_san_xuat ps
-      WHERE ps.id = t.phieu_san_xuat_id AND ps.lenh_san_xuat_id = ANY($1::uuid[]) AND t.cong_doan_dau
+      WHERE ps.id = t.phieu_san_xuat_id AND ps.lenh_san_xuat_id = ANY($1::uuid[]) AND t.cong_doan_dau AND NOT COALESCE(t.btp_truoc, false)
       RETURNING t.id, t.ma_tem, t.trang_thai`.replace(/\s+/g, ' ').trim(),
     [lenhIds, actorId]
   );

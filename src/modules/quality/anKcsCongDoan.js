@@ -16,6 +16,9 @@
 //     lại không bao giờ bị ẩn lại và KCS của nó không ẩn tem nào.
 //   · Hủy xác nhận KCS / hoàn tác dọn đến giao (`xetLaiTx`) KHÔNG nhả tem công đoạn đầu (lý do ẩn là cố định).
 //   · Đổi luồng / ép trước khiến lệnh thôi là công đoạn đầu ⇒ `phaninadmin.repository` nhả tem của lệnh đó về KCS.
+//   · ⚠ TEM BTP TRƯỚC (11/12/2026 người dùng chốt, MỌI tính chất in): tem `btp_truoc` (in 1 đầu tấm vải, không in nhãn) KHÔNG
+//     KCS — chỉ tem BTP cuối / tem thường đi KCS ⇒ `anKhiInTx` ẩn ngay lúc in (`nguon` = `BTP_TRUOC`). Không bao giờ tự nhả
+//     (`xetLaiTx`, `nhaTemCongDoanDauTx` bỏ qua); admin Mở lại được như trên.
 // ─────────────────────────────────────────────────────────────────────────────
 const { query, withTransaction } = require('../../config/db');
 const AppError = require('../../utils/AppError');
@@ -25,6 +28,7 @@ const HD_AN = 'AN_KCS_CONG_DOAN_KHAC';
 const HD_MO = 'MO_LAI_KCS_CONG_DOAN';
 const HD_NHA = 'NHA_KCS_CONG_DOAN';
 const NGUON_CD_DAU = 'CONG_DOAN_DAU'; // `nguon` của vết ẩn vì là tem công đoạn đầu (07/12/2026)
+const NGUON_BTP_TRUOC = 'BTP_TRUOC'; // `nguon` của vết ẩn vì là tem BTP trước (11/12/2026)
 const mot = (s) => s.replace(/\s+/g, ' ').trim();
 
 // Tem `t` đã được admin mở lại (không bao giờ ẩn lại / không kích ẩn).
@@ -98,16 +102,19 @@ async function anSauKcsTx(client, temId, { kcsId = null, nguon = 'KCS', actorId 
   return rows.map((r) => ({ id: r.id, ma_tem: r.ma_tem }));
 }
 
-// LÚC IN TEM (trong transaction in, sau `createTem`): tem in kiếng của kiếng ủi (`anCongDoanDauSql`) ⇒ ẩn luôn (không đi KCS).
+// LÚC IN TEM (trong transaction in, sau `createTem`): tem in kiếng của kiếng ủi (`anCongDoanDauSql`) · tem BTP TRƯỚC
+//   (`tem.btp_truoc` — in 1 đầu của tấm vải; chỉ tem BTP cuối đi KCS) ⇒ ẩn luôn (không đi KCS).
 async function anKhiInTx(client, temId, actorId) {
   const { rows } = await client.query(mot(`UPDATE tem t SET cong_doan_dau = true, updated_by = $2, updated_date = CURRENT_TIMESTAMP
        FROM phieu_san_xuat ps JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
       WHERE t.id = $1 AND ps.id = t.phieu_san_xuat_id AND t.tem_goc_id IS NULL AND NOT COALESCE(t.cong_doan_dau, false)
-        AND ${anCongDoanDauSql('ls')}
-     RETURNING t.id, t.ma_tem, t.trang_thai, ${gdSql('ls')} AS g`), [temId, actorId]);
+        AND (${anCongDoanDauSql('ls')} OR COALESCE(t.btp_truoc, false))
+     RETURNING t.id, t.ma_tem, t.trang_thai, ${gdSql('ls')} AS g, (${anCongDoanDauSql('ls')}) AS kieng`), [temId, actorId]);
   if (rows.length) {
-    await ghiVet(client, HD_AN, [{ ...rows[0], trang_thai_cu: rows[0].trang_thai, cdd_cu: false }],
-      { cong_doan: rows[0].g, nguon: NGUON_CD_DAU, ly_do: 'Tem in kiếng (kiếng ủi) — chỉ tem ép đi KCS' }, actorId);
+    const r = rows[0];
+    await ghiVet(client, HD_AN, [{ ...r, trang_thai_cu: r.trang_thai, cdd_cu: false }],
+      r.kieng ? { cong_doan: r.g, nguon: NGUON_CD_DAU, ly_do: 'Tem in kiếng (kiếng ủi) — chỉ tem ép đi KCS' }
+        : { cong_doan: r.g, nguon: NGUON_BTP_TRUOC, ly_do: 'Tem BTP trước — chỉ kiểm tem BTP cuối' }, actorId);
   }
   return rows.length > 0;
 }
@@ -134,7 +141,7 @@ async function xetLaiTx(client, { kcsIds = [], nguon = null, actorId = null, lyD
        SELECT t.id, t.trang_thai AS tt_cu FROM bi JOIN tem t ON t.id = bi.id
          JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
         WHERE COALESCE(t.cong_doan_dau, false) AND t.trang_thai <> 'HUY' AND ${soCaiTrongSql('t')} AND NOT ${coKcsCongDoanKhacSql('ls')}
-          AND NOT ${anCongDoanDauSql('ls')})
+          AND NOT ${anCongDoanDauSql('ls')} AND NOT COALESCE(t.btp_truoc, false))
      UPDATE tem SET cong_doan_dau = false,
             trang_thai = CASE WHEN tem.trang_thai = 'CHO_CD_SAU' THEN 'DA_KHO' ELSE tem.trang_thai END,
             updated_by = $3, updated_date = CURRENT_TIMESTAMP
@@ -176,5 +183,5 @@ async function lyDoAn(temIds) {
 }
 
 module.exports = {
-  HD_AN, HD_MO, HD_NHA, NGUON_CD_DAU, LUONG_AN_CD_DAU, anCongDoanDauSql, anSauKcsTx, anKhiInTx, xetLaiTx, moLai, lyDoAn, coKcsCongDoanKhacSql,
+  HD_AN, HD_MO, HD_NHA, NGUON_CD_DAU, NGUON_BTP_TRUOC, LUONG_AN_CD_DAU, anCongDoanDauSql, anSauKcsTx, anKhiInTx, xetLaiTx, moLai, lyDoAn, coKcsCongDoanKhacSql,
 };

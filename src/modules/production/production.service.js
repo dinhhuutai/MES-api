@@ -566,13 +566,15 @@ async function suaTem(temId, body = {}, actorId, { boQuaKhoa = false } = {}) {
   //   (`audit_log` ERP_GHI_IN_TEM `gui.Ngayct`). Sửa = gửi lại phiếu cùng IDMES với ngày CT mới (`guiLai opts.ngayCt`);
   //   tem chưa từng gửi ERP thì không có gì để sửa (409 CHUA_GUI_ERP).
   const dongErp = await repo.dongGhiInTemCuoi(temId).catch(() => null);
+  // Ngày CT ĐANG CÓ của tem (11/12/2026): không đổi ⇒ gửi lại SF0 GIỮ NGUYÊN ngày này (không lấy hôm nay).
+  const ngayCtCu = await repo.ngayCtHienTaiCuaTem(temId).catch(() => null);
   let ngayCtMoi = null;
   if (body.ngayCt !== undefined && body.ngayCt !== null && String(body.ngayCt).trim() !== '') {
     const v = String(body.ngayCt).trim().slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(`${v}T00:00:00Z`))) {
       throw new AppError('Ngày chứng từ không hợp lệ', { status: 422, errorCode: 'NGAY_CT_SAI' });
     }
-    if (v !== ((dongErp && dongErp.ngay_ct) || null)) {
+    if (v !== (ngayCtCu || (dongErp && dongErp.ngay_ct) || null)) {
       if (!dongErp) throw new AppError('Tem chưa gửi ERP — không có ngày chứng từ để sửa', { status: 409, errorCode: 'CHUA_GUI_ERP' });
       ngayCtMoi = v;
     }
@@ -697,7 +699,7 @@ async function suaTem(temId, body = {}, actorId, { boQuaKhoa = false } = {}) {
     const cu = { so_luong: t.so_luong, gio_sx_bd: t.gio_sx_bd, gio_sx_kt: t.gio_sx_kt, ma_ngay_ca: t.ma_ngay_ca, ngay_ca: t.ngay_ca,
       ...('slBsCty' in doi ? { sl_bo_sung_cty: t.sl_bo_sung_cty ?? null, sl_bo_sung_khach: t.sl_bo_sung_khach ?? null } : {}),
       ...('gcMauVai' in doi ? { gc_mau_vai: t.gc_mau_vai || null } : {}),
-      ...(ngayCtMoi ? { ngay_ct: dongErp.ngay_ct || null } : {}),
+      ...(ngayCtMoi ? { ngay_ct: ngayCtCu || dongErp.ngay_ct || null } : {}),
       ...(lo ? { ma_lo: lo.cu } : {}),
       ...(doiChuyen ? { chuyen_id: t.chuyen_id } : {}),
       ...(pcMoi ? { phan_cong: pcCu } : {}) };
@@ -732,13 +734,16 @@ async function suaTem(temId, body = {}, actorId, { boQuaKhoa = false } = {}) {
   // Gửi lại ERP phiếu in tem cùng IDMES — NGẦM, SL lấy từ tem (số mới). Tem chưa từng gửi (API tắt / mã MES) ⇒ bỏ qua.
   const dong = dongErp;
   const { guiLai } = require('../caidatapi/guiLai');
+  // Ngày CT gửi lại: người dùng đổi ⇒ ngày mới; không đổi ⇒ ĐÚNG ngày CT đang có của tem (11/12/2026).
+  const ngayCtGui = ngayCtMoi || ngayCtCu;
   if (dong) {
-    guiLai('ERP_GHI_IN_TEM', dong.id, actorId, { slTheoTem: true, ...(ngayCtMoi ? { ngayCt: ngayCtMoi } : {}) })
+    guiLai('ERP_GHI_IN_TEM', dong.id, actorId, { slTheoTem: true, ...(ngayCtGui ? { ngayCt: ngayCtGui } : {}) })
       .catch((e) => console.error(`[sua-tem] ✗ Gửi lại ERP tem ${kq.t.ma_tem}: ${e.message}`));
   } else {
     // ⚠ 23/11/2026: chưa có dòng SF0 nào có thể là lượt gửi LÚC IN còn đang chạy (ERP chậm / deadlock, thử lại tới ~1,5
     //   phút — ca 152608085192: Sửa 20 s sau khi in, lượt in xong sau đó mang SL cũ) ⇒ hẹn dò lại; có dòng thành công thì
     //   gửi lại theo tem. Dòng lỗi ⇒ hàng đợi tự gửi lại lo (SL nay lấy theo tem). API tắt ⇒ không bao giờ có dòng, tự dừng.
+    //   Không truyền ngày khi người dùng không đổi: `guiLai` tự đọc ngày CT hiện tại LÚC GỬI (lượt in lúc đó đã ghi xong).
     henGuiLaiSf0SauIn(temId, kq.t.ma_tem, actorId, ngayCtMoi ? { ngayCt: ngayCtMoi } : {});
   }
   // ⚠ 08/11/2026 (người dùng: "sửa chuyền ở Danh sách tem in, không thấy gửi cập nhật lại ở ERP"): phiếu KIỂM PHẨM (Sh6) ·

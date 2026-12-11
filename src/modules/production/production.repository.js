@@ -1134,10 +1134,10 @@ async function listTemDaIn({
            (SELECT nd.ho_ten FROM log_tem lt LEFT JOIN nguoi_dung nd ON nd.id = lt.nguoi_in_id
              WHERE lt.tem_id = t.id ORDER BY lt.tg_in LIMIT 1) AS nguoi_in,
            (SELECT count(*) FROM log_tem lt2 WHERE lt2.tem_id = t.id)::int AS so_lan_in,
-           (SELECT replace(left(COALESCE(a.gia_tri_moi->'gui'->>'Ngayct', a.gia_tri_moi->'payload'->>'Ngayct'), 10), '/', '-')
+           (SELECT replace(left(${NGAY_CT_COT}, 10), '/', '-')
               FROM audit_log a WHERE a.ten_bang = 'tem' AND a.id_ban_ghi = t.id::text
-               AND a.hanh_dong IN ('ERP_GHI_IN_TEM', 'ERP_GHI_IN_TEM_LOI')
-             ORDER BY (a.hanh_dong = 'ERP_GHI_IN_TEM') DESC, a.thoi_gian DESC LIMIT 1) AS ngay_ct
+               AND a.hanh_dong IN ('SUA_TEM', 'ERP_GHI_IN_TEM', 'ERP_GHI_IN_TEM_LOI') AND ${NGAY_CT_COT} IS NOT NULL
+             ORDER BY a.thoi_gian DESC LIMIT 1) AS ngay_ct
     ${JOIN_GOC.replace('FROM tem t', 'FROM trang JOIN tem t ON t.id = trang.id')}
     ${JOIN_KIENG}
     ${SU_KIEN_CUOI_LATERAL}
@@ -1795,6 +1795,27 @@ const NGAY_CT_TEM_SQL = `(SELECT replace(left(COALESCE(a.gia_tri_moi->>'ngay_ct'
     AND a.hanh_dong IN ('NGAY_CT_TEM', 'SUA_TEM', 'ERP_GHI_IN_TEM', 'ERP_GHI_IN_TEM_LOI')
     AND COALESCE(a.gia_tri_moi->>'ngay_ct', a.gia_tri_moi->'gui'->>'Ngayct', a.gia_tri_moi->'payload'->>'Ngayct') IS NOT NULL
   ORDER BY a.thoi_gian DESC LIMIT 1)`;
+
+// NGÀY CHỨNG TỪ HIỆN TẠI của 1 tem ('YYYY-MM-DD') — cùng luật `NGAY_CT_TEM_SQL` (dòng audit MỚI NHẤT mang ngày CT); không có dòng
+//   nào ⇒ ngày in lần đầu (`log_tem`) ⇒ ngày tạo tem. Dùng khi GỬI LẠI SF0 mà người dùng KHÔNG đổi ngày CT (Sửa tem, mở lại tem,
+//   vải theo tem…) ⇒ ERP giữ nguyên ngày cũ. Trước đây lấy `Ngayct` của dòng SF0 thành công cuối: dòng đó thiếu ngày ⇒ `now()`
+//   (đổi sang hôm nay), và đổi ngày CT mà lượt gửi lỗi ⇒ lần sửa sau quay về ngày cũ hơn.
+const NGAY_CT_COT = "COALESCE(a.gia_tri_moi->>'ngay_ct', a.gia_tri_moi->'gui'->>'Ngayct', a.gia_tri_moi->'payload'->>'Ngayct')";
+async function ngayCtHienTaiCuaTem(temId) {
+  const { rows } = await query(
+    `SELECT COALESCE(
+        (SELECT replace(left(${NGAY_CT_COT}, 10), '/', '-') FROM audit_log a
+          WHERE a.ten_bang = 'tem' AND a.id_ban_ghi = COALESCE(t.tem_goc_id, t.id)::text
+            AND a.hanh_dong IN ('NGAY_CT_TEM', 'SUA_TEM', 'ERP_GHI_IN_TEM', 'ERP_GHI_IN_TEM_LOI') AND ${NGAY_CT_COT} IS NOT NULL
+          ORDER BY a.thoi_gian DESC LIMIT 1),
+        (SELECT to_char((min(lt.tg_in) AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, 'YYYY-MM-DD') FROM log_tem lt WHERE lt.tem_id = t.id),
+        to_char((t.created_date AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, 'YYYY-MM-DD')) AS ngay_ct
+       FROM tem t WHERE t.id = $1::uuid`.replace(/\s+/g, ' '),
+    [String(temId)]
+  );
+  const v = rows[0] && rows[0].ngay_ct;
+  return v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
+}
 
 // Ghi ngày CT người in vừa nhập, TRONG transaction in tem. Không có giá trị (đường không qua guard) ⇒ bỏ qua.
 async function logNgayCtTem(client, temId, ngayCt, actorId) {
@@ -3238,7 +3259,7 @@ module.exports = {
   listCancelableTem, listTemDaIn, getTemForCancel, getTemKhoaMany, ghiKhoaTem, logTemCancel, logCloseProduction,
   docTemSuaTx, capNhatTemSuaTx, logSuaTemTx, docLenhGopTx, gopLenhTx, logGopLenhTx, doiMaLoTheoNgayCaTx, ghiPhanCongTemTx,
   docDichTachGop, nguonDangGop, dongDotCacLenh, tachLenhGopTx,
-  listReopenableTem, getTemForReopen, reopenTem, logTemReopen, dongGhiInTemCuoi, luotErpSauInCuaTem,
+  listReopenableTem, getTemForReopen, reopenTem, logTemReopen, dongGhiInTemCuoi, luotErpSauInCuaTem, ngayCtHienTaiCuaTem,
   listReopenCandidates, getPhieuFull, reopenPhieuTx, logReopenProduction, logPauseLenhChay,
   listLichSuHoanTat, docMoLaiPhieuTx, logChayHoanTat, soPhanSlBs, ghiVetPhanTx,
   cancelPhieuStart, logUndoStart, logChayDacBiet,

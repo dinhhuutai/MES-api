@@ -225,7 +225,11 @@ async function guiLaiTrong(ma, auditId, actorId, opts = {}) {
   const prodRepo = require('../production/production.repository');
   const cu = g.gui || g.payload || {};
   // `opts.ngayCt` (27/10/2026 — Sửa tem đổi ngày chứng từ) thắng ngày CT đã gửi lần trước.
-  const ngayCt = opts.ngayCt || ngayCtDaGui(cu.Ngayct);
+  // ⚠ 11/12/2026 (người dùng: "không đổi thì phải giữ nguyên cái cũ"): SF0 tem sản xuất không truyền ngày ⇒ ngày CT HIỆN TẠI
+  //   của tem (`ngayCtHienTaiCuaTem` — lần đổi / gửi mới nhất, kể cả lượt lỗi; thiếu ⇒ ngày in tem), KHÔNG lùi về `now()`.
+  let ngayCt = opts.ngayCt || null;
+  if (!ngayCt && ma === 'ERP_GHI_IN_TEM') ngayCt = await prodRepo.ngayCtHienTaiCuaTem(id).catch(() => null);
+  if (!ngayCt) ngayCt = ngayCtDaGui(cu.Ngayct);
   // Tem gia công nhận theo code phần có `tem.dot_vai_ve_id` (mig 095) — dùng đúng đợt đó; thiếu cột thì đợt đại diện.
   let dotVaiId = null;
   try {

@@ -17,6 +17,7 @@ const kiemPhamErp = require('./kiemPhamErp');
 const oqcErp = require('./oqcErp');
 const { ganThongTinPhanIn, ganCongDoan } = require('../../utils/thongTinLichSu');
 const anKcs = require('./anKcsCongDoan');
+const truHuyPll = require('./huyKcsTruHuyPll');
 
 const num = (x) => Math.max(0, Number(x) || 0);
 
@@ -210,8 +211,8 @@ async function returnOqcTemConKcs(temCon, lyDo, actorId, loiTraVe = null) {
 //   DÙNG của Danh mục lỗi (cùng danh mục ô "Lỗi cho giao", `GET /quality/oqc/loai-loi`) khi trả về KCS / Sửa. Lưu thành CHUỖI ở
 //   `qc_tra_ve.checklist_list` ("Tên lỗi (mã); …" — cột TEXT sẵn có, loại OQC chưa dùng) ⇒ badge / khối "OQC trả về" ở KCS · Sửa ·
 //   Phân loại lỗi hiện lỗi cạnh lý do. Không migration. Trả về gia công (về Kế hoạch) không hỏi lỗi.
-async function loiTraVeOqc(body) {
-  const ids = [...new Set((Array.isArray(body.loaiLoiIds) ? body.loaiLoiIds : [])
+async function dsLoiTraVeOqc(loaiLoiIds) {
+  const ids = [...new Set((Array.isArray(loaiLoiIds) ? loaiLoiIds : [])
     .map((x) => String(x == null ? '' : x).trim()).filter(Boolean))];
   if (!ids.length) throw new AppError('Chọn lỗi OQC trả về (Danh mục lỗi)', { status: 422, errorCode: 'NO_LOI_TRA_VE' });
   if (ids.length > TOI_DA_LOI_CHO_GIAO) {
@@ -221,7 +222,13 @@ async function loiTraVeOqc(body) {
   if (ds.length !== ids.length) {
     throw new AppError('Lỗi trả về không có trong Danh mục lỗi (hoặc đã tắt) — chọn lại', { status: 422, errorCode: 'LOI_KHONG_HOP_LE' });
   }
-  return ds.map((l) => (l.ma_loi ? `${l.ten_loi} (${l.ma_loi})` : l.ten_loi)).join('; ');
+  return ds;
+}
+// Chuỗi lỗi "Tên (mã); …" lưu ở `qc_tra_ve.checklist_list` — `slTheoId` (Map id → SL) có ⇒ thêm " ×SL" sau từng lỗi.
+const chuoiLoiTraVe = (ds, slTheoId = null) => ds.map((l) => `${l.ma_loi ? `${l.ten_loi} (${l.ma_loi})` : l.ten_loi}`
+  + `${slTheoId && slTheoId.has(String(l.id)) ? ` ×${slTheoId.get(String(l.id))}` : ''}`).join('; ');
+async function loiTraVeOqc(body) {
+  return chuoiLoiTraVe(await dsLoiTraVeOqc(body.loaiLoiIds));
 }
 
 async function returnOqcToKcs(temId, body, actorId) {
@@ -324,9 +331,14 @@ async function qcTraVeHistory(loai, date) {
 //   KHÔNG bị đẩy về KCS. Đọc body: `ghiNhanTraVe` (true) · `loaiLoiTraVeIds` · `soLanTraVe` (1–10) · `lyDoTraVe` · `slLoiTraVe` +
 //   `slKiemTraVe` (06/12/2026 — số nguyên ≥ 0, không bắt buộc, SL lỗi ≤ SL kiểm). Trả null khi không ghi.
 const TOI_DA_LAN_GHI_NHAN = 10;
+// ⚠ SL TỪNG LỖI (10/12/2026, người dùng: "với lỗi ghi nhận trả về, tách số lượng theo từng mã lỗi"): `slLoiTraVeTheoLoi` =
+//   [{ id, sl }] (chỉ lỗi đã chọn, ô trống không gửi) ⇒ SL lỗi = TỔNG các lỗi (bỏ `slLoiTraVe`); chuỗi lỗi mang " ×SL", vết
+//   `GHI_NHAN_TRA_VE` thêm `ds_loi` [{ loai_loi_id, ma_loi, ten_loi, sl_loi? }]. Không bắt buộc (như SL lỗi chung trước đó).
 async function docGhiNhanTraVe(body) {
   if (!body || !body.ghiNhanTraVe) return null;
-  const loi = await loiTraVeOqc({ loaiLoiIds: body.loaiLoiTraVeIds });
+  const dsLoi = await dsLoiTraVeOqc(body.loaiLoiTraVeIds);
+  const slTheoId = docSlTungLoi(body.slLoiTraVeTheoLoi, dsLoi.map((l) => String(l.id)), 'SL từng lỗi trả về', 'SL_TRA_VE_SAI');
+  const loi = chuoiLoiTraVe(dsLoi, slTheoId);
   const soLan = body.soLanTraVe == null || body.soLanTraVe === '' ? 1 : Number(body.soLanTraVe);
   if (!Number.isInteger(soLan) || soLan < 1 || soLan > TOI_DA_LAN_GHI_NHAN) {
     throw new AppError(`Số lần trả về phải từ 1 đến ${TOI_DA_LAN_GHI_NHAN}`, { status: 422, errorCode: 'SO_LAN_TRA_VE' });
@@ -337,12 +349,17 @@ async function docGhiNhanTraVe(body) {
     if (!Number.isInteger(n) || n < 0 || n > 10000000) throw new AppError(`${ten} phải là số nguyên ≥ 0`, { status: 422, errorCode: 'SL_TRA_VE_SAI' });
     return n;
   };
-  const slLoi = so(body.slLoiTraVe, 'SL lỗi'); const slKiem = so(body.slKiemTraVe, 'SL kiểm');
+  const slLoi = slTheoId.size ? [...slTheoId.values()].reduce((s, n) => s + n, 0) : so(body.slLoiTraVe, 'SL lỗi');
+  const slKiem = so(body.slKiemTraVe, 'SL kiểm');
   if (slLoi != null && slKiem != null && slLoi > slKiem) {
-    throw new AppError('SL lỗi không được lớn hơn SL kiểm', { status: 422, errorCode: 'SL_LOI_VUOT_KIEM' });
+    throw new AppError(`SL lỗi (${slLoi}) không được lớn hơn SL kiểm (${slKiem})`, { status: 422, errorCode: 'SL_LOI_VUOT_KIEM' });
   }
   const lyDo = String(body.lyDoTraVe || '').trim().slice(0, 500) || 'Ghi nhận trả về (đã kiểm lại ngoài xưởng)';
-  return { loi, soLan, lyDo, slLoi, slKiem };
+  const dsLoiLuu = dsLoi.map((l) => ({
+    loai_loi_id: String(l.id), ma_loi: l.ma_loi, ten_loi: l.ten_loi,
+    ...(slTheoId.has(String(l.id)) ? { sl_loi: slTheoId.get(String(l.id)) } : {}),
+  }));
+  return { loi, soLan, lyDo, slLoi, slKiem, dsLoi: dsLoiLuu };
 }
 
 // Ghi nhận trả về cho 1 lượt OQC ĐÃ xác nhận (sidebar "Đã hoàn thành") — giờ = giờ lượt − 1 ms ⇒ dấu "Có trả về" của lượt.
@@ -353,7 +370,7 @@ async function ghiNhanTraVeLuotOqc(oqcId, body, actorId) {
   if (l.da_huy) throw new AppError('Lượt OQC này đã bị hủy xác nhận', { status: 409, errorCode: 'DA_HUY' });
   const g = await docGhiNhanTraVe({ ...body, ghiNhanTraVe: true });
   const ids = await withTransaction((client) => repo.ghiNhanTraVeOqc(client,
-    { oqcId, gocId: l.goc_id, soLan: g.soLan, loi: g.loi, lyDo: g.lyDo, slLoi: g.slLoi, slKiem: g.slKiem, truocLuc: l.created_date }, actorId));
+    { oqcId, gocId: l.goc_id, soLan: g.soLan, loi: g.loi, lyDo: g.lyDo, slLoi: g.slLoi, slKiem: g.slKiem, dsLoi: g.dsLoi, truocLuc: l.created_date }, actorId));
   sockets.emit('quality:updated', { temId: l.tem_id, stage: 'OQC', action: 'GHI_NHAN_TRA_VE' });
   return { oqc_id: oqcId, ma_tem: l.ma_tem, so_lan: ids.length, loi: g.loi };
 }
@@ -825,7 +842,7 @@ function idsLoiChoGiao(body) {
 }
 // SL TỪNG LỖI cho giao (10/12/2026): `raw` = [{ id, sl }] (hoặc object { id: sl }) ⇒ Map id → số nguyên ≥ 0, chỉ lỗi có trong
 //   `ids` (lỗi đã chọn), ô trống bỏ qua; số sai ⇒ 422 `SL_LOI_CHO_GIAO_SAI`.
-function docSlTungLoi(raw, ids) {
+function docSlTungLoi(raw, ids, ten = 'SL từng lỗi cho giao', errorCode = 'SL_LOI_CHO_GIAO_SAI') {
   const m = new Map();
   if (!raw || !ids.length) return m;
   const cap = Array.isArray(raw) ? raw.map((x) => [x && x.id, x && x.sl]) : Object.entries(raw);
@@ -834,8 +851,8 @@ function docSlTungLoi(raw, ids) {
     const k = String(id == null ? '' : id).trim();
     if (!coId.has(k) || sl == null || String(sl).trim() === '') return;
     const n = Number(sl);
-    if (!Number.isInteger(n) || n < 0) {
-      throw new AppError('SL từng lỗi cho giao phải là số nguyên ≥ 0', { status: 422, errorCode: 'SL_LOI_CHO_GIAO_SAI' });
+    if (!Number.isInteger(n) || n < 0 || n > 10000000) {
+      throw new AppError(`${ten} phải là số nguyên ≥ 0`, { status: 422, errorCode });
     }
     m.set(k, n);
   });
@@ -953,6 +970,10 @@ async function recordOqc(temId, body, actorId) {
     }
   }
 
+  // GHI CHÚ LỖI CHO GIAO (10/12/2026, người dùng: "thêm ô nhập ghi chú lỗi cho giao, ô đó link ra cột Ghi chú") — không bắt buộc,
+  //   ≤ 500 ký tự, chỉ khi có lỗi cho giao; lưu cùng vết `LOI_CHO_GIAO_OQC` (`ghi_chu`) ⇒ cột "Ghi chú" Excel QCO.
+  const ghiChuLoiChoGiao = idsLoi.length ? (String(body.ghiChuLoiChoGiao || '').trim().slice(0, 500) || null) : null;
+
   // ĐẠT / cho giao ngoại lệ → TOÀN BỘ phần chờ OQC của nguồn qua "chờ giao".
   const quaGiao = (ketQua === 'DAT' || choGiao) ? pending : 0;
   let oqcId = null;
@@ -972,12 +993,12 @@ async function recordOqc(temId, body, actorId) {
       nguon, slQuaGiao: quaGiao,
     }, actorId);
     await repo.luuNguoiKiemOqc(client, oqcId, nguoiKiem, actorId);
-    await repo.luuLoiChoGiaoOqc(client, oqcId, dsLoiChoGiao, actorId, slLoiChoGiao, slTheoId);
+    await repo.luuLoiChoGiaoOqc(client, oqcId, dsLoiChoGiao, actorId, slLoiChoGiao, slTheoId, ghiChuLoiChoGiao);
     if (guiKh) await repo.luuGuiKhKiemTra(client, oqcId, actorId);
     // Giờ transaction − 1 ms ⇒ trước giờ lượt (cùng CURRENT_TIMESTAMP) ⇒ lượt này mang dấu "Có trả về".
     if (ghiNhan) {
       await repo.ghiNhanTraVeOqc(client, { oqcId, gocId: moi.tem_goc_id || temId, soLan: ghiNhan.soLan, loi: ghiNhan.loi, lyDo: ghiNhan.lyDo,
-        slLoi: ghiNhan.slLoi, slKiem: ghiNhan.slKiem }, actorId);
+        slLoi: ghiNhan.slLoi, slKiem: ghiNhan.slKiem, dsLoi: ghiNhan.dsLoi }, actorId);
     }
     if (quaGiao > 0) await repo.addOqcLedger(client, temId, quaGiao, actorId, nguon === 'SUA');
     await repo.recomputeTemStage(client, temId, actorId);
@@ -1040,7 +1061,8 @@ async function oqcHistory(date) {
       + (r.ma_loi_cho_giao ? ` · Lỗi cho giao ${(Array.isArray(r.ds_loi_cho_giao) && r.ds_loi_cho_giao.some((l) => l.sl_loi != null)
         ? r.ds_loi_cho_giao.map((l) => `${l.ma_loi} — ${l.ten_loi || ''}${l.sl_loi != null ? ` ×${l.sl_loi}` : ''}`).join('; ')
         : `${r.ma_loi_cho_giao} — ${r.ten_loi_cho_giao || ''}`)}` : '')
-      + (r.sl_loi_cho_giao != null && r.sl_loi_cho_giao !== '' ? ` · SL lỗi cho giao ${r.sl_loi_cho_giao}` : ''),
+      + (r.sl_loi_cho_giao != null && r.sl_loi_cho_giao !== '' ? ` · SL lỗi cho giao ${r.sl_loi_cho_giao}` : '')
+      + (r.ghi_chu_loi_cho_giao ? ` · Ghi chú lỗi cho giao: ${r.ghi_chu_loi_cho_giao}` : ''),
   })));
 }
 
@@ -1067,9 +1089,19 @@ async function cancelKcs(kcsId, lyDo, actorId) {
   const huy = N(r.so_luong_huy);
   // Lượt từ 29/10/2026: mẫu đã trừ khỏi tổng cần kiểm ở sổ cái (xem `recordKcs`) ⇒ đảo luôn phần đó.
   const chenh = N(r.so_luong_chenh_lech) - mauTruTong(r);
+  // 11/12/2026: phần sửa của lượt không trừ được (hạ dưới phần đã sửa xong / đã nhận sửa) mà Phân loại lỗi đã chuyển phần hư
+  //   sang HỦY ⇒ trừ vào phần hủy + sửa phiếu PLL (`huyKcsTruHuyPll`). `pll` = null ⇒ đi đường cũ.
+  const { kh, phieu: phieuPll, daXuLy } = await truHuyPll.docKeHoach(r);
+  const pll = kh && kh.ap ? kh : null;
+  if (kh && !kh.ap && N(r.sl_kcs_sua) - sua < daXuLy) {
+    throw new AppError(`Phần sửa của lần KCS này đã được xử lý ở màn Sửa — hủy xác nhận Sửa trước (không trừ được vào phần hủy của phân loại lỗi: ${kh.ly_do})`,
+      { status: 409, errorCode: 'CONSUMED_SUA' });
+  }
+  const truSua = pll ? pll.sua : sua;
+  const truHuy = pll ? pll.huy : huy;
   const newDat = N(r.sl_kcs_dat) - dat;
-  const newSua = N(r.sl_kcs_sua) - sua;
-  const newHuy = N(r.sl_kcs_huy) - huy;
+  const newSua = N(r.sl_kcs_sua) - truSua;
+  const newHuy = N(r.sl_kcs_huy) - truHuy;
   if (newDat < 0 || newSua < 0 || newHuy < 0) {
     throw new AppError('Không thể đảo sổ cái (số liệu đã đổi) — không hủy được lần KCS này', { status: 409, errorCode: 'LEDGER' });
   }
@@ -1094,7 +1126,9 @@ async function cancelKcs(kcsId, lyDo, actorId) {
     throw new AppError('Phần sửa của lần KCS này đã được xử lý ở màn Sửa — hủy xác nhận Sửa trước', { status: 409, errorCode: 'CONSUMED_SUA' });
   }
   await withTransaction(async (client) => {
-    await repo.addKcsLedger(client, r.tem_id, { dat: -dat, sua: -sua, huy: -huy, chenh: -chenh }, actorId);
+    // Trừ vào phần hủy PLL: khóa tem + kiểm lại kế hoạch trên số vừa khóa rồi mới ghi phiếu (lệch ⇒ `DA_DOI`, không ghi gì).
+    if (pll) await truHuyPll.apDungPhieuTx(client, { r, luot: { sua, huy }, kh: pll, phieu: phieuPll, actorId });
+    await repo.addKcsLedger(client, r.tem_id, { dat: -dat, sua: -truSua, huy: -truHuy, chenh: -chenh }, actorId);
     if (temCon) {
       await repo.congKcsTach(client, r.tem_id, -dat, actorId);
       await repo.congSlTemCon(client, temCon.id, -dat, actorId);
@@ -1103,14 +1137,19 @@ async function cancelKcs(kcsId, lyDo, actorId) {
     await repo.recomputeTemStageMany(client, [r.tem_id, temCon && temCon.id].filter(Boolean), actorId);
   });
   // `tem_con_id` = tem 17 vừa đảo cùng lượt (null = phần đạt nằm ở tem gốc) — để MỞ LẠI bật đúng tem đó (25/11/2026).
-  await repo.logCancelQc('kcs', kcsId, r.tem_id, r.ma_tem, lyDo, actorId, { tem_con_id: temCon ? temCon.id : null });
+  await repo.logCancelQc('kcs', kcsId, r.tem_id, r.ma_tem, lyDo, actorId,
+    { tem_con_id: temCon ? temCon.id : null, ...(pll ? truHuyPll.vetHuy(pll, phieuPll) : {}) });
   // Tem công đoạn kia bị ẩn do lượt này (06/12/2026) ⇒ xét lại: đợt không còn lượt KCS sống của công đoạn này ⇒ nhả về KCS.
   //   Chạy SAU dấu hủy (luật đọc `HUY_XAC_NHAN`); lỗi không làm hỏng việc hủy (admin vẫn Mở lại tay được).
   try {
     await withTransaction((client) => anKcs.xetLaiTx(client, { kcsIds: [kcsId], actorId, lyDo: `Hủy xác nhận KCS: ${lyDo || ''}`.trim() }));
   } catch (e) { console.error(`[an-kcs-cong-doan] xét lại sau hủy KCS ${kcsId} lỗi: ${e.message}`); }
   // Báo ERP hủy phiếu kiểm phẩm của lượt này theo IDMES — chạy ngầm (14/10/2026, `utils/erpHuy.js`).
-  erpHuy.baoHuyNgam('KCS', kcsId, { lyDo, actorId, maHien: r.ma_tem });
+  //   Trừ vào phần hủy PLL ⇒ gửi lại PLL cùng IDMES TRƯỚC rồi mới báo hủy (tuần tự, vẫn ngầm).
+  if (pll) {
+    truHuyPll.guiErpSau({ r, kh: pll, lyDo, actorId })
+      .catch((e) => console.error(`[huy-kcs-tru-huy-pll] ✗ ERP ${kcsId}: ${e.message}`));
+  } else erpHuy.baoHuyNgam('KCS', kcsId, { lyDo, actorId, maHien: r.ma_tem });
   // Lượt kiểm một phần đã gửi SK6 cho tem 17 (08/11/2026, dòng Lịch sử `ten_bang='sua'` mang id LƯỢT KCS) ⇒ báo hủy cả
   //   phiếu đó; lượt chưa từng gửi SK6 thì `baoHuy` không gọi gì.
   if (temCon) erpHuy.baoHuyNgam('SUA', kcsId, { lyDo, actorId, maHien: temCon.ma_tem || r.ma_tem });
@@ -1200,6 +1239,10 @@ async function moLaiKcs(kcsId, lyDo, actorId) {
   const g = (dau && dau.gia_tri_moi) || {};
   if (g.nguon === 'OQC_TRA_VE_KCS') {
     throw loiMoLai('Lượt này tự hủy vì OQC trả về KCS (hàng đã quay lại chờ kiểm) — kiểm lại ở màn KCS, không mở lại', 'HUY_TU_DONG');
+  }
+  // Lượt hủy bằng cách trừ vào phần hủy của phiếu phân loại lỗi (11/12/2026) ⇒ đảo ngược không khớp phiếu PLL đã sửa.
+  if (g.tru_huy_pll) {
+    throw loiMoLai('Lượt này được hủy bằng cách trừ vào phần hủy của phiếu phân loại lỗi — không mở lại tự động; kiểm lại ở màn KCS rồi phân loại lỗi lại', 'TRU_HUY_PLL');
   }
   const temKhac = await repo.luotKhacDungIdMesKcs(kcsId);
   if (temKhac) {

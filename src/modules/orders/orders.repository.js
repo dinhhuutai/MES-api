@@ -307,14 +307,14 @@ async function getPhanInTimeline(phanInId) {
 
   // Danh sách đợt SX (lệnh ≠ HUY) + đợt vải của mỗi lệnh
   const lenhSql = `
-    SELECT ls.id, ls.ma_lenh_san_xuat, ls.giai_doan, ls.created_date,
-           COALESCE(json_agg(json_build_object('id', dv.id, 'ma_dot_vai', dv.ma_dot_vai, 'so_luong', lsd.so_luong, 'so_luong_vai_ve', dv.so_luong_vai_ve, 'ngay_vai_ve', dv.ngay_vai_ve, 'tg_len_mes', dv.created_date, 'tg_ready', COALESCE(dv.tg_chuyen_ready, dv.created_date), 'kt_can_kiem_tra', dv.kt_can_kiem_tra)
+    SELECT ls.id, ls.ma_lenh_san_xuat, ls.giai_doan, ls.created_date, ls.trang_thai, ls.la_in_lai, ls.ngay_ke_hoach,
+           COALESCE(json_agg(json_build_object('id', dv.id, 'ma_dot_vai', dv.ma_dot_vai, 'so_luong', lsd.so_luong, 'trang_thai_dot', dv.trang_thai, 'so_luong_vai_ve', dv.so_luong_vai_ve, 'ngay_vai_ve', dv.ngay_vai_ve, 'tg_len_mes', dv.created_date, 'tg_ready', COALESCE(dv.tg_chuyen_ready, dv.created_date), 'kt_can_kiem_tra', dv.kt_can_kiem_tra)
                     ORDER BY dv.ma_dot_vai), '[]') AS dot_vai
     FROM lenh_san_xuat ls
     JOIN lenh_sx_dot_vai lsd ON lsd.lenh_san_xuat_id = ls.id
     JOIN dot_vai_ve dv ON dv.id = lsd.dot_vai_ve_id
     WHERE dv.phan_in_id = $1 AND ls.trang_thai <> 'HUY'
-    GROUP BY ls.id, ls.ma_lenh_san_xuat, ls.giai_doan, ls.created_date
+    GROUP BY ls.id, ls.ma_lenh_san_xuat, ls.giai_doan, ls.created_date, ls.trang_thai, ls.la_in_lai, ls.ngay_ke_hoach
     ORDER BY ls.created_date`;
 
   // Checklist mức lệnh (Test Run: TEST_CNSP/TEST_QA) theo từng lệnh
@@ -627,6 +627,8 @@ async function getPhanInTimeline(phanInId) {
     const readyNode = (dsDotL.length === 1 ? readyForDot(dsDotL[0]) : null) || readyForLenh(l.created_date) || ready;
     return {
       lenh_id: l.id, ma_lenh_san_xuat: l.ma_lenh_san_xuat, giai_doan: l.giai_doan,
+      // 11/12/2026: trạng thái / in lại / ngày KH của lệnh — panel Danh sách release cộng "Đã lên kế hoạch tổng".
+      trang_thai: l.trang_thai, la_in_lai: !!l.la_in_lai, ngay_ke_hoach: l.ngay_ke_hoach,
       dot_vai: l.dot_vai || [], trams: readyNode ? [readyNode, ...trams] : trams,
     };
   });

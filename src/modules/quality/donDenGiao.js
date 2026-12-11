@@ -114,7 +114,7 @@ function keHoach(rows) {
   let chan = null;
   if (!goc) chan = 'Không tìm thấy tem gốc';
   else if (goc.trang_thai === 'HUY') chan = 'Tem đã hủy';
-  else if (goc.cong_doan_dau) chan = 'Tem đã ẩn khỏi KCS (tem in kiếng của kiếng ủi — chỉ kiểm tem ép); admin Mở lại ở Danh sách tem in nếu cần';
+  else if (goc.cong_doan_dau) chan = 'Tem đã ẩn khỏi KCS (tem in kiếng của kiếng ủi / tem BTP trước — chỉ kiểm tem ép / tem BTP cuối); admin Mở lại ở Danh sách tem in nếu cần';
   else if (!goc.lenh_id) chan = 'Tem không thuộc lệnh sản xuất nào';
   else if (!tems.some((x) => x.coViec)) chan = 'Không còn gì để dọn — tem đã giao hết';
   return { goc, tems, dangO, seLam, chan };
