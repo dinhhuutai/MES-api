@@ -54,6 +54,9 @@ const TO_SQL = (maTo, maLoai) => `(CASE WHEN upper(COALESCE(${maLoai}, '')) = 'G
 // TỔ ĐI THEO ĐỢT / LỆNH (11/12/2026, người dùng chốt): đợt chưa có lệnh (Ready · KH tạm · chờ Release 1) ⇒ C0; từ Release 1:
 //   lệnh đã chạy ⇒ tổ của phiếu (chuyền thực tế; số trạm của lệnh theo phiếu MỚI NHẤT, của tem theo phiếu của tem), chưa chạy ⇒
 //   tổ chuyền kế hoạch. 1 phần in có thể thuộc nhiều tổ (`to_ds`) — đếm ở mọi tổ đó; số trạm tách theo tổ (`theo_to`).
+// ⚠ HIỆU NĂNG (12/12/2026, đo prod 15,8 s → xem `pm` / `dl`): Postgres đoán mọi CTE ~200 dòng (thật ~7.500) ⇒ chọn vòng lặp lồng.
+//   KHÔNG viết LATERAL / JOIN lồng vào 1 CTE bên trong vòng lặp theo dòng (mỗi dòng quét lại cả CTE): tính 1 lần thành CTE riêng
+//   (`pm` = phiếu mới nhất mỗi lệnh, `dl` = đợt đã chọn lệnh) rồi nối bằng khóa.
 function sqlPhu() {
   const STAGE = dotStageCase('s');
   const CHUA_IN_XONG = "(lenh.trang_thai IN ('RELEASE_2','GIA_CONG') OR (lenh.trang_thai IN ('SAN_XUAT','HOAN_TAT') AND NOT ph.xong))";
@@ -79,20 +82,20 @@ function sqlPhu() {
       LEFT JOIN chuyen_san_xuat cs ON cs.id = COALESCE(ps.chuyen_id, ls.chuyen_id) LEFT JOIN to_in tc ON tc.id = cs.to_in_id
       LEFT JOIN loai_chuyen lc ON lc.id = cs.loai_chuyen_id
       WHERE ps.trang_thai <> 'HUY' AND ${LENH_DOT} IN (SELECT id FROM lenh) OFFSET 0),
+    pm AS MATERIALIZED (SELECT DISTINCT ON (pq.lenh_id) pq.lenh_id, pq.to_k FROM pq ORDER BY pq.lenh_id, pq.tg_bd DESC NULLS LAST),
     lto AS MATERIALIZED (SELECT x.id, COALESCE(pm.to_k, ${TO_SQL('tc.ma_to', 'lc.ma_loai')}) AS to_k
-      FROM (SELECT DISTINCT id, chuyen_id FROM lenh) x
-      LEFT JOIN LATERAL (SELECT pq.to_k FROM pq WHERE pq.lenh_id = x.id ORDER BY pq.tg_bd DESC NULLS LAST LIMIT 1) pm ON true
+      FROM (SELECT DISTINCT id, chuyen_id FROM lenh) x LEFT JOIN pm ON pm.lenh_id = x.id
       LEFT JOIN chuyen_san_xuat cs ON cs.id = x.chuyen_id LEFT JOIN to_in tc ON tc.id = cs.to_in_id
       LEFT JOIN loai_chuyen lc ON lc.id = cs.loai_chuyen_id),
     lg AS (SELECT lenh.phan_in_id, max(ph.tg_kiem) AS tg_kiem FROM lenh JOIN ph ON ph.id = lenh.id GROUP BY lenh.phan_in_id),
     li AS (SELECT lenh.phan_in_id, lto.to_k, count(*)::int AS so_lenh_in,
         sum(GREATEST(0, lenh.sl_rel - ph.da_in * lenh.sl_rel / NULLIF(ph.rel, 0))) AS ton_in
       FROM lenh JOIN ph ON ph.id = lenh.id JOIN lto ON lto.id = lenh.id WHERE ${CHUA_IN_XONG} GROUP BY 1, 2),
-    st AS (SELECT s.phan_in_id, s.sl, (${STAGE}) AS stage, COALESCE(lto.to_k, 'C0') AS to_k FROM (
-        SELECT dot.id, dot.phan_in_id, dot.tg_chuyen_ready, dot.created_date, dot.sl, lx.id AS lenh_id, lx.trang_thai AS lenh_tt
-          FROM dot LEFT JOIN LATERAL (SELECT ls.id, ls.trang_thai FROM lenh_sx_dot_vai lsd JOIN lenh_san_xuat ls ON ls.id = lsd.lenh_san_xuat_id
-              WHERE lsd.dot_vai_ve_id = dot.id AND ls.trang_thai <> 'HUY' ORDER BY ls.la_cong_doan_dau, ls.created_date DESC LIMIT 1) lx ON true
-         WHERE lx.id IS NULL OR lx.trang_thai = 'RELEASE_1') s LEFT JOIN lto ON lto.id = s.lenh_id),
+    dl AS MATERIALIZED (SELECT dot.id, dot.phan_in_id, dot.tg_chuyen_ready, dot.created_date, dot.sl, lx.id AS lenh_id, lx.trang_thai AS lenh_tt
+      FROM dot LEFT JOIN LATERAL (SELECT ls.id, ls.trang_thai FROM lenh_sx_dot_vai lsd JOIN lenh_san_xuat ls ON ls.id = lsd.lenh_san_xuat_id
+          WHERE lsd.dot_vai_ve_id = dot.id AND ls.trang_thai <> 'HUY' ORDER BY ls.la_cong_doan_dau, ls.created_date DESC LIMIT 1) lx ON true
+      WHERE lx.id IS NULL OR lx.trang_thai = 'RELEASE_1'),
+    st AS (SELECT s.phan_in_id, s.sl, (${STAGE}) AS stage, COALESCE(lto.to_k, 'C0') AS to_k FROM dl s LEFT JOIN lto ON lto.id = s.lenh_id),
     sg AS (SELECT phan_in_id, to_k,
         sum(sl) FILTER (WHERE stage IN ('CHO_CHUYEN','READY_KT','READY_QA')) AS sl_ready,
         sum(sl) FILTER (WHERE stage = 'RELEASE_1') AS sl_r1,
