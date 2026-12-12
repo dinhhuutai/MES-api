@@ -14,7 +14,7 @@
 
 const { nhoDoc } = require('../../utils/cacheDoc');
 const { docFinish } = require('../quality/finishPhanIn');
-const { dongTuFinish } = require('../finish/baoCaoTongFinish');
+const { dongTuFinish, TTL_BAO_CAO } = require('../finish/baoCaoTongFinish');
 const { docGiao, ungVien, danhGiaDone, ghiChuDone } = require('./doneDelivery');
 
 const so = (v) => (v == null || v === '' ? 0 : Number(v) || 0);
@@ -69,7 +69,7 @@ function baoCaoTongDone(tu, den) {
     });
     const items = await dongTuFinish(ds.map((x) => x.f), (f, i) => truongDone(ds[i]));
     return { tu_ngay: tu, den_ngay: den, items };
-  }, 30000);
+  }, TTL_BAO_CAO, { boQuaPhienBan: true });
 }
 
 module.exports = { baoCaoTongDone };

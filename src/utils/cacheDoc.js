@@ -50,11 +50,14 @@ function don() {
 }
 
 // `nhom` = tên nguồn (vd 'siso', 'ready.candidates'); `thamSo` = mọi thứ làm kết quả khác đi.
-function nhoDoc(nhom, thamSo, tinh, ttlMs = TTL_MAC_DINH) {
+// `o.boQuaPhienBan` (11/12/2026 — Báo cáo tổng finish / DONE): BÁO CÁO TỔNG HỢP NẶNG chấp nhận số cũ tới `ttlMs` — thao tác ghi
+//   ở xưởng (vài chục / phút) KHÔNG xóa mục nữa, chỉ hết hạn theo giờ. Không có cờ này, xưởng đông thì mỗi lần tải lại đều
+//   tính lại từ đầu ⇒ trang "xoay" mãi. Ghi làm đổi chính báo cáo đó (vd điều phối) ⇒ bên ghi gọi `xoaNhom`.
+function nhoDoc(nhom, thamSo, tinh, ttlMs = TTL_MAC_DINH, o = {}) {
   const khoa = `${nhom}|${khoaOn(thamSo)}`;
   const cu = _nho.get(khoa);
   const now = Date.now();
-  if (cu && cu.pb === phienBan && now - cu.at < ttlMs) return cu.p;
+  if (cu && (o.boQuaPhienBan || cu.pb === phienBan) && now - cu.at < ttlMs) return cu.p;
   const muc = { pb: phienBan, at: now, p: null };
   muc.p = Promise.resolve().then(tinh).catch((e) => {
     if (_nho.get(khoa) === muc) _nho.delete(khoa);
@@ -65,4 +68,10 @@ function nhoDoc(nhom, thamSo, tinh, ttlMs = TTL_MAC_DINH) {
   return muc.p;
 }
 
-module.exports = { nhoDoc, tangPhienBan, phienBanHienTai, khoaOn, _nho };
+// Xóa mọi mục của 1 nguồn (mọi bộ tham số) — dùng khi ghi làm đổi chính nguồn đó mà nguồn đang `boQuaPhienBan`.
+function xoaNhom(nhom) {
+  const dau = `${nhom}|`;
+  [..._nho.keys()].forEach((k) => { if (k.startsWith(dau)) _nho.delete(k); });
+}
+
+module.exports = { nhoDoc, xoaNhom, tangPhienBan, phienBanHienTai, khoaOn, _nho };

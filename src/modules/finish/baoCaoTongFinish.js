@@ -26,7 +26,7 @@
 const { query } = require('../../config/db');
 const AppError = require('../../utils/AppError');
 const sockets = require('../../sockets');
-const { nhoDoc } = require('../../utils/cacheDoc');
+const { nhoDoc, xoaNhom } = require('../../utils/cacheDoc');
 const { dotStageCase, STAGE_LABEL } = require('../../utils/stage');
 const { ghiChuThieu } = require('../../utils/dieuKienFinish');
 const { laNgay } = require('../../utils/khoangNgay');
@@ -227,6 +227,10 @@ function dongBaoCao(f, p) {
   };
 }
 
+// Báo cáo NẶNG (~5.000 phần in) ⇒ giữ kết quả 90 s, KHÔNG xóa theo mỗi thao tác ghi ở xưởng (`cacheDoc` `boQuaPhienBan`);
+//   lưu điều phối xóa ngay (`xoaNhom`). Dùng chung với Báo cáo tổng DONE.
+const TTL_BAO_CAO = 90000;
+const NHOM_CACHE = ['bao-cao-tong-finish', 'bao-cao-tong-done'];
 function baoCaoTongFinish(tu, den) {
   return nhoDoc('bao-cao-tong-finish', { tu, den }, async () => {
     // 2 tập (11/12/2026, FE chọn xem): CỘNG DỒN = chưa finish có hạn finish ≤ ngày cuối (tồn chuyển tiếp) + đã finish có ngày
@@ -240,7 +244,7 @@ function baoCaoTongFinish(tu, den) {
       .map((f) => ({ f, c: coCo(f) })).filter((x) => x.c.cong_don || x.c.trong_ky);
     const items = await dongTuFinish(ds.map((x) => x.f), (f, i) => ds[i].c);
     return { tu_ngay: tu, den_ngay: den, items };
-  }, 30000);
+  }, TTL_BAO_CAO, { boQuaPhienBan: true });
 }
 
 const sapDong = (a, b) => String(a.ten_khach_hang || '').localeCompare(String(b.ten_khach_hang || ''), 'vi')
@@ -287,6 +291,7 @@ async function luuDieuPhoi(phanInId, body, actorId, o = {}) {
   await query(`INSERT INTO audit_log (ten_bang, id_ban_ghi, hanh_dong, gia_tri_moi, nguoi_thuc_hien_id, thoi_gian, created_by)
     VALUES ($1, $2, 'LUU', $3::jsonb, $4, clock_timestamp(), $4)`.replace(/\s+/g, ' '),
   [audit, String(phanInId), JSON.stringify(giaTri), actorId]);
+  NHOM_CACHE.forEach(xoaNhom);
   sockets.emit(o.suKien || 'finish:dieu-phoi', { phan_in_id: phanInId });
   return { phan_in_id: phanInId, ...giaTri };
 }
@@ -332,4 +337,4 @@ async function dotVaiPhanIn(phanInId) {
   return rows.map((r) => ({ ...r, ten_giai_doan: r.stage ? (STAGE_LABEL[r.stage] || r.stage) : null }));
 }
 
-module.exports = { baoCaoTongFinish, dongTuFinish, luuDieuPhoi, lichSuDieuPhoi, dotVaiPhanIn, AUDIT_DIEU_PHOI };
+module.exports = { baoCaoTongFinish, dongTuFinish, TTL_BAO_CAO, luuDieuPhoi, lichSuDieuPhoi, dotVaiPhanIn, AUDIT_DIEU_PHOI };
