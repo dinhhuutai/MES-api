@@ -121,6 +121,16 @@ const DANH_MUC_API = [
     macDinh: () => env.erp.guiNhanSuaEnabled,
     url: () => env.erp.guiNhanSuaUrl,
   },
+  // ĐỊNH MỨC HSKT (13/12/2026) — /hskt-dinh-muc → proc Mes_Spr_HSKT. Trang Kế hoạch tự động (`kehoachtudong/layDinhMucErp.js`).
+  {
+    ma: 'ERP_LAY_DINH_MUC_HSKT',
+    ten: 'Lấy thông số in của HSKT',
+    mo_ta: 'Đọc từ ERP (proc Mes_Spr_HSKT) theo mã HSKT: được chạy máy nào (pasbotext), mấy vòng tháo (vaipas), mấy tấm vải trên 1 mâm '
+      + '(vaipastext) ⇒ trang Kế hoạch tự động tính định mức. Mỗi HSKT chỉ hỏi 1 lần rồi lưu lại; chạy ngầm, chỉ ĐỌC, không ghi gì sang ERP.',
+    canh_bao: 'Chỉ BẬT khi bên ERP đã có router /hskt-dinh-muc. Chưa bật thì định mức lấy từ kế hoạch cũ hoặc nhập tay trên trang.',
+    macDinh: () => env.erp.layDinhMucHsktEnabled,
+    url: () => env.erp.layDinhMucHsktUrl,
+  },
   // KẾT QUẢ KIỂM KCS (24/09/2026) — /gui-erp-kiem-pham.
   {
     ma: 'ERP_GUI_KIEM_PHAM',
@@ -248,7 +258,7 @@ const THU_TU_HIEN = [
   'ERP_GHI_IN_TEM', 'ERP_GUI_KIEM_PHAM', 'ERP_GUI_PHAN_LOAI_LOI', 'ERP_GUI_NHAN_SUA', 'ERP_GUI_SUA_DAT', 'ERP_GUI_OQC',
   'ERP_GUI_PHIEU_GIAO', 'ERP_GUI_RELEASE_1', 'ERP_GUI_TEM_GIA_CONG',
   'ERP_GUI_DS_HUY_VAI', 'ERP_GUI_HUY_RELEASE_1', 'ERP_GUI_HUY_IDMES',
-  'ERP_DS_SUA_THONG_TIN', 'ERP_DONG_BO_VAI', 'ERP_TU_GUI_LAI',
+  'ERP_LAY_DINH_MUC_HSKT', 'ERP_DS_SUA_THONG_TIN', 'ERP_DONG_BO_VAI', 'ERP_TU_GUI_LAI',
 ];
 const viTriHien = (ma) => { const i = THU_TU_HIEN.indexOf(ma); return i < 0 ? THU_TU_HIEN.length : i; };
 DANH_MUC_API.sort((a, b) => viTriHien(a.ma) - viTriHien(b.ma));

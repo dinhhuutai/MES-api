@@ -379,4 +379,4 @@ WHERE pin.dang_hoat_dong AND dh.id = ANY($1::uuid[])`;
 // Ngưỡng "bất thường" của KPI 5 — phần in bị đổi phương án in NHIỀU HƠN ngưỡng này lần.
 const NGUONG_DOI_PA = 2;
 
-module.exports = { COT_KPI, COT_TRAI_OWNER, LOAI_NGAY, CAU_CHINH, NGUONG_DOI_PA, VN };
+module.exports = { COT_KPI, COT_TRAI_OWNER, LOAI_NGAY, CAU_CHINH, NGUONG_DOI_PA, VN, PIN_SEL, LENH_PIN };

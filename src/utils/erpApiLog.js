@@ -51,6 +51,8 @@ const TEN_BANG = {
   ERP_GUI_TEM_GIA_CONG: 'tem',
   // Lượt KÉO phần in đã sửa thông tin (GN) — không gắn bản ghi nào; ID kết nối sinh mỗi lượt.
   ERP_DS_SUA_THONG_TIN: 'erp_api',
+  // Đọc thông số in của HSKT (13/12/2026) — 1 lượt hỏi nhiều HSKT nên không gắn 1 bản ghi.
+  ERP_LAY_DINH_MUC_HSKT: 'erp_api',
   // GN hủy vải — 1 lượt có thể nhiều phần in nên không gắn 1 bản ghi; ID kết nối sinh mỗi lượt (`HV-…`).
   ERP_GUI_DS_HUY_VAI: 'erp_api',
   // Báo ERP hủy chứng từ theo IDMES (14/10/2026) — bản ghi bị hủy thuộc nhiều bảng khác nhau (tem · kcs · sua ·

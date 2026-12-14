@@ -5,7 +5,6 @@ const repo = require('./planning.repository');
 const { tachKeHoachGoc } = require('./keHoachGoc'); // Danh sách release giữ kế hoạch gốc khi Sản xuất gộp lệnh
 const qaRepo = require('../quality/quality.repository'); // qc_tra_ve dùng chung
 const productionRepo = require('../production/production.repository'); // phiếu+tem gia công (→ OQC)
-const chuyenRepo = require('../chuyen/chuyen.repository');
 const wf = require('../workflow/workflow.repository');
 const AppError = require('../../utils/AppError');
 const erpHuy = require('../../utils/erpHuy');
@@ -162,105 +161,6 @@ async function gopHistory(date) {
       + ` (đích ${r.so_luong_dich_truoc}→${r.so_luong_dich_sau})`
       + (r.nguon_het ? ' · nguồn hết → ẩn' : ''),
   }));
-}
-
-// ----- KẾ HOẠCH TỰ ĐỘNG -----
-// Thông số HSKT & số pass/chuyền hiện là DỮ LIỆU GIẢ (deterministic theo id để ổn định giữa các lần tải);
-// về sau lấy từ ERP. Công thức năng suất theo spec nghiệp vụ (xem tinhNangSuat).
-function seedFrom(str) {
-  let h = 2166136261;
-  const s = String(str || '');
-  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
-  return h >>> 0;
-}
-function mockHskt(phanInId) {
-  const h = seedFrom(phanInId);
-  return {
-    so_luong_vai_pass: 20 + (h % 41),         // 20..60 (vải/pass)
-    so_lan_in: 3 + (Math.floor(h / 41) % 10), // 3..12 (số lần in)
-    so_pass_bo: Math.floor(h / 4100) % 4,     // 0..3 (số pass bỏ)
-  };
-}
-function mockPassChuyen(chuyenId) {
-  return 2 + (seedFrom(chuyenId) % 5); // 2..6 (số pass mỗi chuyền)
-}
-// Năng suất/giờ = X × 60 / thời-gian-SX; X = min(SL nhận vải, số vải/vòng in).
-function tinhNangSuat(hskt, soPassChuyen, soLuongVaiVe) {
-  const soVaiVongIn = hskt.so_luong_vai_pass * soPassChuyen;
-  const X = Math.min(Number(soLuongVaiVe) || 0, soVaiVongIn);
-  const thoiGianSx = hskt.so_lan_in * (10 / (hskt.so_pass_bo + 1)) + 30; // phút
-  const nangSuatGio = thoiGianSx > 0 ? (X * 60) / thoiGianSx : 0;
-  return {
-    so_vai_vong_in: soVaiVongIn,
-    x: X,
-    thoi_gian_sx: Math.round(thoiGianSx * 10) / 10,
-    nang_suat_gio: Math.round(nangSuatGio),
-  };
-}
-
-const DAILY_HOURS = 8; // giờ SX / ngày (dùng để đóng gói lịch theo ngày trên chuyền)
-const pad2 = (n) => String(n).padStart(2, '0');
-const isoDate = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-const addDaysIso = (baseDate, n) => { const d = new Date(baseDate); d.setDate(d.getDate() + n); return isoDate(d); };
-
-async function autoPlanCandidates({ search }) {
-  // Mig 126: chỉ phần IN (dòng ép ủi của phần in 2 công đoạn không đưa vào Kế hoạch tự động — màn đã ẩn).
-  const rows = (await repo.listRelease1Candidates({ search, offset: 0, limit: 1000 })).rows.filter((r) => r.giai_doan !== GD_EP);
-  const rm = await qaRepo.activeReturnsMap('TEST_RUN', rows.map((r) => r.dot_vai_id));
-  const chuyens = (await chuyenRepo.listChuyen({ search: '' }))
-    .filter((c) => c.dang_hoat_dong)
-    // Số pass lấy từ cấu hình chuyền (mig 048); chưa cấu hình (null/0/1 mặc định) → giữ mock để năng suất còn ý nghĩa.
-    .map((c) => ({ id: c.id, ma_chuyen: c.ma_chuyen, ten_chuyen: c.ten_chuyen, so_pass: Number(c.so_pass) > 1 ? Number(c.so_pass) : mockPassChuyen(c.id) }));
-
-  const items = rows.map((r) => {
-    const hskt = mockHskt(r.phan_in_id);
-    const qtyPlan = Number(r.con_release ?? r.so_luong_vai_ve) || 0; // xếp theo SL CÒN LẠI cần release
-    const chuyenOptions = chuyens
-      .map((c) => ({
-        chuyen_id: c.id, ma_chuyen: c.ma_chuyen, ten_chuyen: c.ten_chuyen, so_pass: c.so_pass,
-        ...tinhNangSuat(hskt, c.so_pass, qtyPlan),
-      }))
-      .sort((a, b) => b.nang_suat_gio - a.nang_suat_gio);
-    return { ...r, tra_ve: rm[r.dot_vai_id] || null, tra_ve_ly_do: rm[r.dot_vai_id]?.ly_do || null, hskt, qty_plan: qtyPlan, chuyen_options: chuyenOptions, best_chuyen: null };
-  });
-
-  // CÂN BẰNG TẢI MỌI CHUYỀN (điểm 12) — LPT list-scheduling để makespan nhỏ nhất + mọi chuyền có việc:
-  //  1) sắp đợt theo SL giảm dần (ưu tiên hạn giao sớm khi bằng);
-  //  2) gán mỗi đợt vào chuyền HOÀN THÀNH SỚM NHẤT = min(tải hiện tại + giờ SX đợt trên chuyền đó);
-  //  3) ngày kế hoạch = đóng gói tuần tự theo tải (8h/ngày) trên chuyền được gán.
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const loadHours = {}; chuyens.forEach((c) => { loadHours[c.id] = 0; });
-  const order = [...items].sort((a, b) => {
-    if (b.qty_plan !== a.qty_plan) return b.qty_plan - a.qty_plan;
-    const ha = a.han_giao_hang ? new Date(a.han_giao_hang).getTime() : Infinity;
-    const hb = b.han_giao_hang ? new Date(b.han_giao_hang).getTime() : Infinity;
-    return ha - hb;
-  });
-  order.forEach((it) => {
-    const optByChuyen = Object.fromEntries(it.chuyen_options.map((o) => [o.chuyen_id, o]));
-    let bestId = null; let bestFinish = Infinity; let bestHours = DAILY_HOURS; let bestOpt = null;
-    for (const c of chuyens) {
-      const opt = optByChuyen[c.id];
-      const ns = (opt && opt.nang_suat_gio) || 0;
-      const hours = ns > 0 ? it.qty_plan / ns : DAILY_HOURS;
-      const finish = (loadHours[c.id] || 0) + hours;
-      if (finish < bestFinish) { bestFinish = finish; bestId = c.id; bestHours = hours; bestOpt = opt; }
-    }
-    it.best_chuyen = bestOpt || it.chuyen_options[0] || null;
-    it.so_gio_sx = Math.round(bestHours * 10) / 10;
-    it.ngay_ke_hoach = bestId ? addDaysIso(today, Math.floor((loadHours[bestId] || 0) / DAILY_HOURS)) : isoDate(today);
-    if (bestId) loadHours[bestId] += bestHours;
-  });
-  items.forEach((it) => { if (!it.ngay_ke_hoach) it.ngay_ke_hoach = isoDate(today); });
-
-  // "ĐÃ LÊN KẾ HOẠCH" = lệnh đã Release 1 → chờ sản xuất (RELEASE_1/RELEASE_2) CHƯA có phiếu SX
-  // (đã xác nhận chạy → có phiếu → tự loại). Gắn best_chuyen theo chuyền đã chọn để xếp trên sơ đồ.
-  const planned = (await repo.listReplanCandidates({ search, offset: 0, limit: 1000 })).rows.map((r) => ({
-    ...r, planned: true, dot_vai_id: null,
-    best_chuyen: r.chuyen_id ? { chuyen_id: r.chuyen_id, ma_chuyen: r.ma_chuyen, ten_chuyen: r.ten_chuyen, nang_suat_gio: null } : null,
-  }));
-
-  return { items, planned, chuyens };
 }
 
 // GIA CÔNG: đợt SX gửi ra ngoài gia công → KHÔNG in trong xưởng. Release 1 / Tạo đợt SX chỉ TẠO LỆNH
@@ -2036,7 +1936,7 @@ async function suaKeHoachGoc(lenhId, body = {}, actorId) {
 // ─── HỦY KẾ HOẠCH dòng thường ở Danh sách release (06/12/2026) ────────────────────────────────────────────────────────────
 // Lệnh CHƯA vào sản xuất (`LENH_DA_CHAY_SQL` = false; Release 1 / Release 2 / Gia công) ⇒ CHÍNH `rollbackLenh` đích Release 1
 //   (cùng tab Hủy lệnh sản xuất — đợt có lại "còn release", báo ERP hủy kế hoạch). Lý do bắt buộc; chỉ khi chưa qua ngày KH.
-async function huyKeHoachDsRelease(lenhId, { lyDo } = {}, actorId) {
+async function huyKeHoachDsRelease(lenhId, { lyDo } = {}, actorId, nguon = 'Danh sách release') {
   if (!RE_UUID_KH.test(String(lenhId || ''))) throw new AppError('Mã lệnh không hợp lệ', { status: 422, errorCode: 'VALIDATION' });
   const ly = String(lyDo || '').trim();
   if (!ly) throw new AppError('Nhập lý do hủy kế hoạch', { status: 422, errorCode: 'NO_LY_DO' });
@@ -2048,7 +1948,7 @@ async function huyKeHoachDsRelease(lenhId, { lyDo } = {}, actorId) {
       { status: 409, errorCode: 'DA_CHAY' });
   }
   kiemChuaQuaNgayKh(lenh.ngay_ke_hoach, lenh.ma_lenh_san_xuat);
-  const kq = await rollbackLenh(lenhId, { target: 'RELEASE_1', lyDo: `Danh sách release: ${ly}` }, actorId);
+  const kq = await rollbackLenh(lenhId, { target: 'RELEASE_1', lyDo: `${nguon}: ${ly}` }, actorId);
   return { ...kq, lenh_id: lenhId, ma_lenh: lenh.ma_lenh_san_xuat };
 }
 
@@ -2953,7 +2853,7 @@ async function datBtpKhacKh(dotVaiId, { bat, lyDo } = {}, actorId) {
 
 module.exports = {
   assertKhongOGn,
-  listRelease1Candidates, autoPlanCandidates, createRelease1, traVeKyThuat, createDotSanXuat, release1History, listReleaseSets, releaseSet,
+  listRelease1Candidates, createRelease1, traVeKyThuat, createDotSanXuat, release1History, listReleaseSets, releaseSet,
   listGopCandidates, gopDotVai, gopHistory,
   getReplanDetail, suaKeHoachTuDsRelease,
   listTestRunCandidates, getLenhDetail, recordTestRun, confirmTest, confirmTestBatch, cancelTest, listOwnerChoIn,

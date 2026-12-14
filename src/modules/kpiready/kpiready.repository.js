@@ -158,8 +158,9 @@ async function dsDotVai(phanInIds) {
             COALESCE(dv.so_luong_vai_ve, 0)::int AS so_luong_vai_ve,
             dv.ngay_vai_ve, dv.han_giao_hang, dv.created_date AS moc_vai,
             l.moc_release_1, l.moc_test_run, l.moc_release_2, l.ngay_ke_hoach,
-            COALESCE(l.so_lenh, 0)::int AS so_lenh
-       FROM dot_vai_ve dv
+            COALESCE(l.so_lenh, 0)::int AS so_lenh, ldv.ma_loai AS ma_loai_dot, ldv.ten_loai AS ten_loai_dot,
+            (to_jsonb(dv)->>'sl_bo_sung_cty')::int AS sl_bo_sung_cty, (to_jsonb(dv)->>'sl_bo_sung_khach')::int AS sl_bo_sung_khach
+       FROM dot_vai_ve dv LEFT JOIN loai_dot_vai ldv ON ldv.id = dv.loai_dot_vai_id
        LEFT JOIN LATERAL (
          SELECT min(ls.created_date) AS moc_release_1,
                 max(tq.moc_qa)       AS moc_test_run,

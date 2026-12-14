@@ -114,6 +114,7 @@ app.use('/api/ready', technicalRoutes);
 app.use('/api/hskt', hsktRoutes);
 app.use('/api/gom-set', gomsetRoutes);
 app.use('/api/planning', planningRoutes);
+app.use('/api/ke-hoach-tu-dong', require('./modules/kehoachtudong/kehoachtudong.routes')); // 13/12/2026 — xếp lịch khu Máy
 app.use('/api/production', productionRoutes);
 app.use('/api/quality', qualityRoutes);
 app.use('/api/giao-hang', deliveryRoutes);

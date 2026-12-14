@@ -117,6 +117,13 @@ const env = {
     guiNhanSuaTimeoutMs: parseInt(process.env.ERP_GUI_NHAN_SUA_TIMEOUT_MS || '10000', 10),
     guiNhanSuaRetry: parseInt(process.env.ERP_GUI_NHAN_SUA_RETRY || '3', 10),
     guiNhanSuaEnabled: String(process.env.ERP_GUI_NHAN_SUA_ENABLED || 'false').toLowerCase() === 'true',
+    // LẤY THÔNG SỐ IN CỦA HSKT (máy được chạy · vòng tháo · vải / mâm) — proc `Mes_Spr_HSKT` (13/12/2026), trang Kế hoạch
+    //   tự động dùng tính định mức khu Máy. GET `?BarcodeHSKT=mã1,mã2,…`. Xem `kehoachtudong/layDinhMucErp.js`.
+    // ⚠ MẶC ĐỊNH TẮT: router bên ERP chưa có (soạn sẵn ở docs/erp-router/hskt-dinh-muc.js) — dựng xong BẬT ở Cài đặt API.
+    layDinhMucHsktUrl: process.env.ERP_LAY_DINH_MUC_HSKT_URL || `${ERP_GOC}/hskt-dinh-muc`,
+    layDinhMucHsktTimeoutMs: parseInt(process.env.ERP_LAY_DINH_MUC_HSKT_TIMEOUT_MS || '15000', 10),
+    layDinhMucHsktRetry: parseInt(process.env.ERP_LAY_DINH_MUC_HSKT_RETRY || '2', 10),
+    layDinhMucHsktEnabled: String(process.env.ERP_LAY_DINH_MUC_HSKT_ENABLED || 'false').toLowerCase() === 'true',
     // Đẩy KẾT QUẢ KIỂM KCS (kiểm phẩm) sang ERP lúc xác nhận KCS — proc `MES_spr_MES2Sh6` (chốt 27/09/2026),
     // cùng 20 tham số `@pBarcodeIn` với `ghi-in-tem`. Xem `quality/kiemPhamErp.js`.
     guiKiemPhamUrl: process.env.ERP_GUI_KIEM_PHAM_URL || `${ERP_GOC}/gui-erp-kiem-pham`,

@@ -7,7 +7,7 @@
 //   SLA, chỉ kéo đợt CHƯA release) + `lich_su_luan_chuyen` (HỎNG — DATABASE.md §7) ⇒ người dùng hỏi "SL-2609-002-A07-F01-C01
 //   đang ở đâu" thì Agent báo READY (đợt mới về) trong khi đợt khác đang ở Chờ sản xuất.
 // ⇒ Ở đây giai đoạn đi qua ĐÚNG `utils/stage.js dotStageCase` (cùng nguồn chip Danh sách phần in vải về / Quản trị phần in):
-//   · mức ĐỢT VẢI: lệnh sống công đoạn CUỐI trước (`ORDER BY la_cong_doan_dau, created_date DESC` — gương `dotSource`);
+//   · mức ĐỢT VẢI: lệnh sống công đoạn CUỐI trước (`luongSanXuat.thuTuLenhDotSql` — gương `dotSource`);
 //   · mức (ĐỢT × LỆNH): mỗi lệnh sống 1 dòng ⇒ phần in 2 công đoạn thấy riêng In / Ép-Logo;
 //   · công đoạn CHƯA có lệnh của đợt In + Ép/Logo (`IN_EP`): Ready cho công đoạn đó chưa (`qcDotGdSql`), có Kế hoạch tạm chưa.
 //   + tem sống theo trạng thái, trả về chưa xử lý, đang ở Giao nhận.
@@ -18,6 +18,7 @@ const { query } = require('../../config/db');
 const { dotStageCase, STAGE_LABEL } = require('../../utils/stage');
 const { qcDotGdSql } = require('../../utils/giuReadyCongDoan');
 const { CHO_GN_SQL } = require('../../utils/traVeGn');
+const { thuTuLenhDotSql } = require('../../utils/luongSanXuat');
 
 const TEN_CD = (luong, gd) => {
   if (gd === 'EP_UI') return luong === 'IN_KIENG' || luong === 'KIENG_EP_IN' ? 'Ép' : 'Ép/Logo';
@@ -49,7 +50,7 @@ async function viTriPhanIn(phanInId) {
                LEFT JOIN LATERAL (SELECT ls.id AS lenh_id, ls.trang_thai AS lenh_tt FROM lenh_sx_dot_vai lsd
                                     JOIN lenh_san_xuat ls ON ls.id = lsd.lenh_san_xuat_id
                                    WHERE lsd.dot_vai_ve_id = dv.id AND ls.trang_thai <> 'HUY'
-                                   ORDER BY ls.la_cong_doan_dau, ls.created_date DESC LIMIT 1) l ON true
+                                   ORDER BY ${thuTuLenhDotSql('ls', 'dv.phan_in_id')} LIMIT 1) l ON true
               WHERE dv.phan_in_id = $1) d
        LEFT JOIN loai_dot_vai ldv ON ldv.id = d.loai_dot_vai_id
       ORDER BY d.created_date`.replace(/\s+/g, ' '), [phanInId]);

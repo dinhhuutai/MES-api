@@ -1590,7 +1590,7 @@ async function printTem(phieuId, soLuong, actorId, body) {
   const them = meta.btpTruoc ? { btp: qty } : qty;
   if (target > 0) kiemTranIn(target, await repo.getPrintedTach(phieuId), them);
   // Mig 126/127: tem in kiếng ⇒ bắt buộc loại kiếng + hệ số + SL kiếng (trước khi xin mã tem ERP).
-  // ⚠ 07–08/12/2026 người dùng chốt: KIẾNG ỦI chỉ tem ép đi KCS — tem in kiếng (công đoạn đầu) ẩn ngay lúc in; phần in 2 công
+  // ⚠ 07–08/12/2026 người dùng chốt: KIẾNG ỦI chỉ 1 tem đi KCS — tem in kiếng (+ tem ép nếu có In thường, 14/12) ẩn ngay lúc in; phần in 2 công
   //   đoạn khác không ẩn (`anKcs.anKhiInTx`, nguồn luật `quality/anKcsCongDoan.js`).
   const kieng = await loaiKieng.kiemKiengIn(canNhapKieng(lenh?.luong_sx, lenh?.giai_doan, !!lenh?.in_kieng), body);
   const metaCd = { ...kieng, ...(await boSungTem(body, qty)) };

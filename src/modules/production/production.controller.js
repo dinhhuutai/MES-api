@@ -74,6 +74,13 @@ const baoCaoSuaHang = asyncHandler(async (req, res) => {
   return ok(res, await docBaoCaoSuaHang(tu, den));
 });
 
+// Nhật ký kiểm hàng sửa — dữ liệu tờ Excel của trang Báo cáo sửa hàng. Luật: `utils/nhatKyKiemHangSua.js`.
+const { nhatKyKiemHangSua: docNhatKyKiemHangSua } = require('./nhatKyKiemHangSua');
+const nhatKyKiemHangSua = asyncHandler(async (req, res) => {
+  const { tu, den } = khoangNgay(req);
+  return ok(res, await docNhatKyKiemHangSua(tu, den));
+});
+
 // Báo cáo phân loại lỗi (11/10/2026) — cùng quy ước khoảng ngày SX. Luật: `utils/baoCaoPhanLoaiLoi.js`.
 const { baoCaoPhanLoaiLoi: docBaoCaoPhanLoaiLoi } = require('./baoCaoPhanLoaiLoi');
 const baoCaoPhanLoaiLoi = asyncHandler(async (req, res) => {
@@ -418,7 +425,7 @@ module.exports = {
   xePhoi, temChoPhoi, themTem, adjustPhoi, drying, confirmDry, kiemTruocKho, redry,
   stopLine, resumeLine, ngungChoHuy, huyNgungChuyen, addVaiHuy, xemVaiTem, suaVaiTheoTem, suaTem, temBoSung, gopLenh, tachLenhNgc, dsGopCuaLenh, tachLenhGop, savePhanCong, vuotSanXuat,
   lyDoNgungList, lyDoNgungCreate, lyDoNgungUpdate, lyDoNgungToggle,
-  toInList, toInCreate, toInUpdate, toInToggle, baoCaoSanXuat, baoCaoDungChuyen, baoCaoKiemHang, baoCaoNhatKyKiemHang, baoCaoSuaHang,
+  toInList, toInCreate, toInUpdate, toInToggle, baoCaoSanXuat, baoCaoDungChuyen, baoCaoKiemHang, baoCaoNhatKyKiemHang, baoCaoSuaHang, nhatKyKiemHangSua,
   baoCaoPhanLoaiLoi,
   lyDoBoSungList, lyDoBoSungCreate, lyDoBoSungUpdate, lyDoBoSungToggle, luuLyDoBoSungDotVai,
   cancelableTem, cancelPrintTem, cancelPrintTemLichSu, reopenableTem, reopenPrintTem, datKhoaTem, huyLaiErpTem, moLaiKcsCongDoan,

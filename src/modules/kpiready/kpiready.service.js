@@ -3,6 +3,7 @@
 // KPI READY — 5 chỉ số + bảng theo dõi. Luật cột ở `utils/kpiReady.js`.
 
 const repo = require('./kpiready.repository');
+const { ganTheoDoiPo } = require('./theoDoiPo');
 const { COT_KPI, COT_TRAI_OWNER, LOAI_NGAY, NGUONG_DOI_PA } = require('../../utils/kpiReady');
 
 const LOC_KEYS = ['timKiem', 'khach', 'maHang', 'codePhan', 'mauVai', 'loaiNgay', 'ngayTu', 'ngayDen'];
@@ -170,6 +171,7 @@ async function duLieu(q = {}) {
 
   const rows = ids.length ? await repo.layRows(ids, layLoc(q)) : [];
   await ganDotVai(rows);
+  await ganTheoDoiPo(rows);
   return {
     co_bang: coBang,
     don_hang: donChon,

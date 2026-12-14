@@ -44,7 +44,8 @@ const MA_LUONG_SX = new Set(LUONG_SX.map((l) => l.ma));
 //   Ép · In nhưng VẪN 2 `giai_doan` ('IN' · 'EP_UI') — công đoạn In của đợt là In KIẾNG hay In THƯỜNG theo LOẠI ĐỢT
 //   (`inKiengDot`: đợt 4I ⇒ In kiếng; đợt khác — ERP 3I — ⇒ In thường + Ép, như đợt In + Logo). Sức chứa release / kế hoạch
 //   tạm đã tính theo đợt × công đoạn ⇒ không đụng nhau. Lệnh In kiếng và lệnh In thường KHÔNG BAO GIỜ gom / gộp chung
-//   (`khoaLoaiIn` / `lenhInKiengSql`). Tem In kiếng nhập kiếng + không KCS (`anKcsCongDoan`); tem In thường đi KCS, gửi ERP
+//   (`khoaLoaiIn` / `lenhInKiengSql`). Tem In kiếng nhập kiếng + không KCS, tem ÉP không KCS
+//   (14/12/2026: chỉ kiểm tem in thường — `anKcsCongDoan`); tem In thường đi KCS, gửi ERP
 //   như in thường (không trường kiếng). Thứ tự 3 công đoạn không cố định.
 const LUONG_3CD = 'KIENG_EP_IN';
 const HAI_CONG_DOAN = new Set(['IN_KIENG', 'IN_EP', LUONG_3CD]);
@@ -184,6 +185,12 @@ const gdChinhDotSql = (dv, luongExpr = null) => `COALESCE(${dotGdSql(dv, luongEx
 // SQL: lệnh `ls` là lệnh CHÍNH của đợt `dv`.
 const lenhChinhCuaDotSql = (ls, dv, luongExpr = null) => `(${gdSql(ls)} = ${gdChinhDotSql(dv, luongExpr)})`;
 
+// SQL (phần ORDER BY, đặt trước `LIMIT 1` / sau khóa DISTINCT ON): chọn lệnh SUY GIAI ĐOẠN của đợt — lệnh mà tem của nó đi KCS
+//   → OQC → giao đứng trước. Mặc định = lệnh công đoạn CUỐI (`la_cong_doan_dau` false), mới nhất. ⚠ KIENG_EP_IN (14/12/2026):
+//   tem ép ẩn khỏi KCS, hàng đi theo tem In thường ⇒ lệnh ÉP xếp SAU CÙNG (không thì đợt đứng mãi ở "Chờ sản xuất"). `pinIdExpr`
+//   = id phần in của đợt; chỉ lệnh ép mới tra luồng. Nguồn DUY NHẤT của `stage.dotSource` + mọi câu gương.
+const thuTuLenhDotSql = (ls, pinIdExpr) => `(CASE WHEN ${ls}.giai_doan = '${GD_EP}' THEN EXISTS (SELECT 1 FROM phan_in ztt WHERE ztt.id = ${pinIdExpr} AND ztt.luong_sx = '${LUONG_3CD}') ELSE false END), ${ls}.la_cong_doan_dau, ${ls}.created_date DESC`;
+
 // PHƯƠNG ÁN IN CỦA CÔNG ĐOẠN: dòng / lệnh công đoạn ÉP ỦI luôn mang PA **Ép** (4 — `utils/hskt.js PHUONG_AN_IN`), không
 //   mang PA của HSKT (là PA của phần IN). Áp ở Release 1 (chip lọc, badge, Excel), Kế hoạch tạm, màn mức lệnh (Test Run ·
 //   Release 2 · Lập lại KH) và bộ lọc *Hiển thị theo PA in* (`utils/phuongAnIn.js` — Ép thuộc nhóm "Khác"). PA của HSKT giữ
@@ -255,6 +262,6 @@ module.exports = {
   chuanGd, congDoanDau, laCongDoanDau, canNhapKieng, nhanCongDoan,
   gdSql, daRelSql, laPhanInSql, haiCongDoanSql, khtGdSql, khtLaGdSql, khtCoCotGd, PAIN_EP, paCongDoanSql,
   bangLuongTinhChat, luongTheoTinhChat, xoaNho, paCongDoanEp, PAIN_LOGO_CD,
-  LUONG_THEO_DOT, LOAI_DOT_KIENG, theoDot, dotGd, dotThuocGd, dotGdSql, dotThuocGdSql, gdChinhDotSql, lenhChinhCuaDotSql,
+  LUONG_THEO_DOT, LOAI_DOT_KIENG, theoDot, dotGd, dotThuocGd, dotGdSql, dotThuocGdSql, gdChinhDotSql, lenhChinhCuaDotSql, thuTuLenhDotSql,
   CD_CA_HAI, CD_DOT, chuanCdDot, dotCaHai, cdDotSql, dotCaHaiSql, coCotCdDot,
 };

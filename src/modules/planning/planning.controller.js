@@ -18,9 +18,6 @@ const thamSoTimTrang = (q) => ({ search: q.search || '', ...getPaging(q, { tranT
 
 const release1Candidates = dsChung('planning.release1', thamSoTimTrang, (o) => service.listRelease1Candidates(o));
 
-const autoPlanCandidates = asyncHandler(async (req, res) =>
-  ok(res, await service.autoPlanCandidates({ search: req.query.search || '' })));
-
 const createRelease1 = asyncHandler(async (req, res) =>
   created(res, await service.createRelease1(req.body, req.user.id), 'Đã Release 1 — tạo lệnh sản xuất'));
 
@@ -313,7 +310,7 @@ const btpKhacKhDat = asyncHandler(async (req, res) =>
 module.exports = {
   btpKhacKhTim, btpKhacKhDat,
   listCaTuan, upsertCaTuan,
-  release1Candidates, autoPlanCandidates, createRelease1, release1TraVeKyThuat, createDotSanXuat, release1History, releaseList, releaseSets, releaseSet,
+  release1Candidates, createRelease1, release1TraVeKyThuat, createDotSanXuat, release1History, releaseList, releaseSets, releaseSet,
   gopCandidates, gopDotVai, gopHistory,
   testRunCandidates, lenhDetail, recordTestRun,
   confirmCNSP, confirmQA, ownerChoIn, cancelCNSP, cancelQA, confirmCNSPBatch, confirmQABatch,

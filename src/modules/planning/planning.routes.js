@@ -17,9 +17,6 @@ const TEST_VIEW = ['TESTRUN_CNSP', 'TESTRUN_QA', 'RELEASE1', 'RELEASE2'];
 router.get('/ca-tuan', rbac('RELEASE1', 'RELEASE2'), c.listCaTuan);
 router.post('/ca-tuan', rbac('RELEASE1', 'RELEASE2'), c.upsertCaTuan);
 
-// Kế hoạch tự động (đề xuất chuyền tối ưu theo năng suất — nguồn = candidate Release 1)
-router.get('/auto-plan/candidates', rbac('RELEASE1'), c.autoPlanCandidates);
-
 // Gộp số lượng đợt vải (Kế hoạch)
 router.get('/gop/candidates', rbac('RELEASE1'), c.gopCandidates);
 router.get('/gop/history', rbac('RELEASE1'), c.gopHistory);

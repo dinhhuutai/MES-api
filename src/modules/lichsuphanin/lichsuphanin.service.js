@@ -45,6 +45,7 @@ const HANH_DONG = {
   QUAN_TRI_DAT_GIAI_DOAN: ['HE_THONG', 'Quản trị: đặt lại giai đoạn đợt', 't'],
   QUAN_TRI_SUA_DOT_VAI: ['HE_THONG', 'Quản trị: sửa đợt vải'],
   THEM_DAU_BTP: ['KE_HOACH', 'Thêm 1 đầu BTP khác kế hoạch'], BO_DAU_BTP: ['KE_HOACH', 'Bỏ đầu BTP chờ'],
+  DAT_SL_NGAY: ['KE_HOACH', 'Gán SL release mỗi ngày'],
   // kế hoạch tạm
   LUU_KE_HOACH_TAM: ['KE_HOACH', 'Lưu kế hoạch tạm'], SUA_KE_HOACH_TAM: ['KE_HOACH', 'Sửa kế hoạch tạm'],
   XAC_NHAN_KE_HOACH_TAM: ['KE_HOACH', 'Xác nhận kế hoạch tạm → Release 1'], XOA_KE_HOACH_TAM: ['KE_HOACH', 'Xóa kế hoạch tạm', 'h'],

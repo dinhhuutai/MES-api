@@ -42,6 +42,7 @@ const DANH_MUC_API = [
   { duong_dan: '/production/bao-cao-kiem-hang', mo_ta: 'Báo cáo CLSP (kết quả kiểm KCS): đạt, sửa, hủy theo dây chuyền / chuyền / lượt', truy_van: `tuNgay=${NGAY}, denNgay=${NGAY}` },
   { duong_dan: '/production/nhat-ky-kiem-hang', mo_ta: 'Báo cáo kiểm hàng (nhật ký theo tem): tồn đầu/cuối chưa kiểm, KCS nhận, đã kiểm, đạt, không đạt, dư, thiếu, mẫu, vải hư; tồn/nhận/sửa/hủy phân loại lỗi', truy_van: `tuNgay=${NGAY}, denNgay=${NGAY}` },
   { duong_dan: '/production/bao-cao-sua-hang', mo_ta: 'Báo cáo sửa hàng', truy_van: `tuNgay=${NGAY}, denNgay=${NGAY}` },
+  { duong_dan: '/production/nhat-ky-kiem-hang-sua', mo_ta: 'Nhật ký kiểm hàng sửa: 1 dòng/tem có xác nhận sửa trong kỳ hoặc còn tồn chưa xác nhận sửa', truy_van: `tuNgay=${NGAY}, denNgay=${NGAY}` },
   { duong_dan: '/production/bao-cao-phan-loai-loi', mo_ta: 'Báo cáo phân loại lỗi theo mã lỗi', truy_van: `tuNgay=${NGAY}, denNgay=${NGAY}` },
   { duong_dan: '/production/ds-release', mo_ta: 'Danh sách release của sản xuất theo ngày in tem', truy_van: `tuNgay=${NGAY}, denNgay=${NGAY} (≤ 62 ngày)` },
   { duong_dan: '/production/monitor', mo_ta: 'Giám sát sản xuất: lệnh đang chạy trên các chuyền' },
@@ -73,7 +74,7 @@ const DANH_MUC_API = [
   // Báo cáo đã thiết kế + KPI
   { duong_dan: '/bao-cao', mo_ta: 'Danh sách báo cáo đã thiết kế trong module Báo cáo' },
   { duong_dan: '/bao-cao/:id', mo_ta: 'Định nghĩa 1 báo cáo đã thiết kế' },
-  { duong_dan: '/kpi-ready', mo_ta: 'KPI READY (5 KPI + bảng theo dõi phần in qua các cột checklist)' },
+  { duong_dan: '/kpi-ready', mo_ta: 'Theo dõi PO (5 KPI + 1 dòng/phần in: vải nhận, mốc READY-release, SL in, KCS, sửa, OQC, giao, finish, done)' },
 ];
 
 const MAU = DANH_MUC_API.map((a) => ({

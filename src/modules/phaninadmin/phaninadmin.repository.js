@@ -1,7 +1,7 @@
 const { query } = require('../../config/db');
 const { mauTim } = require('../../utils/timKiem');
 const { dotStageCase, STAGE_LABEL } = require('../../utils/stage');
-const { dotGdSql } = require('../../utils/luongSanXuat');
+const { dotGdSql, thuTuLenhDotSql } = require('../../utils/luongSanXuat');
 const { chuanHoaDsMa } = require('../../utils/maPhanIn');
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -88,7 +88,7 @@ const NGUON_DOT = `
     SELECT ls.id AS lenh_id, ls.trang_thai AS lenh_tt
       FROM lenh_sx_dot_vai lsd JOIN lenh_san_xuat ls ON ls.id = lsd.lenh_san_xuat_id
      WHERE lsd.dot_vai_ve_id = d.id AND ls.trang_thai <> 'HUY'
-     ORDER BY ls.la_cong_doan_dau, ls.created_date DESC LIMIT 1) l ON true`; // mig 126: gương `utils/stage.js dotSource`
+     ORDER BY ${thuTuLenhDotSql('ls', 'd.phan_in_id')} LIMIT 1) l ON true`; // mig 126: gương `utils/stage.js dotSource`
 
 async function getDotVaiList(phanInId) {
   const sql = `

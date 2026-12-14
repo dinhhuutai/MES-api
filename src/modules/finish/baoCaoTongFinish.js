@@ -28,6 +28,7 @@ const AppError = require('../../utils/AppError');
 const sockets = require('../../sockets');
 const { nhoDoc, xoaNhom } = require('../../utils/cacheDoc');
 const { dotStageCase, STAGE_LABEL } = require('../../utils/stage');
+const { thuTuLenhDotSql } = require('../../utils/luongSanXuat');
 const { ghiChuThieu } = require('../../utils/dieuKienFinish');
 const { laNgay } = require('../../utils/khoangNgay');
 const { docFinish } = require('../quality/finishPhanIn');
@@ -93,7 +94,7 @@ function sqlPhu() {
       FROM lenh JOIN ph ON ph.id = lenh.id JOIN lto ON lto.id = lenh.id WHERE ${CHUA_IN_XONG} GROUP BY 1, 2),
     dl AS MATERIALIZED (SELECT dot.id, dot.phan_in_id, dot.tg_chuyen_ready, dot.created_date, dot.sl, lx.id AS lenh_id, lx.trang_thai AS lenh_tt
       FROM dot LEFT JOIN LATERAL (SELECT ls.id, ls.trang_thai FROM lenh_sx_dot_vai lsd JOIN lenh_san_xuat ls ON ls.id = lsd.lenh_san_xuat_id
-          WHERE lsd.dot_vai_ve_id = dot.id AND ls.trang_thai <> 'HUY' ORDER BY ls.la_cong_doan_dau, ls.created_date DESC LIMIT 1) lx ON true
+          WHERE lsd.dot_vai_ve_id = dot.id AND ls.trang_thai <> 'HUY' ORDER BY ${thuTuLenhDotSql('ls', 'dot.phan_in_id')} LIMIT 1) lx ON true
       WHERE lx.id IS NULL OR lx.trang_thai = 'RELEASE_1'),
     st AS (SELECT s.phan_in_id, s.sl, (${STAGE}) AS stage, COALESCE(lto.to_k, 'C0') AS to_k FROM dl s LEFT JOIN lto ON lto.id = s.lenh_id),
     sg AS (SELECT phan_in_id, to_k,
@@ -313,7 +314,7 @@ async function lichSuDieuPhoi(phanInId, audit = AUDIT_DIEU_PHOI) {
 //   `stage.dotSource`) + các lệnh của đợt (SL release của đợt, chuyền kế hoạch, phiếu MỚI NHẤT: tổ / chuyền thực tế / giờ chạy).
 function sqlDotVai() {
   const lenhCot = (col) => `(SELECT ls.${col} FROM lenh_sx_dot_vai lsd JOIN lenh_san_xuat ls ON ls.id = lsd.lenh_san_xuat_id
-    WHERE lsd.dot_vai_ve_id = d.id AND ls.trang_thai <> 'HUY' ORDER BY ls.la_cong_doan_dau, ls.created_date DESC LIMIT 1)`;
+    WHERE lsd.dot_vai_ve_id = d.id AND ls.trang_thai <> 'HUY' ORDER BY ${thuTuLenhDotSql('ls', 'd.phan_in_id')} LIMIT 1)`;
   return `SELECT s.id, s.ma_dot_vai, s.barcode, s.trang_thai, ld.ma_loai, ld.ten_loai, s.so_luong_vai_ve,
       to_char(s.ngay_vai_ve, 'YYYY-MM-DD') AS ngay_vai_ve, to_char(s.han_giao_hang, 'YYYY-MM-DD') AS han_giao_hang,
       CASE WHEN s.trang_thai IN ('DA_GOP','DA_HUY') OR s.tg_chuyen_ready IS NULL THEN NULL ELSE (${dotStageCase('s')}) END AS stage,

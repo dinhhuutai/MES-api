@@ -240,6 +240,63 @@ function ngayCaKeHoach(tuGio, ngayKeHoach, modeMap, loaiChuyen = null) {
   return n ? ymd(n[1], n[2], n[3]) : '';
 }
 
+// ----- CỬA SỔ CA THẬT + ĐỔI GIỜ LƯU ↔ GIỜ THẬT (13/12/2026 — trang Kế hoạch tự động vẽ ca trên trục giờ thật) -----
+// Mọi mốc giờ là chuỗi GIỜ VN 'YYYY-MM-DDTHH:mm' (không múi giờ) ⇒ so sánh bằng chuỗi được; cộng trừ qua `phutTuGio` /
+//   `gioTuPhut` (Date.UTC ⇒ không phụ thuộc múi giờ máy chủ).
+const _p2 = (n) => String(n).padStart(2, '0');
+function phutTuGio(gio) {
+  const m = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{1,2}))?/.exec(String(gio || '').trim());
+  return m ? Math.round(Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)) / 60000) : null;
+}
+function gioTuPhut(phut) {
+  const t = new Date(Math.round(phut) * 60000);
+  return `${t.getUTCFullYear()}-${_p2(t.getUTCMonth() + 1)}-${_p2(t.getUTCDate())}T${_p2(t.getUTCHours())}:${_p2(t.getUTCMinutes())}`;
+}
+const congNgayIso = (ngay, n) => gioTuPhut(phutTuGio(ngay) + n * 1440).slice(0, 10);
+
+// Khung giờ của từng ca: [mã, phút bắt đầu trong ngày, số phút]. Ca đêm là ca có mã trong `CA_DEM_MA`.
+const KHUNG_CA = {
+  DAI: [['D1', 360, 720], ['D2', 1080, 720]],
+  NGAN: [['C1', 360, 480], ['C2', 840, 480], ['C3', 1320, 480]],
+  HANH_CHINH: [['HC', 450, 540]],
+};
+// Các ca của khoảng NGÀY CA [tuNgay, denNgay] theo Cài đặt ca sản xuất → [{ ngay, ma, bd, kt }] sắp theo giờ thật.
+//   `ngay` = ngày ca (= ngày kế hoạch người dùng ghi); ca đêm 'TRUOC' bắt đầu từ tối hôm trước. Tuần đổi SAU → TRUOC có 2 ca
+//   đêm trùng giờ ⇒ giữ ca của ngày sau.
+function cuaSoCa(modeMap, tuNgay, denNgay, loaiChuyen = null) {
+  const theoBd = new Map();
+  for (let ngay = tuNgay; ngay <= denNgay; ngay = congNgayIso(ngay, 1)) {
+    const ct = loaiCaChiTiet(modeMap, khoaTuanIso(ngay), loaiChuyen);
+    const goc = phutTuGio(ngay);
+    for (const [ma, tu, dai] of KHUNG_CA[ct.loaiCa] || KHUNG_CA.NGAN) {
+      const lui = ct.caDem === 'TRUOC' && CA_DEM_MA.includes(ma) ? 1440 : 0;
+      const bd = goc + tu - lui;
+      theoBd.set(bd, { ngay, ma, bd: gioTuPhut(bd), kt: gioTuPhut(bd + dai) });
+    }
+  }
+  return [...theoBd.values()].sort((a, b) => (a.bd < b.bd ? -1 : 1));
+}
+// GIỜ LƯU của kế hoạch (`tg_bd_kh`) KHÁC giờ thật đúng 1 trường hợp: tuần ca đêm 'TRUOC', phần TỐI của ca đêm (từ 18:00 /
+//   22:00) — người lập ghi "ngày 08, 18:00" cho ca D2 của ngày 08, tức 18:00 ngày 07 thật (xem `ngayCaKeHoach`).
+function laToiCaTruoc(ngayCa, gio, modeMap, loaiChuyen) {
+  const ct = loaiCaChiTiet(modeMap, khoaTuanIso(ngayCa), loaiChuyen);
+  const h = Number(String(gio).slice(0, 2));
+  return ct.caDem === 'TRUOC' && h >= 12 && CA_DEM_MA.includes(maCa(h, Number(String(gio).slice(3, 5)), ct.loaiCa));
+}
+// 'YYYY-MM-DDTHH:mm' đang lưu → giờ thật.
+function gioLuuSangThat(luu, modeMap, loaiChuyen = null) {
+  if (phutTuGio(luu) == null) return null;
+  const g = gioTuPhut(phutTuGio(luu));
+  return laToiCaTruoc(g.slice(0, 10), g.slice(11), modeMap, loaiChuyen) ? gioTuPhut(phutTuGio(g) - 1440) : g;
+}
+// Giờ thật → giờ lưu (phần ngày = `ngay_ke_hoach`).
+function gioThatSangLuu(that, modeMap, loaiChuyen = null) {
+  if (phutTuGio(that) == null) return null;
+  const g = gioTuPhut(phutTuGio(that));
+  const homSau = congNgayIso(g.slice(0, 10), 1);
+  return laToiCaTruoc(homSau, g.slice(11), modeMap, loaiChuyen) ? `${homSau}${g.slice(10)}` : g;
+}
+
 // Ô lọc CA (26/10/2026 — Danh sách tem in · Danh sách release): mã ô → 2 ký tự cuối mã ngày ca.
 const HAU_TO_CA = { HC: 'HC', CA1: 'C1', CA2: 'C2', CA3: 'C3', D1: 'D1', D2: 'D2' };
 
@@ -248,4 +305,5 @@ module.exports = {
   caFromHour, caFromParts, maCa, maNgayCa, ngayTuMaNgayCa, gioBatDauCa, khoaTuanIso, ngayCaKeHoach, caDangChay,
   loaiCaCua, loaiCaChiTiet, caDemCua, CA_DEM, CA_DEM_MA, congNgayYmd, khoaNhomCa, loaiChuyenTinhCa, loaiChuyenTinhCaSql, LOAI_CHUYEN_CA, NHOM_CA_RIENG, NHOM_CA_KHAC, CA_KHAC_MAC_DINH,
   maNgayCaHopLe, NGAY_CA_SAI,
+  phutTuGio, gioTuPhut, congNgayIso, cuaSoCa, gioLuuSangThat, gioThatSangLuu,
 };

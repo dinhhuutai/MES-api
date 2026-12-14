@@ -130,6 +130,14 @@ async function danhLaiCongDoanDauTx(client, lenh, luong, epT, actorId) {
   return { doiLenh, giu: ke.filter((x) => x.viec === 'GIU').map((x) => x.l.ma_lenh_san_xuat), temNha };
 }
 
+// Đổi luồng vào / ra kiếng ủi có In thường (`KIENG_EP_IN`) mà vẫn 2 công đoạn ⇒ tem chưa kiểm ẩn / nhả lại theo luồng mới (luật
+//   `quality/anKcsCongDoan.js`). Gọi SAU `datLuongPhanInTx` + `danhLaiCongDoanDauTx`. Đổi luồng khác không đụng tem (như cũ).
+async function dongBoAnKcsTx(client, phanInId, luongCu, luongMoi, actorId) {
+  const L = require('../../utils/luongSanXuat');
+  if (!L.laHaiCongDoan(luongMoi) || luongCu === luongMoi || (luongCu !== L.LUONG_3CD && luongMoi !== L.LUONG_3CD)) return { an: [], nha: [] };
+  return require('../quality/anKcsCongDoan').dongBoTheoLuongTx(client, phanInId, actorId);
+}
+
 async function datLuongSx(phanInId, { luong, epTruoc, lyDo } = {}, actorId) {
   const L = require('../../utils/luongSanXuat');
   if (!L.MA_LUONG_SX.has(luong)) throw new AppError('Luồng sản xuất không hợp lệ', { status: 422, errorCode: 'LUONG_SAI' });
@@ -167,17 +175,19 @@ async function datLuongSx(phanInId, { luong, epTruoc, lyDo } = {}, actorId) {
     }
     const { doiLenh, giu, temNha } = await danhLaiCongDoanDauTx(client, lenh, luong, epT, actorId);
     await repo.datLuongPhanInTx(client, phanInId, luong, epT, actorId);
+    const dongBo = await dongBoAnKcsTx(client, phanInId, luongCu, luong, actorId);
+    temNha.push(...dongBo.nha);
     await repo.ghiAudit('phan_in', phanInId, 'DOI_LUONG_SX', { luong_sx: luongCu, ep_truoc: !!cu.ep_truoc },
       { luong_sx: luong, ep_truoc: epT, ly_do: ly, so_lenh_doi_cong_doan_dau: doiLenh, lenh_giu: giu,
-        tem_nha_kcs: temNha.map((t) => t.ma_tem) }, actorId, client);
-    return { ma_phan: cu.ma_phan, doiLenh, giu, temNha };
+        tem_nha_kcs: temNha.map((t) => t.ma_tem), tem_an_kcs: dongBo.an.map((t) => t.ma_tem) }, actorId, client);
+    return { ma_phan: cu.ma_phan, doiLenh, giu, temNha, temAn: dongBo.an };
   });
   sockets.emit('workflow:updated', { phanInId, action: 'doi-luong' });
-  if (kq.temNha.length) sockets.emit('production:updated', { phanInId, action: 'nha-tem-cong-doan-dau' });
+  if (kq.temNha.length || kq.temAn.length) sockets.emit('production:updated', { phanInId, action: 'nha-tem-cong-doan-dau' });
   sockets.emit('dashboard:refresh', {});
   return {
     phan_in_id: phanInId, luong_sx: luong, ep_truoc: epT, so_lenh_doi: kq.doiLenh, lenh_da_in_tem_giu: kq.giu,
-    so_tem_nha_kcs: kq.temNha.length,
+    so_tem_nha_kcs: kq.temNha.length, so_tem_an_kcs: kq.temAn.length,
   };
 }
 
@@ -593,15 +603,18 @@ async function themCongDoan(phanInId, body = {}, actorId) {
       ? await repo.doiKeHoachTamGdTx(client, kh.khtDoiGd.map((k) => k.id), L.GD_IN, L.GD_EP) : 0;
     await repo.datLuongPhanInTx(client, phanInId, kh.luongMoi, kh.epT, actorId);
     const d = await danhLaiCongDoanDauTx(client, await repo.lenhTheoCongDoan(phanInId, client), kh.luongMoi, kh.epT, actorId);
+    const dongBo = await dongBoAnKcsTx(client, phanInId, kh.luongCu, kh.luongMoi, actorId);
+    d.temNha.push(...dongBo.nha);
     await repo.ghiAudit('phan_in', phanInId, 'THEM_CONG_DOAN', { luong_sx: kh.luongCu, ep_truoc: !!cu.ep_truoc }, {
       them: kh.them, luong_sx: kh.luongMoi, ep_truoc: kh.epT, dich, ly_do: ly,
       lenh_doi_gd: lenhDoi.map((l) => l.id), lenh_doi_gd_ma: lenhDoi.map((l) => l.ma_lenh_san_xuat), kht_doi_gd: khtDoi,
       so_lenh_doi_cong_doan_dau: d.doiLenh, lenh_giu: d.giu, tem_nha_kcs: d.temNha.map((t) => t.ma_tem),
+      tem_an_kcs: dongBo.an.map((t) => t.ma_tem),
     }, actorId, client);
-    return { lenhDoi, khtDoi, ...d };
+    return { lenhDoi, khtDoi, ...d, temAn: dongBo.an };
   });
   sockets.emit('workflow:updated', { phanInId, action: 'them-cong-doan' });
-  if (tx.temNha.length) sockets.emit('production:updated', { phanInId, action: 'nha-tem-cong-doan-dau' });
+  if (tx.temNha.length || tx.temAn.length) sockets.emit('production:updated', { phanInId, action: 'nha-tem-cong-doan-dau' });
 
   // 2) Phương án in của công đoạn In (Logo + In).
   let hsktKq = null;
