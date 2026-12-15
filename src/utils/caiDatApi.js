@@ -125,8 +125,8 @@ const DANH_MUC_API = [
   {
     ma: 'ERP_LAY_DINH_MUC_HSKT',
     ten: 'Lấy thông số in của HSKT',
-    mo_ta: 'Đọc từ ERP (proc Mes_Spr_HSKT) theo mã HSKT: được chạy máy nào (pasbotext), mấy vòng tháo (vaipas), mấy tấm vải trên 1 mâm '
-      + '(vaipastext) ⇒ trang Kế hoạch tự động tính định mức. Mỗi HSKT chỉ hỏi 1 lần rồi lưu lại; chạy ngầm, chỉ ĐỌC, không ghi gì sang ERP.',
+    mo_ta: 'Đọc từ ERP (proc Mes_Spr_HSKT) theo mã HSKT: được chạy máy nào (pasbotext), mấy vòng tháo (vaipas, 0 ⇒ bỏ qua), số tấm trên 1 khuôn '
+      + '(vaipastext, dạng a/b lấy số sau dấu /) ⇒ trang Kế hoạch tự động tính định mức. Mỗi HSKT chỉ hỏi 1 lần rồi lưu lại; chạy ngầm, chỉ ĐỌC, không ghi gì sang ERP.',
     canh_bao: 'Chỉ BẬT khi bên ERP đã có router /hskt-dinh-muc. Chưa bật thì định mức lấy từ kế hoạch cũ hoặc nhập tay trên trang.',
     macDinh: () => env.erp.layDinhMucHsktEnabled,
     url: () => env.erp.layDinhMucHsktUrl,

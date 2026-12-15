@@ -47,12 +47,18 @@ function dinhMucTheoFile(may, dm) {
 const DINH_MUC_THEO_FILE_SQL = (may, dm) => `CASE ${Object.entries(GO_SAI)
   .map(([ma, g]) => `WHEN ${may} = '${ma}' AND mod(${dm}::numeric, ${g.sai}) = 0 THEN ${dm}::numeric / ${g.sai} * ${g.dung}`).join(' ')} ELSE ${dm}::numeric END`;
 
-// Các dòng proc `Mes_Spr_HSKT` trả về cho 1 HSKT → [{ may: ['M2', …], vong, vai }]. Không phải in máy (`lainmay` 0) hoặc
-//   thiếu số ⇒ bỏ dòng đó.
+// `vaipastext` → số tấm trên 1 khuôn: dạng 'a/b' lấy số SAU dấu '/' ('5/5' → 5 · '3/3' → 3); không có '/' lấy nguyên số ('12').
+function tamTrenKhuon(text) {
+  const s = String(text == null ? '' : text).trim();
+  return soDuong(s.includes('/') ? s.slice(s.lastIndexOf('/') + 1).trim() : s);
+}
+
+// Các dòng proc `Mes_Spr_HSKT` trả về cho 1 HSKT → [{ may: ['M2', …], vong, vai }]. Vòng tháo = `vaipas` · vải = tấm/khuôn
+//   (`tamTrenKhuon`). Không phải in máy (`lainmay` 0), `vaipas` = 0 hoặc thiếu số ⇒ bỏ dòng đó (rơi về định mức lệnh cũ / nhập tay).
 function dongTuErp(rows) {
   const lay = (r, ten) => { const k = Object.keys(r || {}).find((x) => x.toLowerCase() === ten); return k ? r[k] : null; };
   return (Array.isArray(rows) ? rows : []).map((r) => ({
-    may: tachMay(lay(r, 'pasbotext')), vong: soDuong(lay(r, 'vaipas')), vai: soDuong(lay(r, 'vaipastext')),
+    may: tachMay(lay(r, 'pasbotext')), vong: soDuong(lay(r, 'vaipas')), vai: tamTrenKhuon(lay(r, 'vaipastext')),
     lainmay: lay(r, 'lainmay'),
   })).filter((d) => d.may.length && d.vong && d.vai && !(d.lainmay != null && Number(d.lainmay) === 0))
     .map(({ may, vong, vai }) => ({ may, vong, vai }));
@@ -79,4 +85,4 @@ function dinhMucTheoMay(dong, may, nguon) {
 const khoaPhim = (maPhan) => String(maPhan || '').replace(/-C\d+$/i, '');
 const HAU_TO_MAU_SQL = (cot) => `regexp_replace(${cot}, '-C[0-9]+$', '', 'i')`; // gương SQL của `khoaPhim`
 
-module.exports = { PHUT_VONG, NHOM_MAY, nhomCuaMay, tachMay, tinhSpGio, dinhMucTheoFile, DINH_MUC_THEO_FILE_SQL, dongTuErp, thongSoHopLe, dinhMucTheoMay, khoaPhim, HAU_TO_MAU_SQL };
+module.exports = { PHUT_VONG, NHOM_MAY, nhomCuaMay, tachMay, tamTrenKhuon, tinhSpGio, dinhMucTheoFile, DINH_MUC_THEO_FILE_SQL, dongTuErp, thongSoHopLe, dinhMucTheoMay, khoaPhim, HAU_TO_MAU_SQL };

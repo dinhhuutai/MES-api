@@ -3085,18 +3085,21 @@ const KT_LUC_TAO = (bd) => `(CASE
       THEN (((${bd} ${VN_TZ})::date + 1 + $7::time) ${VN_TZ})
     ELSE (((${bd} ${VN_TZ})::date + $7::time) ${VN_TZ}) END)`;
 
-async function startNgung({ phieuId, lenhId, chuyenId, lyDo, lyDoId, gioBd, gioKt }, actorId) {
+// ⚠ `tsBd` / `tsKt` (Date, service ghép từ NGÀY + GIỜ nhập tay) = mốc TUYỆT ĐỐI, thắng luật đoán ngày ở trên
+//   (`$8` / `$9`). Service đã chặn kết thúc ≤ bắt đầu. Bản FE cũ không gửi ngày ⇒ 2 tham số NULL ⇒ y như cũ.
+async function startNgung({ phieuId, lenhId, chuyenId, lyDo, lyDoId, gioBd, gioKt, tsBd = null, tsKt = null }, actorId) {
   const coCot = lyDoId ? await coCotLyDoNgung() : false;
   const cot = coCot ? ', ly_do_id' : '';
-  const gt = coCot ? ', $8' : '';
-  const kt = KT_LUC_TAO(BD_TU_GIO);
+  const gt = coCot ? ', $10' : '';
+  const bd = `COALESCE($8::timestamptz, ${BD_TU_GIO})`;
+  const kt = `COALESCE($9::timestamptz, ${KT_LUC_TAO(bd)})`;
   const sql = `INSERT INTO ngung_chuyen (phieu_san_xuat_id, lenh_san_xuat_id, chuyen_id, ly_do, tg_bd_ngung, tg_kt_ngung, so_phut, trang_thai, created_by${cot})
-     VALUES ($1,$2,$3,$4,${BD_TU_GIO},${kt},
-       CASE WHEN $7::text IS NULL THEN NULL
-            ELSE GREATEST(0, ROUND(EXTRACT(EPOCH FROM (${kt} - ${BD_TU_GIO})) / 60.0))::int END,
-       CASE WHEN $7::text IS NULL THEN 'DANG_NGUNG' ELSE 'DA_HOAT_DONG_LAI' END,
+     VALUES ($1,$2,$3,$4,${bd},${kt},
+       CASE WHEN $7::text IS NULL AND $9::timestamptz IS NULL THEN NULL
+            ELSE GREATEST(0, ROUND(EXTRACT(EPOCH FROM (${kt} - ${bd})) / 60.0))::int END,
+       CASE WHEN $7::text IS NULL AND $9::timestamptz IS NULL THEN 'DANG_NGUNG' ELSE 'DA_HOAT_DONG_LAI' END,
        $5${gt}) RETURNING id`;
-  const params = [phieuId, lenhId || null, chuyenId || null, lyDo || null, actorId, gioBd || null, gioKt || null];
+  const params = [phieuId, lenhId || null, chuyenId || null, lyDo || null, actorId, gioBd || null, gioKt || null, tsBd || null, tsKt || null];
   if (coCot) params.push(lyDoId);
   const { rows } = await query(sql.replace(/\s+/g, ' '), params);
   return rows[0].id;
@@ -3110,13 +3113,15 @@ const KT_TU_GIO = `(CASE
       THEN (((tg_bd_ngung ${VN_TZ})::date + 1 + $3::time) ${VN_TZ})
     ELSE (((tg_bd_ngung ${VN_TZ})::date + $3::time) ${VN_TZ}) END)`;
 
-async function resumeNgung(ngungId, actorId, gioKt = null) {
+// `tsKt` (Date từ NGÀY + GIỜ nhập tay) = mốc tuyệt đối, thắng luật đoán ngày `KT_TU_GIO`.
+async function resumeNgung(ngungId, actorId, gioKt = null, tsKt = null) {
+  const kt = `COALESCE($4::timestamptz, ${KT_TU_GIO})`;
   const sql = `UPDATE ngung_chuyen
-     SET tg_kt_ngung = ${KT_TU_GIO},
-         so_phut = GREATEST(0, ROUND(EXTRACT(EPOCH FROM (${KT_TU_GIO} - tg_bd_ngung)) / 60.0))::int,
+     SET tg_kt_ngung = ${kt},
+         so_phut = GREATEST(0, ROUND(EXTRACT(EPOCH FROM (${kt} - tg_bd_ngung)) / 60.0))::int,
          trang_thai = 'DA_HOAT_DONG_LAI', updated_by = $2, updated_date = CURRENT_TIMESTAMP
      WHERE id = $1 AND trang_thai = 'DANG_NGUNG'`;
-  const { rowCount } = await query(sql.replace(/\s+/g, ' '), [ngungId, actorId, gioKt || null]);
+  const { rowCount } = await query(sql.replace(/\s+/g, ' '), [ngungId, actorId, gioKt || null, tsKt || null]);
   return rowCount > 0;
 }
 

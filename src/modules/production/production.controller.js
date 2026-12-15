@@ -167,7 +167,8 @@ const savePhanCong = asyncHandler(async (req, res) =>
 
 const stopLine = asyncHandler(async (req, res) =>
   ok(res, await service.stopLine(req.params.phieuId, req.body.lyDo, req.user.id, req.body.gioBd || null,
-    req.body.lyDoId || null, req.body.gioKt || null), 'Đã ngừng chuyền'));
+    req.body.lyDoId || null, req.body.gioKt || null,
+    { ngayBd: req.body.ngayBd || null, ngayKt: req.body.ngayKt || null }), 'Đã ngừng chuyền'));
 
 // ─── Danh mục lý do ngừng chuyền (mig 076) ───────────────────────────────────
 // Hủy 1 lần ngừng chuyền (05/11/2026) — sidebar Sản xuất + tab Hủy lệnh xác nhận.
@@ -219,7 +220,7 @@ const luuLyDoBoSungDotVai = asyncHandler(async (req, res) =>
   ok(res, await service.luuLyDoBoSungDotVai(req.params.dotVaiId, req.body, req.user.id), 'Đã lưu lý do bổ sung'));
 
 const resumeLine = asyncHandler(async (req, res) =>
-  ok(res, await service.resumeLine(req.params.phieuId, req.user.id, req.body?.gioKt || null), 'Chuyền hoạt động lại'));
+  ok(res, await service.resumeLine(req.params.phieuId, req.user.id, req.body?.gioKt || null, req.body?.ngayKt || null), 'Chuyền hoạt động lại'));
 
 const monitor = asyncHandler(async (req, res) => ok(res, await nhoDoc('production.monitor', '', () => service.monitor())));
 
