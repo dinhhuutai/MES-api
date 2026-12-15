@@ -44,6 +44,7 @@ router.get('/huy/cancelable', rbac('DELIVERY_VIEW', 'DELIVERY_MANAGE'), c.cancel
 
 // Đơn hàng của các tem đang chọn (modal In phiếu giao chọn 1 đơn hiển thị) — route tĩnh, đặt TRƯỚC `/:id`.
 router.post('/don-hang-cua-tem', rbac('DELIVERY_MANAGE'), c.donHangCuaTem);
+router.post('/xem-truoc-phieu', rbac('DELIVERY_MANAGE'), c.xemTruocPhieu);
 
 // Người đã lập phiếu (ô lọc "Người lập" tab Phiếu giao) — route tĩnh, đặt TRƯỚC `/:id`.
 router.get('/nguoi-lap', rbac('DELIVERY_VIEW', 'DELIVERY_MANAGE'), c.nguoiLapPhieu);

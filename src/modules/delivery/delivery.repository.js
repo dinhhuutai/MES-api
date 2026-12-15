@@ -269,7 +269,7 @@ async function traCuuTemTich(code) {
 //   modal lập phiếu cho người dùng CHỌN 1 đơn hiển thị khi phiếu gom tem nhiều đơn (`delivery.service.createGiaoHang`).
 async function donHangCuaTems(temIds) {
   const { rows } = await query(
-    `SELECT dh.id, dh.ma_don_hang, kh.ten_khach_hang, count(DISTINCT t.id)::int AS so_tem
+    `SELECT dh.id, dh.ma_don_hang, dh.khach_hang_id, kh.ten_khach_hang, count(DISTINCT t.id)::int AS so_tem, array_agg(DISTINCT t.id) AS tem_ids
      FROM tem t
      JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id
      JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
@@ -280,7 +280,7 @@ async function donHangCuaTems(temIds) {
      JOIN don_hang dh ON dh.id = mh.don_hang_id
      LEFT JOIN khach_hang kh ON kh.id = dh.khach_hang_id
      WHERE t.id = ANY($1::uuid[])
-     GROUP BY dh.id, dh.ma_don_hang, kh.ten_khach_hang
+     GROUP BY dh.id, dh.ma_don_hang, dh.khach_hang_id, kh.ten_khach_hang
      ORDER BY so_tem DESC, dh.ma_don_hang`.replace(/\s+/g, ' '),
     [temIds]
   );
@@ -433,19 +433,34 @@ async function cotPhieuThem() {
   return _cotThem;
 }
 
-async function getGiaoHang(giaoHangId) {
-  // ⚠ Cột thiếu ⇒ trả NULL có ĐÚNG TÊN thay vì bỏ hẳn: bộ render phiếu chỉ cần khóa tồn tại, ô in ra
-  //   để trống. Bỏ hẳn cột thì `renderMauPhieu` không tìm thấy khóa và người dùng tưởng mẫu hỏng.
+// Cột khách · đơn của ĐẦU phiếu (alias `dh` / `kh`) — chung cho phiếu đã lưu và bản xem trước lúc lập.
+// ⚠ Cột thiếu ⇒ trả NULL có ĐÚNG TÊN thay vì bỏ hẳn: bộ render phiếu chỉ cần khóa tồn tại, ô in ra
+//   để trống. Bỏ hẳn cột thì `renderMauPhieu` không tìm thấy khóa và người dùng tưởng mẫu hỏng.
+async function cotDauPhieu() {
   const c = await cotPhieuThem();
-  const colGht = c.giaoHangTai ? 'gh.giao_hang_tai' : "NULL::text AS giao_hang_tai";
   const colDc = c.diaChi ? 'kh.dia_chi, kh.dia_chi_giao'
     : "NULL::text AS dia_chi, NULL::text AS dia_chi_giao";
   const colBp = c.boPhanBh ? 'dh.bo_phan_bh' : "NULL::text AS bo_phan_bh";
   const colTen = c.tenDayDu ? 'kh.ten_day_du AS ten_day_du_khach' : "NULL::text AS ten_day_du_khach";
+  return `${colDc}, ${colBp}, ${colTen}, dh.ma_don_hang, kh.ten_khach_hang`;
+}
+
+// Đầu phiếu theo 1 đơn — bản XEM TRƯỚC lúc lập phiếu (chưa có dòng `giao_hang`). Không có đơn ⇒ mọi ô rỗng.
+async function dauPhieuTheoDon(donHangId) {
+  const cot = await cotDauPhieu();
+  const { rows } = await query(
+    `SELECT ${cot} FROM (SELECT $1::uuid AS id) x LEFT JOIN don_hang dh ON dh.id = x.id LEFT JOIN khach_hang kh ON kh.id = dh.khach_hang_id`,
+    [donHangId || null]
+  );
+  return rows[0] || {};
+}
+
+async function getGiaoHang(giaoHangId) {
+  const c = await cotPhieuThem();
+  const colGht = c.giaoHangTai ? 'gh.giao_hang_tai' : "NULL::text AS giao_hang_tai";
   const { rows } = await query(
     `SELECT gh.id, gh.ma_phieu_giao, gh.ngay_giao, gh.trang_thai, gh.ghi_chu, gh.created_date,
-            ${colGht}, ${colDc}, ${colBp}, ${colTen},
-            dh.ma_don_hang, kh.ten_khach_hang,
+            ${colGht}, ${await cotDauPhieu()},
             (SELECT count(*) FROM giao_hang_tem gt WHERE gt.giao_hang_id = gh.id)::int AS so_tem,
             (SELECT COALESCE(SUM(gt.so_luong_giao),0)::int FROM giao_hang_tem gt WHERE gt.giao_hang_id = gh.id) AS tong_sl
      FROM giao_hang gh
@@ -720,12 +735,14 @@ async function insertGiaoHangTaiAudit(giaoHangId, gh, moi, actorId) {
 //   `phan_list` gộp MỌI code phần của lệnh (lệnh gom set có nhiều), còn mã hàng/màu/kích lấy dòng
 //   ĐẠI DIỆN như `listTemSanSang`. Kiểu in GỘP nhóm theo chính `phan_list` nên vẫn nhất quán.
 // ⚠ KHÔNG đặt comment `--` trong chuỗi SQL: nó bị `.replace(/\s+/g,' ')` gộp 1 dòng (§9).
-async function getGiaoHangTems(giaoHangId) {
+// Dòng phiếu: `nguonDong` = bảng/tập con có cột `id, tem_id, so_luong_giao, nguon, ghi_chu` (+ `klg` khi `coKlg`),
+//   alias `gt`. Chung cho phiếu đã lưu (`giao_hang_tem`) và bản xem trước lúc lập (`unnest` các tem đang chọn).
+async function sqlDongPhieu(nguonDong, coKlg, where) {
   // Tên đầy đủ công ty (mig 101) ở MỨC DÒNG — phiếu có thể gom nhiều đơn/khách.
   const c = await cotPhieuThem();
   const colTen = c.tenDayDu ? 'kh.ten_day_du' : 'NULL::text';
-  const colKlg = (await coCotKlg()) ? 'gt.klg' : 'NULL::numeric AS klg';
-  const sql =
+  const colKlg = coKlg ? 'gt.klg' : 'NULL::numeric AS klg';
+  return (
     // ⚠ `gt.ghi_chu` + SL OQC đạt phục vụ 2 cột tùy chọn của mẫu phiếu (xem `TRUONG_DONG_PHIEU`).
     //   Trả CẢ `sl_oqc_dat_sua` để FE lấy đúng số theo NGUỒN của dòng: nguồn SỬA thì SL đạt là
     //   `sl_oqc_dat_sua`, nguồn KCS là phần còn lại — lấy nhầm là in ra số lớn hơn thực tế.
@@ -738,7 +755,7 @@ async function getGiaoHangTems(giaoHangId) {
                JOIN phan_in pin ON pin.id = dv.phan_in_id WHERE lsd.lenh_san_xuat_id = ls.id) AS phan_list,
             info.ma_hang, info.mau_vai, info.kich_vai, info.kich_phim,
             info.ten_khach_hang, info.ma_don_hang, info.ten_day_du_khach
-     FROM giao_hang_tem gt
+     FROM ${nguonDong} gt
      JOIN tem t ON t.id = gt.tem_id
      LEFT JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id
      LEFT JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
@@ -750,9 +767,26 @@ async function getGiaoHangTems(giaoHangId) {
        JOIN don_hang dh ON dh.id = mh.don_hang_id JOIN khach_hang kh ON kh.id = dh.khach_hang_id
        WHERE lsd.lenh_san_xuat_id = ls.id ORDER BY pin.ma_phan, dv.ma_dot_vai LIMIT 1
      ) info ON true
-     WHERE gt.giao_hang_id = $1
-     ORDER BY t.ma_tem`;
-  const { rows } = await query(sql.replace(/\s+/g, ' '), [giaoHangId]);
+     ${where}
+     ORDER BY t.ma_tem`).replace(/\s+/g, ' ');
+}
+
+async function getGiaoHangTems(giaoHangId) {
+  const sql = await sqlDongPhieu('giao_hang_tem', await coCotKlg(), 'WHERE gt.giao_hang_id = $1');
+  const { rows } = await query(sql, [giaoHangId]);
+  return rows;
+}
+
+// Dòng phiếu XEM TRƯỚC từ các tem đang chọn — `items` = [{ temId, nguon, soLuong, klg }], chưa ghi gì.
+//   `id` = `<tem_id>-<nguon>` (đúng khóa dòng chọn ở FE ⇒ FE ghép KLG đang gõ vào đúng dòng).
+async function dongXemTruoc(items) {
+  if (!items.length) return [];
+  const nguonDong = `(SELECT u.tem_id::text || '-' || u.nguon AS id, u.tem_id, u.so_luong_giao, u.nguon, NULL::text AS ghi_chu, u.klg
+    FROM unnest($1::uuid[], $2::text[], $3::int[], $4::numeric[]) AS u(tem_id, nguon, so_luong_giao, klg))`;
+  const sql = await sqlDongPhieu(nguonDong, true, '');
+  const { rows } = await query(sql, [
+    items.map((x) => x.temId), items.map((x) => x.nguon), items.map((x) => x.soLuong), items.map((x) => x.klg ?? null),
+  ]);
   return rows;
 }
 
@@ -821,7 +855,7 @@ async function applyGiaoLedger(client, giaoHangId, actorId) {
 
 module.exports = {
   listTemSanSang, listTemChoTich, listTonKcs, donHangCuaTems, nguoiLapPhieu, nextMaPhieuGiao, maPhieuGiaoDaDung, doiMaPhieuGiao, createGiaoHang, addTem,
-  getGiaoHang, listGiaoHang, getGiaoHangTems, markGiaoDone, applyGiaoLedger, insertGiaoAudit, khoaTemTx, khoaPhieuGiaoTx,
+  getGiaoHang, listGiaoHang, getGiaoHangTems, dauPhieuTheoDon, dongXemTruoc, markGiaoDone, applyGiaoLedger, insertGiaoAudit, khoaTemTx, khoaPhieuGiaoTx,
   coCotTichGiao, coCotGiaoHangTai, cotPhieuThem, setGiaoHangTai,
   tichTem, boTichTem, temDaVaoPhieu, traCuuTemTich, ghiAuditTich,
   historyGiaoByDate, doneGiaoByDate,
