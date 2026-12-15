@@ -26,7 +26,11 @@ const cancelable = asyncHandler(async (req, res) =>
 const huy = asyncHandler(async (req, res) => ok(res,
   await service.huyPhieuGiao(req.params.id, req.body && req.body.lyDo, req.user.id),
   'Đã hủy phiếu giao — tem quay lại danh sách tem giao'));
+const boTem = asyncHandler(async (req, res) => ok(res,
+  await service.boTemKhoiPhieu(req.params.id, req.params.dongId, req.body && req.body.lyDo, req.user.id),
+  'Đã bỏ tem khỏi phiếu giao'));
 const detail = asyncHandler(async (req, res) => ok(res, await service.getDetail(req.params.id)));
+const donHangCuaTem = asyncHandler(async (req, res) => ok(res, await service.donHangCuaTem(req.body && req.body.temIds)));
 const create = asyncHandler(async (req, res) =>
   created(res, await service.createGiaoHang(req.body, req.user.id), 'Đã tạo phiếu giao'));
 const confirm = asyncHandler(async (req, res) =>
@@ -96,7 +100,7 @@ const lichSuDieuPhoiDone = asyncHandler(async (req, res) => ok(res,
 
 module.exports = {
   temSanSang, tonKcs, list, detail, create, confirm, temChoTich, tich, boTich, traCuuTich,
-  history, done, cancelable, huy, guiLaiErp, datGiaoHangTai, datKlg,
+  history, done, cancelable, huy, boTem, guiLaiErp, datGiaoHangTai, datKlg, donHangCuaTem,
   dsDoneDelivery, xacNhanDone, huyXacNhanDone,
   kyNhanDone, huyKyNhanDone, traCuuKyNhanDone, luuDieuPhoiDone, lichSuDieuPhoiDone,
 };

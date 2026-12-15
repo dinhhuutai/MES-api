@@ -42,6 +42,9 @@ router.get('/done-delivery/:phanInId/dieu-phoi', rbac('DELIVERY_VIEW', 'DELIVERY
 // Danh sách phiếu hủy được — trang *Hệ thống → Hủy lệnh xác nhận* (tab "Hủy phiếu giao").
 router.get('/huy/cancelable', rbac('DELIVERY_VIEW', 'DELIVERY_MANAGE'), c.cancelable);
 
+// Đơn hàng của các tem đang chọn (modal In phiếu giao chọn 1 đơn hiển thị) — route tĩnh, đặt TRƯỚC `/:id`.
+router.post('/don-hang-cua-tem', rbac('DELIVERY_MANAGE'), c.donHangCuaTem);
+
 router.get('/', rbac('DELIVERY_VIEW', 'DELIVERY_MANAGE'), c.list);
 router.get('/:id', rbac('DELIVERY_VIEW', 'DELIVERY_MANAGE'), c.detail);
 router.post('/', rbac('DELIVERY_MANAGE'), c.create);
@@ -52,5 +55,7 @@ router.patch('/:id/giao-hang-tai', rbac('DELIVERY_MANAGE'), c.datGiaoHangTai);
 router.patch('/:id/klg', rbac('DELIVERY_MANAGE'), c.datKlg);
 // Hủy phiếu giao = ĐẢO sổ cái đã giao ⇒ đòi quyền quản lý giao hàng, lý do bắt buộc (kiểm ở service).
 router.post('/:id/huy', rbac('DELIVERY_MANAGE'), c.huy);
+// Bỏ 1 tem (1 dòng `giao_hang_tem`) khỏi phiếu — mig 143; gửi lại phiếu sang ERP với tem còn lại.
+router.post('/:id/tem/:dongId/bo', rbac('DELIVERY_MANAGE'), c.boTem);
 
 module.exports = router;

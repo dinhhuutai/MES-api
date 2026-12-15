@@ -113,6 +113,13 @@ async function traCuuTemTich(code) {
   return { ...g, ly_do: 'CON_CHO_TICH', mo_ta: `Tem ${t.ma_tem} vẫn đang chờ tích — dữ liệu trên máy đang cũ, đóng/mở lại danh sách` };
 }
 
+// Các đơn hàng của tem đang chọn — modal "In phiếu giao" hỏi chọn 1 đơn hiển thị khi ≥ 2 đơn (15/12/2026).
+async function donHangCuaTem(temIds) {
+  const ids = [...new Set((Array.isArray(temIds) ? temIds : []).map(String))].filter((x) => /^[0-9a-f-]{36}$/i.test(x));
+  if (!ids.length) return [];
+  return repo.donHangCuaTems(ids);
+}
+
 async function getDetail(giaoHangId) {
   const gh = await repo.getGiaoHang(giaoHangId);
   if (!gh) throw new AppError('Phiếu giao không tồn tại', { status: 404, errorCode: 'NOT_FOUND' });
@@ -130,15 +137,21 @@ async function getDetail(giaoHangId) {
 // ⚠ `giaoHangTai` = ô người lập gõ lúc IN (gợi ý sẵn từ `khach_hang.dia_chi_giao`, sửa được). Lưu vào
 //   CHÍNH phiếu (mig 099) chứ không suy ngược từ khách hàng: khách đổi địa chỉ thì phiếu CŨ phải giữ
 //   nguyên địa điểm đã giao. Thiếu migration ⇒ repository tự bỏ qua, không chặn việc lập phiếu.
-async function createGiaoHang({ items, temIds, ngayGiao, ghiChu, giaoHangTai, xacNhan }, actorId) {
+// ⚠ `donHangId` (15/12/2026): phiếu gom tem NHIỀU đơn hàng ⇒ người lập CHỌN 1 đơn để phiếu hiển thị (khách · đơn ở danh
+//   sách / lịch sử / phiếu in). Phải là 1 trong các đơn của chính các tem, sai ⇒ 422 (kiểm TRƯỚC khi xin số ERP). Không
+//   chọn mà tem chỉ thuộc 1 đơn ⇒ đơn đó; nhiều đơn mà không chọn (FE cũ) ⇒ để trống như trước.
+async function createGiaoHang({ items, temIds, ngayGiao, ghiChu, giaoHangTai, xacNhan, donHangId: donChon }, actorId) {
   const list = Array.isArray(items) && items.length
     ? items.map((it) => ({ temId: it.temId, nguon: it.nguon === 'SUA' ? 'SUA' : 'KCS', soLuong: it.soLuong != null ? Number(it.soLuong) : null,
       klg: it.klg }))
     : (Array.isArray(temIds) ? temIds.map((t) => ({ temId: t, nguon: 'KCS', soLuong: null })) : []);
   if (list.length === 0) throw new AppError('Chọn ít nhất một tem để giao', { status: 422, errorCode: 'NO_TEM' });
   const temIdList = [...new Set(list.map((x) => x.temId))];
-  const donIds = await repo.donHangIdsForTems(temIdList);
-  const donHangId = donIds.length === 1 ? donIds[0] : null;
+  const donIds = (await repo.donHangCuaTems(temIdList)).map((d) => String(d.id));
+  if (donChon && !donIds.includes(String(donChon))) {
+    throw new AppError('Đơn hàng chọn để hiển thị không thuộc các tem của phiếu — đóng modal rồi mở lại', { status: 422, errorCode: 'DON_KHONG_THUOC_TEM' });
+  }
+  const donHangId = donChon ? String(donChon) : donIds.length === 1 ? donIds[0] : null;
   const maPhieu = await layMaPhieuGiao(actorId);
 
   // ⚠ 21/10/2026 — 2 người in phiếu cho CÙNG tem cùng lúc: bản cũ tạo phiếu ở transaction này rồi mới chốt giao ở
@@ -270,6 +283,68 @@ async function huyPhieuGiao(giaoHangId, lyDo, actorId) {
 }
 
 const listPhieuGiaoCancelable = (q = {}) => repo.listPhieuGiaoCancelable({ search: q.search || '' });
+
+// ─── BỎ 1 TEM KHỎI PHIẾU GIAO (15/12/2026) ────────────────────────────────────────────────────
+// Tích nhầm 1 tem vào phiếu ⇒ bỏ riêng tem đó, KHÔNG hủy cả phiếu: phiếu `DA_GIAO` trừ ngược sổ cái của dòng
+//   (tem về lại Danh sách tem giao, vẫn giữ tích GN — muốn bỏ tích thì Hủy tích ở modal Tích tem), xóa dòng,
+//   rồi GỬI LẠI PHIẾU SANG ERP với tem còn lại (cùng số phiếu + IDMES lượt gửi thành công gần nhất — luật
+//   "gửi lại = dữ liệu MES hiện tại", §11). Lý do bắt buộc; vết ở audit `BO_TEM_PHIEU_GIAO`.
+// ⚠ Phiếu chỉ còn 1 tem ⇒ bỏ tem = HỦY CẢ PHIẾU (`huyPhieuGiao`, báo ERP hủy) — phiếu 0 tem không gửi ERP được.
+// ⚠ ERP gọi SAU commit và KHÔNG làm hỏng việc bỏ tem: lỗi thì trả `erp.ok=false` để FE báo, bấm "Gửi lại ERP" sau.
+async function boTemKhoiPhieu(giaoHangId, dongId, lyDo, actorId) {
+  const ly = String(lyDo || '').trim();
+  if (!ly) throw new AppError('Phải nhập lý do bỏ tem khỏi phiếu', { status: 422, errorCode: 'NO_LY_DO' });
+  const gh = await repo.getGiaoHang(giaoHangId);
+  if (!gh) throw new AppError('Phiếu giao không tồn tại', { status: 404, errorCode: 'NOT_FOUND' });
+  if (gh.trang_thai === 'HUY') throw new AppError('Phiếu đã bị hủy', { status: 409, errorCode: 'DA_HUY' });
+
+  if (Number(gh.so_tem) <= 1) {
+    const kq = await huyPhieuGiao(giaoHangId, `Bỏ tem cuối: ${ly}`, actorId);
+    return { ...kq, huy_ca_phieu: true };
+  }
+  if (!(await repo.coQuyenXoaDongPhieu())) {
+    throw new AppError('Chưa cấp quyền xóa dòng phiếu giao (chạy migration 143) — chưa bỏ được tem',
+      { status: 409, errorCode: 'THIEU_MIGRATION' });
+  }
+
+  const dong = await withTransaction(async (client) => {
+    const k = await repo.khoaPhieuGiaoTx(client, giaoHangId);
+    if (!k || k.trang_thai !== gh.trang_thai) {
+      throw new AppError('Phiếu vừa được người khác xử lý — tải lại', { status: 409, errorCode: 'DA_DOI' });
+    }
+    if (k.dong.length <= 1) {
+      throw new AppError('Phiếu chỉ còn 1 tem — tải lại rồi bỏ (sẽ hủy cả phiếu)', { status: 409, errorCode: 'DA_DOI' });
+    }
+    const d = await repo.docDongPhieuTx(client, giaoHangId, dongId);
+    if (!d) throw new AppError('Tem không còn trong phiếu — tải lại', { status: 404, errorCode: 'NOT_FOUND' });
+    if (gh.trang_thai === 'DA_GIAO') {
+      const sl = Number(d.so_luong_giao) || 0;
+      if ((Number(d.sl_da_giao) || 0) < sl || (d.nguon === 'SUA' && (Number(d.sl_da_giao_sua) || 0) < sl)) {
+        throw new AppError(`Không bỏ được: sổ cái tem ${d.ma_tem} đã thay đổi (đã giao ${Number(d.sl_da_giao) || 0} < ${sl} của phiếu)`,
+          { status: 409, errorCode: 'SO_CAI_LECH' });
+      }
+      await repo.truSoGiaoDong(client, d, actorId);
+    }
+    await repo.xoaDongPhieuTx(client, d.id);
+    return d;
+  });
+
+  try { await repo.insertBoTemAudit(giaoHangId, gh, dong, ly, actorId); } catch (e) { /* best-effort */ }
+  sockets.emit('delivery:updated', { giaoHangId, stage: 'BO_TEM' });
+  sockets.emit('dashboard:refresh', {});
+
+  let erpKq = null;
+  if (gh.trang_thai === 'DA_GIAO') {
+    try {
+      const ds = await erpHuy.idMesDaGui('PHIEU_GIAO', giaoHangId);
+      const kq = await guiLaiErp(giaoHangId, actorId, ds.length ? ds[ds.length - 1] : null);
+      erpKq = { ok: true, ma_phieu_giao: kq.ma_phieu_giao };
+    } catch (e) {
+      erpKq = { ok: false, loi: e.message };
+    }
+  }
+  return { ...(await getDetail(giaoHangId)), bo_tem: dong.ma_tem, erp: erpKq };
+}
 
 async function confirmGiao(giaoHangId, actorId) {
   // Mọi kiểm tra nằm TRONG transaction (`chotGiaoTx`) — kiểm ngoài transaction thì 2 lượt bấm cùng lúc cùng lọt.
@@ -452,7 +527,7 @@ function ngayErp(v) {
 module.exports = {
   listTemSanSang, listTonKcs, getDetail, createGiaoHang, listGiaoHang, confirmGiao,
   listTemChoTich, tichTem, boTichTem, traCuuTemTich,
-  historyGiao, doneGiao, huyPhieuGiao, listPhieuGiaoCancelable,
+  historyGiao, doneGiao, huyPhieuGiao, listPhieuGiaoCancelable, boTemKhoiPhieu,
   guiErpPhieuGiao, // export để kiểm thực payload + gửi lại bằng tay khi ERP lỗi
-  guiLaiErp, datGiaoHangTai, datKlg,
+  guiLaiErp, datGiaoHangTai, datKlg, donHangCuaTem,
 };

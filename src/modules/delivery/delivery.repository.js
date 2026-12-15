@@ -265,9 +265,11 @@ async function traCuuTemTich(code) {
   return rows[0] || null;
 }
 
-async function donHangIdsForTems(temIds) {
+// Đơn hàng của các tem (qua MỌI đợt của lệnh — lệnh gộp có thể trải nhiều đơn). Trả kèm mã đơn · khách · số tem để
+//   modal lập phiếu cho người dùng CHỌN 1 đơn hiển thị khi phiếu gom tem nhiều đơn (`delivery.service.createGiaoHang`).
+async function donHangCuaTems(temIds) {
   const { rows } = await query(
-    `SELECT DISTINCT dh.id
+    `SELECT dh.id, dh.ma_don_hang, kh.ten_khach_hang, count(DISTINCT t.id)::int AS so_tem
      FROM tem t
      JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id
      JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
@@ -276,10 +278,13 @@ async function donHangIdsForTems(temIds) {
      JOIN phan_in pin ON pin.id = dv.phan_in_id
      JOIN ma_hang mh ON mh.id = pin.ma_hang_id
      JOIN don_hang dh ON dh.id = mh.don_hang_id
-     WHERE t.id = ANY($1::uuid[])`,
+     LEFT JOIN khach_hang kh ON kh.id = dh.khach_hang_id
+     WHERE t.id = ANY($1::uuid[])
+     GROUP BY dh.id, dh.ma_don_hang, kh.ten_khach_hang
+     ORDER BY so_tem DESC, dh.ma_don_hang`.replace(/\s+/g, ' '),
     [temIds]
   );
-  return rows.map((r) => r.id);
+  return rows;
 }
 
 // `client` (tùy chọn) = cấp số TRONG transaction lập phiếu, sau khi giữ khóa — 2 người lập phiếu cùng lúc không
@@ -619,17 +624,53 @@ async function revertGiaoLedger(client, giaoHangId, actorId) {
   const { rows } = await client.query(
     'SELECT tem_id, so_luong_giao, nguon FROM giao_hang_tem WHERE giao_hang_id=$1', [giaoHangId]
   );
-  for (const r of rows) {
-    await client.query(
-      `UPDATE tem SET sl_da_giao = GREATEST(0, COALESCE(sl_da_giao,0) - COALESCE($2,0)),
-          sl_da_giao_sua = GREATEST(0, COALESCE(sl_da_giao_sua,0)
-            - CASE WHEN $4='SUA' THEN COALESCE($2,0) ELSE 0 END),
-          updated_by=$3, updated_date=CURRENT_TIMESTAMP WHERE id=$1`,
-      [r.tem_id, r.so_luong_giao, actorId, r.nguon]
-    );
-    await qaRepo.recomputeTemStageMany(client, [r.tem_id], actorId);
-  }
+  for (const r of rows) await truSoGiaoDong(client, r, actorId);
   return rows.map((r) => r.tem_id);
+}
+
+// Trừ ngược sổ cái của MỘT dòng phiếu `{tem_id, so_luong_giao, nguon}` + tính lại trạng thái tem.
+// Dùng chung cho Hủy cả phiếu (`revertGiaoLedger`) và Bỏ 1 tem khỏi phiếu (`delivery.service boTemKhoiPhieu`).
+async function truSoGiaoDong(client, r, actorId) {
+  await client.query(
+    `UPDATE tem SET sl_da_giao = GREATEST(0, COALESCE(sl_da_giao,0) - COALESCE($2,0)),
+        sl_da_giao_sua = GREATEST(0, COALESCE(sl_da_giao_sua,0)
+          - CASE WHEN $4='SUA' THEN COALESCE($2,0) ELSE 0 END),
+        updated_by=$3, updated_date=CURRENT_TIMESTAMP WHERE id=$1`,
+    [r.tem_id, r.so_luong_giao, actorId, r.nguon]
+  );
+  await qaRepo.recomputeTemStageMany(client, [r.tem_id], actorId);
+}
+
+// ─── BỎ 1 TEM KHỎI PHIẾU GIAO (mig 143: GRANT DELETE giao_hang_tem) ───
+// Đọc 1 dòng của phiếu kèm sổ cái tem — gọi SAU `khoaPhieuGiaoTx` (phiếu + tem đã khóa).
+async function docDongPhieuTx(client, giaoHangId, dongId) {
+  const { rows } = await client.query(
+    `SELECT gt.id, gt.tem_id, gt.so_luong_giao, gt.nguon, t.ma_tem, t.sl_da_giao, t.sl_da_giao_sua
+       FROM giao_hang_tem gt JOIN tem t ON t.id = gt.tem_id
+      WHERE gt.id = $1 AND gt.giao_hang_id = $2`.replace(/\s+/g, ' '),
+    [dongId, giaoHangId]
+  );
+  return rows[0] || null;
+}
+
+async function xoaDongPhieuTx(client, dongId) {
+  await client.query('DELETE FROM giao_hang_tem WHERE id = $1', [dongId]);
+}
+
+const coQuyenXoaDongPhieu = async () => {
+  const { rows } = await query("SELECT has_table_privilege(current_user, 'giao_hang_tem', 'DELETE') AS ok");
+  return !!(rows[0] && rows[0].ok);
+};
+
+async function insertBoTemAudit(giaoHangId, gh, dong, lyDo, actorId) {
+  await query(
+    `INSERT INTO audit_log (ten_bang, id_ban_ghi, hanh_dong, gia_tri_moi, nguoi_thuc_hien_id, thoi_gian, created_by)
+     VALUES ('giao_hang', $1, 'BO_TEM_PHIEU_GIAO', $2::jsonb, $3, CURRENT_TIMESTAMP, $3)`,
+    [String(giaoHangId), JSON.stringify({
+      ma_phieu_giao: gh.ma_phieu_giao, trang_thai: gh.trang_thai, tem_id: dong.tem_id, ma_tem: dong.ma_tem,
+      nguon: dong.nguon, so_luong_giao: Number(dong.so_luong_giao) || 0, ly_do: lyDo,
+    }), actorId]
+  );
 }
 
 async function markGiaoHuy(client, giaoHangId, actorId) {
@@ -769,11 +810,12 @@ async function applyGiaoLedger(client, giaoHangId, actorId) {
 }
 
 module.exports = {
-  listTemSanSang, listTemChoTich, listTonKcs, donHangIdsForTems, nextMaPhieuGiao, maPhieuGiaoDaDung, doiMaPhieuGiao, createGiaoHang, addTem,
+  listTemSanSang, listTemChoTich, listTonKcs, donHangCuaTems, nextMaPhieuGiao, maPhieuGiaoDaDung, doiMaPhieuGiao, createGiaoHang, addTem,
   getGiaoHang, listGiaoHang, getGiaoHangTems, markGiaoDone, applyGiaoLedger, insertGiaoAudit, khoaTemTx, khoaPhieuGiaoTx,
   coCotTichGiao, coCotGiaoHangTai, cotPhieuThem, setGiaoHangTai,
   tichTem, boTichTem, temDaVaoPhieu, traCuuTemTich, ghiAuditTich,
   historyGiaoByDate, doneGiaoByDate,
   listPhieuGiaoCancelable, temThieuSoDeHuy, revertGiaoLedger, markGiaoHuy, insertHuyPhieuAudit,
+  truSoGiaoDong, docDongPhieuTx, xoaDongPhieuTx, coQuyenXoaDongPhieu, insertBoTemAudit,
   insertGiaoHangTaiAudit, coCotKlg, setKlgDong,
 };
