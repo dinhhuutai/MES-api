@@ -225,8 +225,10 @@ async function listGiaoHang(q = {}) {
   return repo.listGiaoHang({
     search: q.search || '', trangThai: q.trangThai || '',
     ngayTu: q.ngayTu || '', ngayDen: q.ngayDen || '',
+    nguoiTao: /^[0-9a-f-]{36}$/i.test(String(q.nguoiTao || '')) ? String(q.nguoiTao) : '',
   });
 }
+const nguoiLapPhieu = () => repo.nguoiLapPhieu();
 
 const historyGiao = async (date) => ganThongTinPhanIn(await repo.historyGiaoByDate(date || ngayHomNayVN()));
 const doneGiao = (date) => repo.doneGiaoByDate(date || ngayHomNayVN());
@@ -529,5 +531,5 @@ module.exports = {
   listTemChoTich, tichTem, boTichTem, traCuuTemTich,
   historyGiao, doneGiao, huyPhieuGiao, listPhieuGiaoCancelable, boTemKhoiPhieu,
   guiErpPhieuGiao, // export để kiểm thực payload + gửi lại bằng tay khi ERP lỗi
-  guiLaiErp, datGiaoHangTai, datKlg, donHangCuaTem,
+  guiLaiErp, datGiaoHangTai, datKlg, donHangCuaTem, nguoiLapPhieu,
 };

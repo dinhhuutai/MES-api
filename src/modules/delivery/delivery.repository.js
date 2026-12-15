@@ -478,11 +478,12 @@ const PHIEU_TIM = (n) => `(${n} = '' OR gh.ma_phieu_giao ~* ${n} OR kh.ten_khach
                   AND (t_s.ma_tem ~* ${n} OR ${lenhPhanInMatch('ps_s.lenh_san_xuat_id', n)})))`;
 
 // Danh sách phiếu giao. `trangThai`: '' = tất cả · 'TAO'/'DA_GIAO'/'HUY'.
-// `ngayTu`/`ngayDen` lọc theo NGÀY LẬP phiếu (giờ VN).
-async function listGiaoHang({ search = '', trangThai = '', ngayTu = '', ngayDen = '' } = {}) {
+// `ngayTu`/`ngayDen` lọc theo NGÀY LẬP phiếu (giờ VN). `nguoiTao` = id người lập (bộ lọc "Người lập", 15/12/2026).
+async function listGiaoHang({ search = '', trangThai = '', ngayTu = '', ngayDen = '', nguoiTao = '' } = {}) {
   const p = [mauTim(search)];
   const dk = [PHIEU_TIM('$1')];
   if (trangThai) { p.push(trangThai); dk.push(`COALESCE(gh.trang_thai,'TAO') = $${p.length}`); }
+  if (nguoiTao) { p.push(nguoiTao); dk.push(`gh.created_by = $${p.length}::uuid`); }
   const VN = "AT TIME ZONE 'Asia/Ho_Chi_Minh'";
   if (ngayTu) { p.push(ngayTu); dk.push(`((gh.created_date ${VN})::date) >= $${p.length}::date`); }
   if (ngayDen) { p.push(ngayDen); dk.push(`((gh.created_date ${VN})::date) <= $${p.length}::date`); }
@@ -491,6 +492,15 @@ async function listGiaoHang({ search = '', trangThai = '', ngayTu = '', ngayDen 
       .replace(/\s+/g, ' '),
     p
   );
+  return rows;
+}
+
+// Những người ĐÃ TỪNG lập phiếu giao (ô chọn "Người lập" ở tab Phiếu giao) — kèm số phiếu, xếp theo tên.
+async function nguoiLapPhieu() {
+  const { rows } = await query(
+    `SELECT nd.id::text AS id, nd.ho_ten, nd.ten_dang_nhap, count(*)::int AS so_phieu
+       FROM giao_hang gh JOIN nguoi_dung nd ON nd.id = gh.created_by
+      GROUP BY nd.id, nd.ho_ten, nd.ten_dang_nhap ORDER BY nd.ho_ten`.replace(/\s+/g, ' '));
   return rows;
 }
 
@@ -810,7 +820,7 @@ async function applyGiaoLedger(client, giaoHangId, actorId) {
 }
 
 module.exports = {
-  listTemSanSang, listTemChoTich, listTonKcs, donHangCuaTems, nextMaPhieuGiao, maPhieuGiaoDaDung, doiMaPhieuGiao, createGiaoHang, addTem,
+  listTemSanSang, listTemChoTich, listTonKcs, donHangCuaTems, nguoiLapPhieu, nextMaPhieuGiao, maPhieuGiaoDaDung, doiMaPhieuGiao, createGiaoHang, addTem,
   getGiaoHang, listGiaoHang, getGiaoHangTems, markGiaoDone, applyGiaoLedger, insertGiaoAudit, khoaTemTx, khoaPhieuGiaoTx,
   coCotTichGiao, coCotGiaoHangTai, cotPhieuThem, setGiaoHangTai,
   tichTem, boTichTem, temDaVaoPhieu, traCuuTemTich, ghiAuditTich,

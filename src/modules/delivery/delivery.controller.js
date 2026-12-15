@@ -30,6 +30,7 @@ const boTem = asyncHandler(async (req, res) => ok(res,
   await service.boTemKhoiPhieu(req.params.id, req.params.dongId, req.body && req.body.lyDo, req.user.id),
   'Đã bỏ tem khỏi phiếu giao'));
 const detail = asyncHandler(async (req, res) => ok(res, await service.getDetail(req.params.id)));
+const nguoiLapPhieu = asyncHandler(async (req, res) => ok(res, await service.nguoiLapPhieu()));
 const donHangCuaTem = asyncHandler(async (req, res) => ok(res, await service.donHangCuaTem(req.body && req.body.temIds)));
 const create = asyncHandler(async (req, res) =>
   created(res, await service.createGiaoHang(req.body, req.user.id), 'Đã tạo phiếu giao'));
@@ -100,7 +101,7 @@ const lichSuDieuPhoiDone = asyncHandler(async (req, res) => ok(res,
 
 module.exports = {
   temSanSang, tonKcs, list, detail, create, confirm, temChoTich, tich, boTich, traCuuTich,
-  history, done, cancelable, huy, boTem, guiLaiErp, datGiaoHangTai, datKlg, donHangCuaTem,
+  history, done, cancelable, huy, boTem, guiLaiErp, datGiaoHangTai, datKlg, donHangCuaTem, nguoiLapPhieu,
   dsDoneDelivery, xacNhanDone, huyXacNhanDone,
   kyNhanDone, huyKyNhanDone, traCuuKyNhanDone, luuDieuPhoiDone, lichSuDieuPhoiDone,
 };
