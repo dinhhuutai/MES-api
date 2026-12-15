@@ -964,16 +964,36 @@ async function setGiaoDacBietActive(id, active, actorId) {
 
 // ----- Lịch sử theo ngày (giờ VN) cho KCS / Sửa / OQC -----
 // Hành trình 1 tem: gộp KCS / Sửa / OQC / Giao theo thời gian (n1..n5 số, txt phụ chú).
+// HÀNH TRÌNH 1 TEM theo đúng thứ tự xưởng: IN → KCS → SỬA → OQC → GIAO (`buoc` = thứ tự khi trùng giờ).
+//   · IN: tem GỐC (tem 17 = phần tách từ tem 15 ⇒ in/kiểm/sửa nằm ở tem 15) — SL in, người in, `txt` = mã tem gốc nếu khác tem đang xem.
+//   · KCS / SỬA của TEM 17 chỉ lấy lượt SINH RA nó (1 tem 15 có nhiều tem 17 — đừng lẫn lượt của tem 17 khác):
+//       tem 17 kiểm một phần ⇒ lượt KCS `tem.kcs_tach_id` (mig 122) · tem 17 sửa đạt ⇒ lượt Sửa `sua.tem_con_id` (mig 100)
+//       + các lượt KCS có hư của tem gốc (phần hư đó mới đi sửa) · tem 17 cũ không neo được ⇒ mọi lượt của tem gốc.
+//   · OQC / GIAO: chỉ của tem đang xem (lượt OQC của tem gốc là phần khác).
+//   · GIAO: giờ = lúc XÁC NHẬN GIAO (audit `XAC_NHAN_GIAO`), chưa có thì lúc lập phiếu. ⚠ KHÔNG dùng `ngay_giao` (cột DATE ⇒ 00:00,
+//     xếp lên trước cả KCS/OQC cùng ngày — lỗi cũ).
 async function temTimeline(temId) {
+  const GOC = '(SELECT COALESCE(t0.tem_goc_id, t0.id) FROM tem t0 WHERE t0.id = $1)';
+  const coTach = await coKcsTach();
+  const coSuaCon = await coCotSuaTemCon();
+  const kcsTach = coTach ? '(SELECT t1.kcs_tach_id FROM tem t1 WHERE t1.id = $1)' : 'NULL::uuid';
+  const suaSinh = coSuaCon ? 'EXISTS (SELECT 1 FROM sua s1 WHERE s1.tem_con_id = $1)' : 'false';
+  const laTem17 = `${GOC} <> $1`;
+  const kcsDk = `(x.tem_id = $1 OR x.id = ${kcsTach}
+      OR (${laTem17} AND x.tem_id = ${GOC} AND ((${suaSinh} AND x.so_luong_loi > 0) OR (${kcsTach} IS NULL AND NOT ${suaSinh}))))`;
+  const suaDk = `(x.tem_id = $1${coSuaCon ? ' OR x.tem_con_id = $1' : ''}
+      OR (${laTem17} AND x.tem_id = ${GOC} AND ${kcsTach} IS NULL AND NOT ${suaSinh}))`;
   const sql = `SELECT loai, tg, nguoi, n1, n2, n3, n4, n5, txt FROM (
-      SELECT 'KCS' AS loai, x.created_date AS tg, nd.ho_ten AS nguoi, x.so_luong_kiem AS n1, x.so_luong_dat AS n2, x.so_luong_loi AS n3, x.so_luong_huy AS n4, x.so_luong_chenh_lech AS n5, x.ket_qua::text AS txt FROM kcs x LEFT JOIN nguoi_dung nd ON nd.id = x.created_by WHERE x.tem_id = $1 AND ${notCancelledQc('x', 'kcs')}
+      SELECT 'IN' AS loai, 0 AS buoc, t.created_date AS tg, nd.ho_ten AS nguoi, t.so_luong AS n1, NULL::int AS n2, NULL::int AS n3, NULL::int AS n4, NULL::int AS n5, CASE WHEN t.id <> $1 THEN t.ma_tem END AS txt FROM tem t LEFT JOIN nguoi_dung nd ON nd.id = t.created_by WHERE t.id = ${GOC}
       UNION ALL
-      SELECT 'SUA', x.created_date, nd.ho_ten, x.so_luong_sua, x.so_luong_sua_dat, x.so_luong_sua_huy, NULL, NULL, NULL FROM sua x LEFT JOIN nguoi_dung nd ON nd.id = x.created_by WHERE x.tem_id = $1 AND ${notCancelledQc('x', 'sua')}
+      SELECT 'KCS', 1, x.created_date, nd.ho_ten, x.so_luong_kiem, x.so_luong_dat, x.so_luong_loi, x.so_luong_huy, x.so_luong_chenh_lech, x.ket_qua::text FROM kcs x LEFT JOIN nguoi_dung nd ON nd.id = x.created_by WHERE ${kcsDk} AND ${notCancelledQc('x', 'kcs')}
       UNION ALL
-      SELECT 'OQC', x.created_date, nd.ho_ten, x.so_luong_kiem, x.so_luong_dat, x.so_luong_loi, NULL, NULL, x.ket_qua::text FROM oqc x LEFT JOIN nguoi_dung nd ON nd.id = x.created_by WHERE x.tem_id = $1 AND ${notCancelledQc('x', 'oqc')}
+      SELECT 'SUA', 2, x.created_date, nd.ho_ten, x.so_luong_sua, x.so_luong_sua_dat, x.so_luong_sua_huy, NULL, NULL, NULL FROM sua x LEFT JOIN nguoi_dung nd ON nd.id = x.created_by WHERE ${suaDk} AND ${notCancelledQc('x', 'sua')}
       UNION ALL
-      SELECT 'GIAO', COALESCE(gh.ngay_giao::timestamptz, gt.created_date), nd.ho_ten, gt.so_luong_giao, NULL, NULL, NULL, NULL, (gh.ma_phieu_giao || ' · ' || gh.trang_thai) FROM giao_hang_tem gt JOIN giao_hang gh ON gh.id = gt.giao_hang_id LEFT JOIN nguoi_dung nd ON nd.id = gt.created_by WHERE gt.tem_id = $1
-    ) e ORDER BY tg ASC NULLS LAST, loai`;
+      SELECT 'OQC', 3, x.created_date, nd.ho_ten, x.so_luong_kiem, x.so_luong_dat, x.so_luong_loi, x.sl_qua_giao, CASE WHEN x.cho_giao THEN 1 ELSE 0 END, concat_ws('|', x.ket_qua, x.nguon) FROM oqc x LEFT JOIN nguoi_dung nd ON nd.id = x.created_by WHERE x.tem_id = $1 AND ${notCancelledQc('x', 'oqc')}
+      UNION ALL
+      SELECT 'GIAO', 4, COALESCE(a.thoi_gian, gh.created_date, gt.created_date), COALESCE(nda.ho_ten, nd.ho_ten), gt.so_luong_giao, NULL, NULL, NULL, NULL, concat_ws('|', gh.ma_phieu_giao, gh.trang_thai, gt.nguon) FROM giao_hang_tem gt JOIN giao_hang gh ON gh.id = gt.giao_hang_id LEFT JOIN nguoi_dung nd ON nd.id = gt.created_by LEFT JOIN LATERAL (SELECT a2.thoi_gian, a2.nguoi_thuc_hien_id FROM audit_log a2 WHERE a2.ten_bang = 'giao_hang' AND a2.id_ban_ghi = gh.id::text AND a2.hanh_dong = 'XAC_NHAN_GIAO' ORDER BY a2.thoi_gian DESC LIMIT 1) a ON true LEFT JOIN nguoi_dung nda ON nda.id = a.nguoi_thuc_hien_id WHERE gt.tem_id = $1
+    ) e ORDER BY tg ASC NULLS LAST, buoc`;
   const { rows } = await query(sql.replace(/\s+/g, ' ').trim(), [temId]);
   return rows;
 }

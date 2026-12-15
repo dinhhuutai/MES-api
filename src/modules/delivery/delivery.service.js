@@ -380,6 +380,82 @@ async function boTemKhoiPhieu(giaoHangId, dongId, lyDo, actorId) {
   return { ...(await getDetail(giaoHangId)), bo_tem: dong.ma_tem, erp: erpKq };
 }
 
+// ─── THÊM TEM VÀO PHIẾU GIAO ĐÃ LẬP (15/12/2026) ─────────────────────────────────────────────
+// Ngược với Bỏ tem: quên tích 1 tem lúc lập phiếu ⇒ thêm vào CHÍNH phiếu đó (nút "+" ở panel Phiếu giao), khỏi lập phiếu mới.
+//   `items` = [{ temId, nguon, soLuong }] (soLuong trống = giao hết phần còn lại của nguồn đó).
+// Điều kiện từng tem (kiểm LẠI sau khi khóa phiếu + tem): chưa HỦY · đã được GN tích (mig 092; thiếu cột thì bỏ qua như
+//   màn Giao) · còn giao đúng nguồn ≥ SL · CHƯA có dòng cùng nguồn trong phiếu (`addTem` ON CONFLICT sẽ GHI ĐÈ SL — với phiếu
+//   đã giao là lệch sổ cái) ⇒ muốn đổi SL thì Bỏ tem rồi thêm lại.
+// Phiếu `DA_GIAO` ⇒ cộng sổ cái dòng mới ngay (`congSoGiaoDong`), tem sang DONE_DELIVERY, GỬI LẠI PHIẾU SANG ERP với đủ tem
+//   (cùng số phiếu + IDMES lượt gửi gần nhất — như Bỏ tem). Phiếu `TAO` chỉ thêm dòng, chốt giao như cũ.
+// ⚠ ERP gọi SAU commit, lỗi không làm hỏng việc thêm: trả `erp.ok=false` để FE báo, bấm "Gửi lại ERP" sau.
+async function themTemVaoPhieu(giaoHangId, items, actorId) {
+  const dsGui = dongTuBody(items, null).filter((x) => /^[0-9a-f-]{36}$/i.test(String(x.temId || '')));
+  const list = [...new Map(dsGui.map((x) => [`${x.temId}-${x.nguon}`, x])).values()];
+  if (!list.length) throw new AppError('Chọn ít nhất một tem để thêm', { status: 422, errorCode: 'NO_TEM' });
+  const gh = await repo.getGiaoHang(giaoHangId);
+  if (!gh) throw new AppError('Phiếu giao không tồn tại', { status: 404, errorCode: 'NOT_FOUND' });
+  if (gh.trang_thai === 'HUY') throw new AppError('Phiếu đã hủy — không thêm tem được', { status: 409, errorCode: 'DA_HUY' });
+  const coTich = await repo.coCotTichGiao();
+  const daGiao = gh.trang_thai === 'DA_GIAO';
+  const temIds = [...new Set(list.map((x) => String(x.temId)))];
+
+  const them = await withTransaction(async (client) => {
+    const k = await repo.khoaPhieuGiaoTx(client, giaoHangId);
+    if (!k || k.trang_thai !== gh.trang_thai) {
+      throw new AppError('Phiếu vừa được người khác xử lý — tải lại', { status: 409, errorCode: 'DA_DOI' });
+    }
+    await repo.khoaTemTx(client, temIds);
+    const daCo = new Set(k.dong.map((d) => `${d.tem_id}-${d.nguon === 'SUA' ? 'SUA' : 'KCS'}`));
+    const so = await repo.soCaiTemThemTx(client, temIds, coTich);
+    const out = [];
+    for (const it of list) {
+      const t = so.get(String(it.temId));
+      if (!t) throw new AppError('Có tem không tồn tại — tải lại danh sách', { status: 404, errorCode: 'NOT_FOUND' });
+      const ma = t.ma_tem;
+      const tenNguon = it.nguon === 'SUA' ? 'nguồn Sửa' : 'nguồn KCS';
+      if (t.trang_thai === 'HUY') throw new AppError(`Tem ${ma} đã bị hủy`, { status: 409, errorCode: 'TEM_HUY' });
+      if (!t.da_tich_giao) {
+        throw new AppError(`Tem ${ma} chưa được GN tích — tích ở Chờ GN tích rồi mới thêm vào phiếu`, { status: 409, errorCode: 'CHUA_TICH' });
+      }
+      if (daCo.has(`${it.temId}-${it.nguon}`)) {
+        throw new AppError(`Tem ${ma} (${tenNguon}) đã có trong phiếu — muốn đổi SL thì Bỏ tem rồi thêm lại`, { status: 409, errorCode: 'DA_CO' });
+      }
+      const con = Number(it.nguon === 'SUA' ? t.con_sua : t.con_kcs) || 0;
+      if (con <= 0) throw new AppError(`Tem ${ma} không còn SL chờ giao (${tenNguon})`, { status: 409, errorCode: 'HET_SL' });
+      const sl = it.soLuong != null && Number(it.soLuong) > 0 ? Math.floor(Number(it.soLuong)) : con;
+      if (sl > con) throw new AppError(`Tem ${ma} chỉ còn ${con} pcs chờ giao (${tenNguon}), không thêm ${sl} được`, { status: 409, errorCode: 'VUOT_SL' });
+      await repo.addTem(client, giaoHangId, it.temId, sl, it.nguon, actorId);
+      const dong = { tem_id: String(it.temId), ma_tem: ma, nguon: it.nguon, so_luong_giao: sl };
+      if (daGiao) await repo.congSoGiaoDong(client, dong, actorId);
+      daCo.add(`${it.temId}-${it.nguon}`);
+      out.push(dong);
+    }
+    return out;
+  });
+
+  try { await repo.insertThemTemAudit(giaoHangId, gh, them, actorId); } catch (e) { /* best-effort */ }
+  if (daGiao) {
+    for (const t of [...new Set(them.map((x) => x.tem_id))]) {
+      await tracking.moveByTem(t, 'DONE_DELIVERY', actorId).catch((e) => console.warn(`[them-tem-phieu-giao] dòng chảy ${t}: ${e.message}`));
+    }
+  }
+  sockets.emit('delivery:updated', { giaoHangId, stage: 'THEM_TEM' });
+  sockets.emit('dashboard:refresh', {});
+
+  let erpKq = null;
+  if (daGiao) {
+    try {
+      const ds = await erpHuy.idMesDaGui('PHIEU_GIAO', giaoHangId);
+      const kq = await guiLaiErp(giaoHangId, actorId, ds.length ? ds[ds.length - 1] : null);
+      erpKq = { ok: true, ma_phieu_giao: kq.ma_phieu_giao };
+    } catch (e) {
+      erpKq = { ok: false, loi: e.message };
+    }
+  }
+  return { ...(await getDetail(giaoHangId)), them_tem: them, erp: erpKq };
+}
+
 async function confirmGiao(giaoHangId, actorId) {
   // Mọi kiểm tra nằm TRONG transaction (`chotGiaoTx`) — kiểm ngoài transaction thì 2 lượt bấm cùng lúc cùng lọt.
   await withTransaction((client) => chotGiaoTx(client, giaoHangId, actorId));
@@ -561,7 +637,7 @@ function ngayErp(v) {
 module.exports = {
   listTemSanSang, listTonKcs, getDetail, createGiaoHang, listGiaoHang, confirmGiao,
   listTemChoTich, tichTem, boTichTem, traCuuTemTich,
-  historyGiao, doneGiao, huyPhieuGiao, listPhieuGiaoCancelable, boTemKhoiPhieu,
+  historyGiao, doneGiao, huyPhieuGiao, listPhieuGiaoCancelable, boTemKhoiPhieu, themTemVaoPhieu,
   guiErpPhieuGiao, // export để kiểm thực payload + gửi lại bằng tay khi ERP lỗi
   guiLaiErp, datGiaoHangTai, datKlg, donHangCuaTem, xemTruocPhieu, nguoiLapPhieu,
 };

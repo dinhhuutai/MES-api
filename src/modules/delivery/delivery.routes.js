@@ -60,5 +60,7 @@ router.patch('/:id/klg', rbac('DELIVERY_MANAGE'), c.datKlg);
 router.post('/:id/huy', rbac('DELIVERY_MANAGE'), c.huy);
 // Bỏ 1 tem (1 dòng `giao_hang_tem`) khỏi phiếu — mig 143; gửi lại phiếu sang ERP với tem còn lại.
 router.post('/:id/tem/:dongId/bo', rbac('DELIVERY_MANAGE'), c.boTem);
+// Thêm tem (đã GN tích, còn giao) vào phiếu đã lập — phiếu đã giao thì cộng sổ cái + gửi lại phiếu sang ERP.
+router.post('/:id/tem', rbac('DELIVERY_MANAGE'), c.themTem);
 
 module.exports = router;

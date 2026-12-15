@@ -29,6 +29,10 @@ const huy = asyncHandler(async (req, res) => ok(res,
 const boTem = asyncHandler(async (req, res) => ok(res,
   await service.boTemKhoiPhieu(req.params.id, req.params.dongId, req.body && req.body.lyDo, req.user.id),
   'Đã bỏ tem khỏi phiếu giao'));
+// Thêm tem vào phiếu đã lập (nút "+" panel Phiếu giao) — body { items: [{ temId, nguon, soLuong }] }.
+const themTem = asyncHandler(async (req, res) => ok(res,
+  await service.themTemVaoPhieu(req.params.id, req.body && req.body.items, req.user.id),
+  'Đã thêm tem vào phiếu giao'));
 const detail = asyncHandler(async (req, res) => ok(res, await service.getDetail(req.params.id)));
 const nguoiLapPhieu = asyncHandler(async (req, res) => ok(res, await service.nguoiLapPhieu()));
 const donHangCuaTem = asyncHandler(async (req, res) => ok(res, await service.donHangCuaTem(req.body && req.body.temIds)));
@@ -102,7 +106,7 @@ const lichSuDieuPhoiDone = asyncHandler(async (req, res) => ok(res,
 
 module.exports = {
   temSanSang, tonKcs, list, detail, create, confirm, temChoTich, tich, boTich, traCuuTich,
-  history, done, cancelable, huy, boTem, guiLaiErp, datGiaoHangTai, datKlg, donHangCuaTem, xemTruocPhieu, nguoiLapPhieu,
+  history, done, cancelable, huy, boTem, themTem, guiLaiErp, datGiaoHangTai, datKlg, donHangCuaTem, xemTruocPhieu, nguoiLapPhieu,
   dsDoneDelivery, xacNhanDone, huyXacNhanDone,
   kyNhanDone, huyKyNhanDone, traCuuKyNhanDone, luuDieuPhoiDone, lichSuDieuPhoiDone,
 };

@@ -854,19 +854,47 @@ async function khoaPhieuGiaoTx(client, giaoHangId) {
 
 async function applyGiaoLedger(client, giaoHangId, actorId) {
   const { rows } = await client.query('SELECT tem_id, so_luong_giao, nguon FROM giao_hang_tem WHERE giao_hang_id=$1', [giaoHangId]);
-  for (const r of rows) {
-    await client.query(
-      `UPDATE tem SET sl_da_giao = sl_da_giao + COALESCE($2,0),
-          sl_da_giao_sua = COALESCE(sl_da_giao_sua,0) + CASE WHEN $4='SUA' THEN COALESCE($2,0) ELSE 0 END,
-          updated_by=$3, updated_date=CURRENT_TIMESTAMP WHERE id=$1`,
-      [r.tem_id, r.so_luong_giao, actorId, r.nguon]
-    );
-    // ⚠⚠ DÙNG CHUNG `recomputeTemStageMany` của quality.repository, KHÔNG chép lại biểu thức.
-    //   Bản chép tay ở đây từng là BẢN SAO THỨ HAI của cùng một luật ⇒ mig 091 thêm `sl_sua_tach`
-    //   vào nhánh `CHO_OQC` mà quên chỗ này là tem gốc kẹt trạng thái `CHO_OQC` sau khi giao xong.
-    await qaRepo.recomputeTemStageMany(client, [r.tem_id], actorId);
-  }
+  for (const r of rows) await congSoGiaoDong(client, r, actorId);
   return rows.map((r) => r.tem_id);
+}
+
+// Cộng sổ cái đã giao của MỘT dòng phiếu `{tem_id, so_luong_giao, nguon}` + tính lại trạng thái tem.
+// Gương của `truSoGiaoDong`. Dùng chung: chốt giao cả phiếu (`applyGiaoLedger`) · thêm tem vào phiếu đã giao (`themTemVaoPhieu`).
+async function congSoGiaoDong(client, r, actorId) {
+  await client.query(
+    `UPDATE tem SET sl_da_giao = COALESCE(sl_da_giao,0) + COALESCE($2,0),
+        sl_da_giao_sua = COALESCE(sl_da_giao_sua,0) + CASE WHEN $4='SUA' THEN COALESCE($2,0) ELSE 0 END,
+        updated_by=$3, updated_date=CURRENT_TIMESTAMP WHERE id=$1`,
+    [r.tem_id, r.so_luong_giao, actorId, r.nguon]
+  );
+  // ⚠⚠ DÙNG CHUNG `recomputeTemStageMany` của quality.repository, KHÔNG chép lại biểu thức.
+  //   Bản chép tay ở đây từng là BẢN SAO THỨ HAI của cùng một luật ⇒ mig 091 thêm `sl_sua_tach`
+  //   vào nhánh `CHO_OQC` mà quên chỗ này là tem gốc kẹt trạng thái `CHO_OQC` sau khi giao xong.
+  await qaRepo.recomputeTemStageMany(client, [r.tem_id], actorId);
+}
+
+// ─── THÊM TEM VÀO PHIẾU GIAO ĐÃ LẬP (15/12/2026) ───
+// Sổ cái các tem định thêm — gọi SAU `khoaTemTx` (đã khóa). SL còn giao theo nguồn = cùng công thức `addTem`.
+async function soCaiTemThemTx(client, temIds, coTich) {
+  const { rows } = await client.query(
+    `SELECT t.id AS tem_id, t.ma_tem, t.trang_thai, ${coTich ? 'COALESCE(t.da_tich_giao,false)' : 'true'} AS da_tich_giao,
+            GREATEST(0, (COALESCE(t.sl_oqc_dat,0)-COALESCE(t.sl_oqc_dat_sua,0))-(COALESCE(t.sl_da_giao,0)-COALESCE(t.sl_da_giao_sua,0))) AS con_kcs,
+            GREATEST(0, COALESCE(t.sl_oqc_dat_sua,0)-COALESCE(t.sl_da_giao_sua,0)) AS con_sua
+       FROM tem t WHERE t.id = ANY($1::uuid[])`.replace(/\s+/g, ' '),
+    [temIds]
+  );
+  return new Map(rows.map((r) => [String(r.tem_id), r]));
+}
+
+async function insertThemTemAudit(giaoHangId, gh, them, actorId) {
+  await query(
+    `INSERT INTO audit_log (ten_bang, id_ban_ghi, hanh_dong, gia_tri_moi, nguoi_thuc_hien_id, thoi_gian, created_by)
+     VALUES ('giao_hang', $1, 'THEM_TEM_PHIEU_GIAO', $2::jsonb, $3, CURRENT_TIMESTAMP, $3)`,
+    [String(giaoHangId), JSON.stringify({
+      ma_phieu_giao: gh.ma_phieu_giao, trang_thai: gh.trang_thai, so_tem: them.length,
+      tong_sl: them.reduce((s, x) => s + (Number(x.so_luong_giao) || 0), 0), tems: them,
+    }), actorId]
+  );
 }
 
 module.exports = {
@@ -877,5 +905,6 @@ module.exports = {
   historyGiaoByDate, doneGiaoByDate, DON_PHIEU_SQL,
   listPhieuGiaoCancelable, temThieuSoDeHuy, revertGiaoLedger, markGiaoHuy, insertHuyPhieuAudit,
   truSoGiaoDong, docDongPhieuTx, xoaDongPhieuTx, coQuyenXoaDongPhieu, insertBoTemAudit,
+  congSoGiaoDong, soCaiTemThemTx, insertThemTemAudit,
   insertGiaoHangTaiAudit, coCotKlg, setKlgDong,
 };

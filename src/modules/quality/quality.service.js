@@ -1391,19 +1391,31 @@ async function temHanhTrinh(temId) {
   const tem = await repo.getTemLedger(temId);
   if (!tem) throw new AppError('Tem không tồn tại', { status: 404, errorCode: 'NOT_FOUND' });
   const rows = await repo.temTimeline(temId);
+  // Chữ từng bước theo đúng điều xưởng cần đọc (15/12/2026): In SL · Kiểm/Đạt/Hư/Hủy/Dư/Thiếu · Sửa/Đạt/Hủy ·
+  //   OQC bốc mẫu/kết quả/tổng qua giao · Giao SL + phiếu. Thứ tự + giờ do `repo.temTimeline`.
+  const fmt = (v) => q0(v).toLocaleString('vi-VN');
+  const TT_PHIEU = { DA_GIAO: 'Đã giao', TAO: 'Chờ xác nhận giao', HUY: 'Phiếu đã hủy' };
   const events = rows.map((r) => {
     const n = (v) => q0(v);
     let chi_tiet = '';
-    if (r.loai === 'KCS') {
+    if (r.loai === 'IN') {
+      chi_tiet = `SL in ${fmt(r.n1)}` + (r.txt ? ` · tem gốc ${r.txt}` : '');
+    } else if (r.loai === 'KCS') {
       const cl = n(r.n5);
-      chi_tiet = `Kiểm ${n(r.n1)} · Đạt ${n(r.n2)} · Hư ${n(r.n3)} · Hủy ${n(r.n4)}`
-        + (cl ? ` · Chênh ${cl > 0 ? '+' + cl : cl}` : '') + (r.txt ? ` · ${r.txt}` : '');
+      chi_tiet = [`Kiểm ${fmt(r.n1)}`, `Đạt ${fmt(r.n2)}`, n(r.n3) ? `Hư (chờ sửa) ${fmt(r.n3)}` : null,
+        `Hủy ${fmt(r.n4)}`, cl > 0 ? `Dư ${fmt(cl)}` : null, cl < 0 ? `Thiếu ${fmt(-cl)}` : null].filter(Boolean).join(' · ');
     } else if (r.loai === 'SUA') {
-      chi_tiet = `Sửa ${n(r.n1)} · Đạt ${n(r.n2)} · Hủy ${n(r.n3)}`;
+      chi_tiet = `Sửa ${fmt(r.n1)} · Đạt ${fmt(r.n2)}` + (n(r.n3) ? ` · Hủy ${fmt(r.n3)}` : '');
     } else if (r.loai === 'OQC') {
-      chi_tiet = `Kiểm ${n(r.n1)} · Đạt ${n(r.n2)} · Lỗi ${n(r.n3)}` + (r.txt ? ` · ${r.txt}` : '');
+      const [kq, nguon] = String(r.txt || '').split('|');
+      const dat = kq === 'DAT';
+      chi_tiet = [`Bốc mẫu ${fmt(r.n1)}`, `Mẫu đạt ${fmt(r.n2)}`, dat ? 'Kết quả: ĐẠT' : 'Kết quả: KHÔNG ĐẠT',
+        r.n4 != null ? `Tổng qua giao bán hàng ${fmt(r.n4)}${!dat && n(r.n5) ? ' (giao ngoại lệ)' : ''}` : null,
+        nguon === 'SUA' ? 'nguồn Sửa' : null].filter(Boolean).join(' · ');
     } else if (r.loai === 'GIAO') {
-      chi_tiet = `Giao ${n(r.n1)}` + (r.txt ? ` · Phiếu ${r.txt}` : '');
+      const [phieu, tt, nguon] = String(r.txt || '').split('|');
+      chi_tiet = [`SL giao ${fmt(r.n1)}`, phieu ? `Phiếu ${phieu}` : null, TT_PHIEU[tt] || tt || null,
+        nguon === 'SUA' ? 'nguồn Sửa' : null].filter(Boolean).join(' · ');
     }
     return { loai: r.loai, tg: r.tg, nguoi: r.nguoi || '—', so_luong: n(r.n1), chi_tiet };
   });
