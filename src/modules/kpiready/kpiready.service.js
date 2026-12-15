@@ -5,6 +5,10 @@
 const repo = require('./kpiready.repository');
 const { ganTheoDoiPo } = require('./theoDoiPo');
 const { COT_KPI, COT_TRAI_OWNER, LOAI_NGAY, NGUONG_DOI_PA } = require('../../utils/kpiReady');
+const { tinhNangBat, xoaCache } = require('../../utils/caiDatTinhNang');
+const caiDatRepo = require('../caidattinhnang/caidattinhnang.repository');
+
+const MA_LAY_TOAN_BO = 'THEO_DOI_PO_LAY_TOAN_BO';
 
 const LOC_KEYS = ['timKiem', 'khach', 'maHang', 'codePhan', 'mauVai', 'loaiNgay', 'ngayTu', 'ngayDen'];
 const layLoc = (q = {}) => LOC_KEYS.reduce((a, k) => (q[k] ? { ...a, [k]: q[k] } : a), {});
@@ -158,14 +162,32 @@ async function ganDotVai(rows) {
 }
 
 // ─── ENDPOINT CHÍNH ──────────────────────────────────────────────────────────
+// ⚠ Lấy toàn bộ (~12k phần in: 10–25 s, ~30 MB JSON) ⇒ ĐỆM 30 s theo bộ lọc, gộp các lượt gọi trùng lúc —
+//   nhiều người mở trang + socket tải ngầm không nhân số lần chạy câu nặng. Phạm vi đơn chọn (nhẹ) không đệm.
+const DEM_TTL = 30000;
+const dem = new Map(); // khóa bộ lọc → { han, p }
+
 async function duLieu(q = {}) {
-  const [donChon, ownerRows, coBang] = await Promise.all([
-    repo.dsDonHangChon(), repo.dsOwner(), repo.coBangKpiDonHang(),
+  if (!(await tinhNangBat(MA_LAY_TOAN_BO))) return duLieuTinh(q);
+  const khoa = JSON.stringify([tachDs(q.donHangIds).sort(), layLoc(q)]);
+  const now = Date.now();
+  const o = dem.get(khoa);
+  if (o && o.han > now) return o.p;
+  for (const [k, v] of dem) if (v.han <= now) dem.delete(k);
+  const p = duLieuTinh(q);
+  dem.set(khoa, { han: now + DEM_TTL, p });
+  p.catch(() => dem.delete(khoa));
+  return p;
+}
+
+async function duLieuTinh(q = {}) {
+  const [donChon, ownerRows, coBang, toanBo] = await Promise.all([
+    repo.dsDonHangChon(), repo.dsOwner(), repo.coBangKpiDonHang(), tinhNangBat(MA_LAY_TOAN_BO),
   ]);
 
-  // Ô lọc "theo đơn" chỉ được THU HẸP trong phạm vi đã chọn — gửi id lạ thì bỏ qua, không mở rộng
-  // phạm vi ra ngoài cấu hình.
-  const idsChon = donChon.map((d) => d.id);
+  // Ô lọc "theo đơn" chỉ được THU HẸP trong phạm vi — gửi id lạ thì bỏ qua, không mở rộng
+  // phạm vi ra ngoài cấu hình. Phạm vi = mọi đơn (Lấy toàn bộ) hoặc các đơn đã tích.
+  const idsChon = toanBo ? await repo.dsMoiDonHangId() : donChon.map((d) => d.id);
   const yeuCau = tachDs(q.donHangIds);
   const ids = yeuCau.length ? idsChon.filter((id) => yeuCau.includes(id)) : idsChon;
 
@@ -174,7 +196,9 @@ async function duLieu(q = {}) {
   await ganTheoDoiPo(rows);
   return {
     co_bang: coBang,
-    don_hang: donChon,
+    lay_toan_bo: toanBo,
+    so_don_pham_vi: idsChon.length,
+    don_hang: toanBo ? [] : donChon,
     don_hang_dang_loc: yeuCau.length ? ids : [],
     cot: dungCot(ownerRows),
     // ⚠ TÁCH RIÊNG khỏi `cot`: bảng KPI vẽ `cot` thành khối 23 cột bên PHẢI — nhét cột trái vào đó
@@ -211,5 +235,18 @@ async function luuDonHangChon(body = {}, actor) {
   return { ...kq, ids };
 }
 
+// Công tắc "Lấy toàn bộ" — lưu ở `cai_dat_tinh_nang` (không cần migration), ẩn khỏi trang Cài đặt tính năng.
+// ⚠ Danh sách đơn đã tích GIỮ NGUYÊN khi bật ⇒ tắt đi là về lại đúng phạm vi cũ.
+const phamVi = async () => ({ lay_toan_bo: await tinhNangBat(MA_LAY_TOAN_BO) });
+
+async function luuPhamVi(body = {}, actor) {
+  await caiDatRepo.luu({ ma: MA_LAY_TOAN_BO, bat: body.lay_toan_bo === true }, actor);
+  xoaCache();
+  dem.clear();
+  return phamVi();
+}
+
 // `_tinhKpi` export ra CHỈ để kiểm thực gọi được đúng hàm đang chạy thật (đừng dùng ở nơi khác).
-module.exports = { duLieu, danhMucCot, dsDonHangDeChon, luuDonHangChon, _tinhKpi: tinhKpi };
+module.exports = {
+  duLieu, danhMucCot, dsDonHangDeChon, luuDonHangChon, phamVi, luuPhamVi, _tinhKpi: tinhKpi,
+};

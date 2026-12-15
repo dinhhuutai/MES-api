@@ -68,6 +68,18 @@ const DANH_MUC_TINH_NANG = [
     canh_bao: 'Tắt thì tem đã in lâu (đã gửi ERP, đã chốt số) lại sửa / hủy được bởi mọi người có quyền sản xuất.',
     macDinh: true,
   },
+  {
+    // Phạm vi trang Theo dõi PO: BẬT = mọi đơn hàng, TẮT = chỉ đơn tích ở *Chọn đơn hàng (Theo dõi PO)*.
+    // ⚠ `an: true` — gạt ở trang Chọn đơn hàng (`modules/kpiready`), KHÔNG bày ở trang Cài đặt tính năng.
+    // ⚠ Mặc định TẮT ⇒ lỗi đọc DB thì về lại danh sách đã chọn (nhẹ), không tự bung ra toàn bộ.
+    ma: 'THEO_DOI_PO_LAY_TOAN_BO',
+    ten: 'Theo dõi PO lấy toàn bộ đơn hàng',
+    mo_ta: 'Trang Theo dõi PO lấy số liệu của mọi đơn hàng thay vì chỉ các đơn được tích.',
+    khi_tat: 'Chỉ lấy các đơn tích ở Chọn đơn hàng (Theo dõi PO).',
+    canh_bao: '',
+    macDinh: false,
+    an: true,
+  },
 ];
 
 const MA_HOP_LE = new Set(DANH_MUC_TINH_NANG.map((x) => x.ma));
@@ -116,7 +128,7 @@ function xoaCache() { cache = null; cacheHan = 0; }
 // Danh sách đầy đủ cho trang cài đặt: trạng thái thật + mô tả + cờ "đang theo mặc định".
 async function danhSachCauHinh() {
   const m = await layCache();
-  return DANH_MUC_TINH_NANG.map((x) => ({
+  return DANH_MUC_TINH_NANG.filter((x) => !x.an).map((x) => ({
     ma: x.ma,
     ten: x.ten,
     mo_ta: x.mo_ta,

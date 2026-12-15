@@ -17,6 +17,9 @@ router.use(auth);
 //   Người chọn đơn hàng cũng cần xem được kết quả ⇒ route đọc nhận CẢ HAI.
 router.get('/cau-hinh/don-hang', rbac('KPI_DON_HANG_MANAGE'), c.dsDonHang);
 router.put('/cau-hinh/don-hang', rbac('KPI_DON_HANG_MANAGE'), c.luuDonHang);
+// Công tắc "Lấy toàn bộ đơn hàng" (bật ⇒ bỏ qua danh sách tích ở trên).
+router.get('/cau-hinh/pham-vi', rbac('KPI_DON_HANG_MANAGE'), c.phamVi);
+router.put('/cau-hinh/pham-vi', rbac('KPI_DON_HANG_MANAGE'), c.luuPhamVi);
 
 // Danh mục 23 cột + owner + đích gán — cho trang *Hệ thống → Owner checkpoint/checklist* bày đủ cột
 // mà gán owner. ⚠ Route TĨNH `/cot` phải đứng TRƯỚC `/` (Express khớp theo thứ tự khai).

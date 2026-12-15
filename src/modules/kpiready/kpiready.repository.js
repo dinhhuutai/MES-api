@@ -38,6 +38,13 @@ async function dsDonHangChon() {
   return rows;
 }
 
+// Phạm vi "Lấy toàn bộ" (`THEO_DOI_PO_LAY_TOAN_BO`): id mọi đơn hàng. Câu chính vẫn chạy theo mảng id
+// như bình thường ⇒ luật lọc / KPI / Excel không có nhánh thứ hai.
+async function dsMoiDonHangId() {
+  const { rows } = await query('SELECT id FROM don_hang');
+  return rows.map((r) => r.id);
+}
+
 // Danh sách MỌI đơn hàng + cờ đã chọn — cho trang cấu hình ở Hệ thống.
 // ⚠ `so_phan_in` để người chọn biết đơn nào thật sự có hàng; đơn 0 phần in vẫn hiện (có thể vừa tạo).
 async function dsDonHangDeChon({ search = '', chiDaChon = false } = {}) {
@@ -238,6 +245,6 @@ async function dsKhoaOwner() {
 }
 
 module.exports = {
-  coBangKpiDonHang, dsDonHangChon, dsDonHangDeChon, luuDonHangChon, layRows, dsOwner, dsKhoaOwner,
+  coBangKpiDonHang, dsDonHangChon, dsMoiDonHangId, dsDonHangDeChon, luuDonHangChon, layRows, dsOwner, dsKhoaOwner,
   dsDotVai,
 };

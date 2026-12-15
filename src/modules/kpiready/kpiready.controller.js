@@ -13,4 +13,9 @@ const dsDonHang = asyncHandler(async (req, res) => ok(res, await service.dsDonHa
 const luuDonHang = asyncHandler(async (req, res) => ok(res,
   await service.luuDonHangChon(req.body, req.user && req.user.id), 'Đã lưu danh sách đơn hàng'));
 
-module.exports = { duLieu, danhMucCot, dsDonHang, luuDonHang };
+const phamVi = asyncHandler(async (req, res) => ok(res, await service.phamVi()));
+
+const luuPhamVi = asyncHandler(async (req, res) => ok(res,
+  await service.luuPhamVi(req.body, req.user && req.user.id), 'Đã lưu phạm vi Theo dõi PO'));
+
+module.exports = { duLieu, danhMucCot, dsDonHang, luuDonHang, phamVi, luuPhamVi };
