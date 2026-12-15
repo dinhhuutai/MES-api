@@ -40,8 +40,9 @@ async function dsDonHangChon() {
 
 // Phạm vi "Lấy toàn bộ" (`THEO_DOI_PO_LAY_TOAN_BO`): id mọi đơn hàng. Câu chính vẫn chạy theo mảng id
 // như bình thường ⇒ luật lọc / KPI / Excel không có nhánh thứ hai.
+// ⚠ CÙNG thứ tự `dsDonHangChon` / `layRows` (khách → mã đơn): tải theo nhóm (`lo`) nối lại vẫn đúng thứ tự.
 async function dsMoiDonHangId() {
-  const { rows } = await query('SELECT id FROM don_hang');
+  const { rows } = await query('SELECT dh.id FROM don_hang dh JOIN khach_hang kh ON kh.id = dh.khach_hang_id ORDER BY kh.ten_khach_hang, dh.ma_don_hang');
   return rows.map((r) => r.id);
 }
 

@@ -169,7 +169,7 @@ const dem = new Map(); // khóa bộ lọc → { han, p }
 
 async function duLieu(q = {}) {
   if (!(await tinhNangBat(MA_LAY_TOAN_BO))) return duLieuTinh(q);
-  const khoa = JSON.stringify([tachDs(q.donHangIds).sort(), layLoc(q)]);
+  const khoa = JSON.stringify([tachDs(q.donHangIds).sort(), layLoc(q), q.lo ?? null, q.coLo ?? null]);
   const now = Date.now();
   const o = dem.get(khoa);
   if (o && o.han > now) return o.p;
@@ -189,7 +189,15 @@ async function duLieuTinh(q = {}) {
   // phạm vi ra ngoài cấu hình. Phạm vi = mọi đơn (Lấy toàn bộ) hoặc các đơn đã tích.
   const idsChon = toanBo ? await repo.dsMoiDonHangId() : donChon.map((d) => d.id);
   const yeuCau = tachDs(q.donHangIds);
-  const ids = yeuCau.length ? idsChon.filter((id) => yeuCau.includes(id)) : idsChon;
+  const idsPhamVi = yeuCau.length ? idsChon.filter((id) => yeuCau.includes(id)) : idsChon;
+
+  // TẢI THEO NHÓM (`lo` = số thứ tự nhóm từ 0, `coLo` = số đơn / nhóm): FE gọi lần lượt rồi nối `rows`,
+  //   cộng dồn `kpi` (mọi ô KPI là phép đếm ⇒ cộng được) — trang hiện dần thay vì chờ cả nghìn phần in.
+  // ⚠ Không gửi `lo` ⇒ trả trọn phạm vi như cũ (Excel / công cụ khác).
+  const coLo = Math.min(500, Math.max(1, parseInt(q.coLo, 10) || 0)) || null;
+  const lo = q.lo !== undefined && coLo ? Math.max(0, parseInt(q.lo, 10) || 0) : null;
+  const soLo = lo === null ? 1 : Math.max(1, Math.ceil(idsPhamVi.length / coLo));
+  const ids = lo === null ? idsPhamVi : idsPhamVi.slice(lo * coLo, (lo + 1) * coLo);
 
   const rows = ids.length ? await repo.layRows(ids, layLoc(q)) : [];
   await ganDotVai(rows);
@@ -198,8 +206,10 @@ async function duLieuTinh(q = {}) {
     co_bang: coBang,
     lay_toan_bo: toanBo,
     so_don_pham_vi: idsChon.length,
+    lo: lo === null ? 0 : lo,
+    so_lo: soLo,
     don_hang: toanBo ? [] : donChon,
-    don_hang_dang_loc: yeuCau.length ? ids : [],
+    don_hang_dang_loc: yeuCau.length ? idsPhamVi : [],
     cot: dungCot(ownerRows),
     // ⚠ TÁCH RIÊNG khỏi `cot`: bảng KPI vẽ `cot` thành khối 23 cột bên PHẢI — nhét cột trái vào đó
     //   là hiện sai chỗ. FE chỉ dùng mảng này để lấy owner cho cột trái tương ứng.
