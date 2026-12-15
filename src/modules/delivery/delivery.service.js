@@ -123,7 +123,8 @@ async function donHangCuaTem(temIds) {
 // Đơn HIỂN THỊ trên phiếu (khách · đơn ở danh sách / lịch sử / phiếu in). `dsDon` = `donHangCuaTems` (nhiều tem nhất trước).
 //   · Người lập chọn ⇒ đơn đó (phải thuộc các tem, sai ⇒ 422).
 //   · Không chọn mà mọi đơn CÙNG 1 KHÁCH (kể cả khác đơn) ⇒ đơn nhiều tem nhất — khách đúng, không cần hỏi.
-//   · Nhiều khách mà không chọn (FE cũ) ⇒ để trống như trước.
+//   · Không chọn (cùng 1 khách, hoặc FE cũ không hỏi) ⇒ TỰ LẤY ĐƠN ĐẦU TIÊN = đơn nhiều tem nhất — phiếu không bao giờ trống khách.
+//   Phiếu cũ đã lưu trống đơn: câu đọc tự lấy đơn đầu tiên y hệt (`repo.DON_PHIEU_SQL`).
 function donHienThi(dsDon, donChon) {
   const ids = dsDon.map((d) => String(d.id));
   if (donChon) {
@@ -132,8 +133,7 @@ function donHienThi(dsDon, donChon) {
     }
     return String(donChon);
   }
-  const khach = new Set(dsDon.map((d) => String(d.khach_hang_id ?? '')));
-  return ids.length && khach.size === 1 ? ids[0] : null;
+  return ids[0] || null;
 }
 
 // Chuẩn hóa dòng phiếu từ body: `items` [{ temId, nguon, soLuong, klg }] hoặc kiểu cũ `temIds` (giao hết phần còn lại).

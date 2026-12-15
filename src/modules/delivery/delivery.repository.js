@@ -287,6 +287,22 @@ async function donHangCuaTems(temIds) {
   return rows;
 }
 
+// ĐƠN HIỂN THỊ của 1 phiếu giao (alias `gh`): `don_hang_id` đã lưu; phiếu chưa gán đơn (phiếu cũ gom tem nhiều đơn,
+//   lập trước khi có bước chọn) ⇒ TỰ LẤY ĐƠN ĐẦU TIÊN theo đúng thứ tự `donHangCuaTems` (nhiều tem nhất → mã đơn).
+//   ⚠ COALESCE chỉ chạy câu con khi `don_hang_id` NULL ⇒ phiếu thường không tốn thêm gì.
+//   Mọi câu đọc khách · đơn của phiếu đi qua đây (danh sách · lịch sử · đã hoàn thành · hủy · in phiếu · báo cáo).
+const DON_PHIEU_SQL = (gh = 'gh') => `COALESCE(${gh}.don_hang_id, (SELECT mh_d.don_hang_id
+    FROM giao_hang_tem gt_d JOIN tem t_d ON t_d.id = gt_d.tem_id
+    JOIN phieu_san_xuat ps_d ON ps_d.id = t_d.phieu_san_xuat_id
+    JOIN lenh_sx_dot_vai lsd_d ON lsd_d.lenh_san_xuat_id = ps_d.lenh_san_xuat_id
+    JOIN dot_vai_ve dv_d ON dv_d.id = lsd_d.dot_vai_ve_id
+    JOIN phan_in pin_d ON pin_d.id = dv_d.phan_in_id
+    JOIN ma_hang mh_d ON mh_d.id = pin_d.ma_hang_id
+    JOIN don_hang dh_d ON dh_d.id = mh_d.don_hang_id
+   WHERE gt_d.giao_hang_id = ${gh}.id
+   GROUP BY mh_d.don_hang_id, dh_d.ma_don_hang
+   ORDER BY count(DISTINCT t_d.id) DESC, dh_d.ma_don_hang LIMIT 1))`;
+
 // `client` (tùy chọn) = cấp số TRONG transaction lập phiếu, sau khi giữ khóa — 2 người lập phiếu cùng lúc không
 //   lấy trùng số (21/10/2026: người sau từng bị 409 "trùng khóa").
 async function nextMaPhieuGiao(client = null) {
@@ -464,7 +480,7 @@ async function getGiaoHang(giaoHangId) {
             (SELECT count(*) FROM giao_hang_tem gt WHERE gt.giao_hang_id = gh.id)::int AS so_tem,
             (SELECT COALESCE(SUM(gt.so_luong_giao),0)::int FROM giao_hang_tem gt WHERE gt.giao_hang_id = gh.id) AS tong_sl
      FROM giao_hang gh
-     LEFT JOIN don_hang dh ON dh.id = gh.don_hang_id
+     LEFT JOIN don_hang dh ON dh.id = ${DON_PHIEU_SQL()}
      LEFT JOIN khach_hang kh ON kh.id = dh.khach_hang_id
      WHERE gh.id = $1`,
     [giaoHangId]
@@ -480,7 +496,7 @@ const PHIEU_COT = `gh.id, gh.ma_phieu_giao, gh.ngay_giao, gh.trang_thai, gh.ghi_
     (SELECT COALESCE(SUM(gt.so_luong_giao),0)::int FROM giao_hang_tem gt WHERE gt.giao_hang_id = gh.id) AS tong_sl,
     ndt.ho_ten AS nguoi_tao, ndu.ho_ten AS nguoi_cap_nhat`;
 const PHIEU_FROM = `FROM giao_hang gh
-    LEFT JOIN don_hang dh ON dh.id = gh.don_hang_id
+    LEFT JOIN don_hang dh ON dh.id = ${DON_PHIEU_SQL()}
     LEFT JOIN khach_hang kh ON kh.id = dh.khach_hang_id
     LEFT JOIN nguoi_dung ndt ON ndt.id = gh.created_by
     LEFT JOIN nguoi_dung ndu ON ndu.id = gh.updated_by`;
@@ -539,7 +555,7 @@ async function historyGiaoByDate(lsIn) {
                 (SELECT count(*)::text || ' tem' FROM giao_hang_tem gt WHERE gt.giao_hang_id = gh.id)) AS chi_tiet,
               ${maPhan} AS ma_phan
          FROM giao_hang gh
-         LEFT JOIN don_hang dh ON dh.id = gh.don_hang_id
+         LEFT JOIN don_hang dh ON dh.id = ${DON_PHIEU_SQL()}
          LEFT JOIN khach_hang kh ON kh.id = dh.khach_hang_id
          LEFT JOIN nguoi_dung nd ON nd.id = gh.created_by
         WHERE ${LS.ngayHoacTim(ls, 'gh.created_date', '$1', khop)}
@@ -599,7 +615,7 @@ async function doneGiaoByDate(date) {
             COALESCE(a.thoi_gian, gh.updated_date, gh.created_date) AS tg,
             COALESCE(nda.ho_ten, ndu.ho_ten) AS nguoi
        FROM giao_hang gh
-       LEFT JOIN don_hang dh ON dh.id = gh.don_hang_id
+       LEFT JOIN don_hang dh ON dh.id = ${DON_PHIEU_SQL()}
        LEFT JOIN khach_hang kh ON kh.id = dh.khach_hang_id
        LEFT JOIN nguoi_dung ndu ON ndu.id = gh.updated_by
        LEFT JOIN LATERAL (SELECT a2.thoi_gian, a2.nguoi_thuc_hien_id FROM audit_log a2
@@ -858,7 +874,7 @@ module.exports = {
   getGiaoHang, listGiaoHang, getGiaoHangTems, dauPhieuTheoDon, dongXemTruoc, markGiaoDone, applyGiaoLedger, insertGiaoAudit, khoaTemTx, khoaPhieuGiaoTx,
   coCotTichGiao, coCotGiaoHangTai, cotPhieuThem, setGiaoHangTai,
   tichTem, boTichTem, temDaVaoPhieu, traCuuTemTich, ghiAuditTich,
-  historyGiaoByDate, doneGiaoByDate,
+  historyGiaoByDate, doneGiaoByDate, DON_PHIEU_SQL,
   listPhieuGiaoCancelable, temThieuSoDeHuy, revertGiaoLedger, markGiaoHuy, insertHuyPhieuAudit,
   truSoGiaoDong, docDongPhieuTx, xoaDongPhieuTx, coQuyenXoaDongPhieu, insertBoTemAudit,
   insertGiaoHangTaiAudit, coCotKlg, setKlgDong,

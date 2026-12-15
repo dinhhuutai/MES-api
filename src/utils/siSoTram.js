@@ -219,9 +219,10 @@ const MOC_VAO_TEM = {
                         AND to_jsonb(zmtc)->>'kcs_tach_id' = zmt3.id::text)),
     (SELECT min(zmt4.created_date) FROM sua zmt4 WHERE zmt4.tem_id = ${t}.id AND COALESCE(zmt4.so_luong_sua_dat,0) > 0)),
     ${t}.created_date)`,
-  // Giao: OQC cho qua giao lần ĐẦU (lùi về lượt OQC đầu).
-  GIAO: (t) => `(SELECT COALESCE(min(zmt5.created_date) FILTER (WHERE COALESCE(zmt5.sl_qua_giao,0) > 0), min(zmt5.created_date))
-    FROM oqc zmt5 WHERE zmt5.tem_id = ${t}.id)`,
+  // Giao: lúc GN TÍCH TEM (`tem.tg_tich_giao`, mig 092 — bỏ tích ⇒ NULL); chưa tích ⇒ OQC cho qua giao lần ĐẦU (lùi về lượt
+  //   OQC đầu). Màn Giao chỉ hiện tem đã tích ⇒ đồng hồ SLA ở đó luôn chạy từ lúc tích; sĩ số trạm Giao còn gồm tem chưa tích.
+  GIAO: (t) => `COALESCE(${t}.tg_tich_giao, (SELECT COALESCE(min(zmt5.created_date) FILTER (WHERE COALESCE(zmt5.sl_qua_giao,0) > 0), min(zmt5.created_date))
+    FROM oqc zmt5 WHERE zmt5.tem_id = ${t}.id))`,
 };
 
 const LAT_TEST_QA = `LEFT JOIN LATERAL (

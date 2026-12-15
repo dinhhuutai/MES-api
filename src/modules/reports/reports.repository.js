@@ -1,6 +1,8 @@
 'use strict';
 
 const { query } = require('../../config/db');
+// Phiếu chưa gán đơn ⇒ tự lấy đơn đầu tiên (cùng luật danh sách Phiếu giao).
+const { DON_PHIEU_SQL } = require('../delivery/delivery.repository');
 
 async function sanLuong() {
   const { rows } = await query(
@@ -31,7 +33,7 @@ async function giaoHang() {
             (SELECT count(*) FROM giao_hang_tem gt WHERE gt.giao_hang_id=gh.id)::int AS so_tem,
             (SELECT COALESCE(SUM(gt.so_luong_giao),0)::int FROM giao_hang_tem gt WHERE gt.giao_hang_id=gh.id) AS tong_sl
      FROM giao_hang gh
-     LEFT JOIN don_hang dh ON dh.id=gh.don_hang_id
+     LEFT JOIN don_hang dh ON dh.id=${DON_PHIEU_SQL()}
      LEFT JOIN khach_hang kh ON kh.id=dh.khach_hang_id
      ORDER BY gh.created_date DESC`
   );
