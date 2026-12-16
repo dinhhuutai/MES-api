@@ -265,7 +265,7 @@ async function tinhSoLieu(ngay) {
       so_ngay: k < 0 ? null : k, ...dem(ds),
       nguyen_nhan: [...new Set(ds.map((d) => d.ghi_chu).filter(Boolean))].join('; '),
     }));
-    return { ma: n.ma, ten: n.ten, ten_kr: n.ten_kr, nguyen_nhan: n.nguyen_nhan, bp: n.bp, ...dem(n.dots), theo_ngay: dong };
+    return { khoa: n.ma, ten: n.ten, ten_kr: n.ten_kr, nguyen_nhan: n.nguyen_nhan, bp: n.bp, ...dem(n.dots), theo_ngay: dong };
   });
 
   // ── RELEASE: theo nhóm chuyền + Test Run ──
@@ -300,8 +300,8 @@ async function tinhSoLieu(ngay) {
   const nhomRelease = NHOM_CHUYEN.map((n) => {
     const ds = [...theoChuyen.get(n.ma).values()];
     const loi = ds.some((d) => (lenhCuaDot.get(d.id) || []).some((l) => camSet.has(l.lenh_id) || viPhamSet.has(l.lenh_id)));
-    return { ma: n.ma, ten: n.ten, ten_kr: n.ten_kr, ...dem(ds), loi };
-  }).filter((n) => n.phan > 0 || ['MAY', 'BAN', 'ROBOT', 'EP'].includes(n.ma));
+    return { khoa: n.ma, ten: n.ten, ten_kr: n.ten_kr, ...dem(ds), loi };
+  }).filter((n) => n.phan > 0 || ['MAY', 'BAN', 'ROBOT', 'EP'].includes(n.khoa));
   const tongRelease = nhomRelease.reduce((a, n) => ({ don: a.don + n.don, ma: a.ma + n.ma, phan: a.phan + n.phan, sl: a.sl + n.sl }),
     { don: 0, ma: 0, phan: 0, sl: 0 });
   const lenhR2 = lenhIds.filter((id) => ['RELEASE_2', 'SAN_XUAT', 'HOAN_TAT'].includes(lenhInfo.get(id).trang_thai));
