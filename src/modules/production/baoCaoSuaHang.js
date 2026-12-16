@@ -16,7 +16,7 @@ const { nhoDoc } = require('../../utils/cacheDoc');
 const { dungBaoCaoSuaHang } = require('../../utils/baoCaoSuaHang');
 const { MOC_VAO_TEM } = require('../../utils/siSoTram');
 const { coPhanLoaiLoi } = require('./baoCaoKiemHang');
-const { coNhanSua, dangSuaSql } = require('../../utils/choSua');
+const { coNhanSua, dangSuaSql, huChoPhanLoaiSql } = require('../../utils/choSua');
 
 const VN = "AT TIME ZONE 'Asia/Ho_Chi_Minh'";
 const W0 = `(($1::date + time '06:00') ${VN})`;
@@ -49,9 +49,17 @@ async function docTem(tuNgay, denNgay) {
       (SELECT json_agg(json_build_object('tg', n.created_date, 'sl', n.so_luong) ORDER BY n.created_date)
         FROM nhan_sua n WHERE n.tem_id = t.id AND n.loai = 'NHAN' AND NOT n.da_huy) AS nhan`
     : '';
+  // 16/12/2026 — KẾT QUẢ SỬA theo PHÂN LOẠI LỖI: mốc phiếu (audit, kèm phần sửa của tem lúc lưu) + phần hư chờ phân loại lại.
+  const coPll = await coPhanLoaiLoi();
+  const pllCols = !coPll ? ', 0 AS cho_pll, NULL::timestamptz AS tg_pll, NULL::json AS pll_ev' : `, ${huChoPhanLoaiSql('t')}::int AS cho_pll,
+      (SELECT min(zp.created_date) FROM phan_loai_loi zp WHERE zp.tem_id = t.id) AS tg_pll,
+      (SELECT json_agg(json_build_object('tg', a.thoi_gian, 'sua', CASE WHEN a.hanh_dong = 'HUY_PHAN_LOAI_LOI' THEN 0
+          ELSE COALESCE((a.gia_tri_moi->>'sl_kcs_sua')::int, 0) END) ORDER BY a.thoi_gian)
+        FROM audit_log a WHERE a.ten_bang = 'tem' AND a.id_ban_ghi = t.id::text
+          AND a.hanh_dong IN ('PHAN_LOAI_LOI', 'HUY_PHAN_LOAI_LOI')) AS pll_ev`;
   const sql = `WITH tk AS (SELECT k.tem_id FROM kcs k WHERE COALESCE(k.so_luong_loi,0) > 0 AND k.created_date < ${W1}
       UNION SELECT s.tem_id FROM sua s WHERE s.created_date < ${W1})
-    SELECT t.id AS tem_id, t.ma_tem, t.sl_kcs_sua, t.sl_sua_dat, t.sl_sua_huy, ${MOC_VAO_TEM.SUA('t')} AS tg_vao${nhanCols},
+    SELECT t.id AS tem_id, t.ma_tem, t.sl_kcs_sua, t.sl_sua_dat, t.sl_sua_huy, ${MOC_VAO_TEM.SUA('t')} AS tg_vao${nhanCols}${pllCols},
       ls.ma_lenh_san_xuat, cs.ma_chuyen, cs.ten_chuyen, lc.ma_loai AS ma_loai_chuyen,
       pi.phan_in_ids, pi.ma_phan, pi.khach, pi.po, pi.ma_hang, pi.mau_vai, pi.kich_vai, pi.kich_phim, pll.pll_sua, pll.pll_huy,
       ${PCT_CHUYEN_TRUONG} AS chuyen_truong, ${PCT_THO_IN(', ')} AS tho_in, NULL::text AS tho_in_kh,
@@ -82,10 +90,11 @@ async function docTem(tuNgay, denNgay) {
       LEFT JOIN ma_hang mh ON mh.id = pin.ma_hang_id LEFT JOIN don_hang dh ON dh.id = mh.don_hang_id
       LEFT JOIN khach_hang kh ON kh.id = dh.khach_hang_id
       WHERE lsd.lenh_san_xuat_id = COALESCE(ls.lenh_lien_ket_id, ls.id)) pi ON true
-    WHERE ${co ? `${dangSuaSql('t', true)} > 0` : '(COALESCE(t.sl_kcs_sua,0) - COALESCE(t.sl_sua_dat,0) - COALESCE(t.sl_sua_huy,0)) > 0'}
+    WHERE (COALESCE(t.sl_kcs_sua,0) - COALESCE(t.sl_sua_dat,0) - COALESCE(t.sl_sua_huy,0)) > 0
       ${co ? `OR EXISTS (SELECT 1 FROM nhan_sua n2 WHERE n2.tem_id = t.id AND n2.created_date >= ${W0})` : ''}
       OR EXISTS (SELECT 1 FROM kcs k2 WHERE k2.tem_id = t.id AND COALESCE(k2.so_luong_loi,0) > 0 AND k2.created_date >= ${W0})
       OR EXISTS (SELECT 1 FROM sua s2 WHERE s2.tem_id = t.id AND s2.created_date >= ${W0})
+      ${coPll ? `OR EXISTS (SELECT 1 FROM phan_loai_loi p2 WHERE p2.tem_id = t.id AND COALESCE(p2.updated_date, p2.created_date) >= ${W0})` : ''}
       OR EXISTS (SELECT 1 FROM qc_tra_ve r2 WHERE r2.tem_id = t.id AND r2.loai = 'OQC_SUA' AND r2.created_date >= ${W0})
       OR EXISTS (SELECT 1 FROM audit_log a2 WHERE a2.ten_bang = 'tem' AND a2.id_ban_ghi = t.id::text
         AND a2.hanh_dong IN ${TEM_SUA_AUDIT} AND a2.thoi_gian >= ${W0})`;

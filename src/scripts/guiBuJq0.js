@@ -12,7 +12,7 @@
 //     node src/scripts/guiBuJq0.js                         ⇒ CHẠY THỬ hôm nay: chỉ đọc DB, liệt kê — không gọi ERP.
 //     node src/scripts/guiBuJq0.js --ngay=2026-12-16       ⇒ 1 ngày khác
 //     node src/scripts/guiBuJq0.js --tu=2026-12-15 --den=2026-12-16
-//     … thêm --chay  ⇒ gửi thật (tuần tự từng tem).
+//     … thêm --chay  ⇒ gửi thật (tuần tự từng tem) · --gioi-han=1 ⇒ chỉ gửi 1 lượt đầu để thử ERP.
 // ⚠ API "GN tích tem giao" (ERP_GUI_TICH_GIAO) phải BẬT ở Cài đặt API — tắt thì script dừng, không tiêu số IDMES.
 // ⚠ In PGHOST / PGDATABASE ở đầu — `.env` backend có thể trỏ PRODUCTION.
 // ⚠ Gửi IDMES MỚI: nếu ERP đã nhận mà MES mất dòng Lịch sử API thì sẽ thành 2 chứng từ — kiểm bên ERP trước khi --chay.
@@ -33,6 +33,7 @@ const homNayVn = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 
 const TU = arg('tu') || arg('ngay') || homNayVn();
 const DEN = arg('den') || arg('ngay') || TU;
 const MA_API = tichGiaoErp.MA_API;
+const GIOI_HAN = parseInt(arg('gioi-han'), 10) || 0; // --gioi-han=N ⇒ chỉ gửi N lượt đầu (thử ERP trước)
 const gioVn = (d) => new Date(new Date(d).getTime() + 7 * 3600e3).toISOString().replace('T', ' ').slice(0, 19);
 
 // Tem đang tích trong khoảng + SL lúc tích theo nguồn (còn giao + giao sau giờ tích).
@@ -84,7 +85,7 @@ const SQL_DA_GUI = `SELECT DISTINCT a.id_ban_ghi, a.gia_tri_moi->'gui'->>'Maquet
   }
 
   const dem = { ok: 0, bo_qua: 0, loi: 0 };
-  for (const v of viec) {
+  for (const v of (GIOI_HAN ? viec.slice(0, GIOI_HAN) : viec)) {
     const nhan = `  • ${gioVn(v.t.tg_tich_giao)} ${v.maquet} (${v.nguon}) SL ${v.sl}`;
     if (!CHAY) { console.log(nhan); continue; }
     try {
