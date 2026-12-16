@@ -232,11 +232,8 @@ async function createGiaoHang({ items, temIds, ngayGiao, ghiChu, giaoHangTai, xa
   //   người sau chờ, đọc số mới, thiếu thì báo lỗi và KHÔNG để lại phiếu treo.
   const id = await withTransaction(async (client) => {
     await repo.khoaTemTx(client, temIdList);
-    // Số dự phòng `PG…` (ERP không cấp) ⇒ cấp LẠI trong transaction dưới khóa: 2 người lập phiếu cùng lúc từng
-    //   lấy trùng số và người sau nhận lỗi "trùng khóa". Số do ERP cấp thì giữ nguyên.
-    const maDung = laIdErp(maPhieu) ? maPhieu : await repo.nextMaPhieuGiao(client);
     const ghId = await repo.createGiaoHang(client, {
-      maPhieu: maDung, donHangId, ngayGiao, ghiChu,
+      maPhieu, donHangId, ngayGiao, ghiChu,
       giaoHangTai: typeof giaoHangTai === 'string' ? giaoHangTai.trim().slice(0, 500) || null : null,
     }, actorId);
     for (const it of list) await repo.addTem(client, ghId, it.temId, it.soLuong, it.nguon, actorId);
@@ -274,21 +271,23 @@ async function chotGiaoTx(client, giaoHangId, actorId) {
   await repo.markGiaoDone(client, giaoHangId, actorId);
 }
 
-// SỐ PHIẾU GIAO — ưu tiên số do ERP cấp, lỗi/tắt thì lùi về dãy MES `PG0001`.
+// SỐ PHIẾU GIAO — BẮT BUỘC số do ERP cấp (16/12/2026, người dùng chốt: "không lấy được ID phiếu giao thì không được giao,
+//   phải chờ lấy được ID từ ERP, không lấy từ MES"). ERP lỗi / API tắt / ERP trả số trùng ⇒ BÁO LỖI, KHÔNG lập phiếu, tem
+//   vẫn nằm ở Danh sách tem giao để bấm lại. (Trước đây lùi về dãy MES `PG0001` — phiếu PG cũ vẫn "Gửi lại ERP" được.)
 // ⚠⚠ GỌI TRƯỚC transaction: mỗi lượt gọi TIÊU MỘT SỐ của ERP, và gọi HTTP bên trong transaction sẽ
 //   giữ khóa bảng `giao_hang` suốt thời gian chờ mạng (xấu nhất ~33s với retry).
-// ⚠⚠ CỐ Ý KHÔNG CHẶN khi ERP lỗi (khác `erpTemBarcode` chặn in tem): tem là thứ ERP BẮT BUỘC quét,
-//   còn số phiếu giao thì không — chặn ở đây là xưởng không giao được hàng vì mạng.
-// ⚠ Vẫn phải kiểm TRÙNG: ERP restart/đếm lại có thể cấp số đã dùng, mà `ma_phieu_giao` là UNIQUE ⇒
-//   INSERT sẽ nổ giữa transaction. Trùng thì lùi về dãy MES + ghi cảnh báo.
 async function layMaPhieuGiao(actorId) {
   let ma = null;
   try { ma = await erp.layIdPhieuGiao(actorId); } catch (e) { ma = null; }
-  if (ma) {
-    if (!(await repo.maPhieuGiaoDaDung(ma))) return ma;
-    console.warn(`[lay-id-phieu-giao] ⚠ ERP cấp số "${ma}" nhưng MES đã có phiếu mang mã này — dùng dãy MES`);
+  if (!ma || !laIdErp(ma)) {
+    throw new AppError('Chưa lấy được ID phiếu giao từ ERP (API "Lấy ID phiếu giao" lỗi hoặc đang tắt) — chưa lập phiếu, thử lại sau',
+      { status: 409, errorCode: 'CHUA_CO_ID' });
   }
-  return repo.nextMaPhieuGiao();
+  if (await repo.maPhieuGiaoDaDung(ma)) {
+    throw new AppError(`ERP cấp số "${ma}" nhưng MES đã có phiếu mang mã này — chưa lập phiếu, thử lại sau`,
+      { status: 409, errorCode: 'TRUNG_ID' });
+  }
+  return ma;
 }
 
 async function listGiaoHang(q = {}) {

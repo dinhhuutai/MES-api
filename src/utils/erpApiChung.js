@@ -12,8 +12,7 @@
 //
 // ⚠⚠ HAI KIỂU HÀNH XỬ KHI LỖI — ĐỪNG DÙNG NHẦM (bài học từ 2 API cũ):
 //   · **CHIỀU XIN SỐ** (`layIdPhieuGiao`): mỗi lần gọi TIÊU MỘT SỐ của ERP. Lỗi ⇒ **trả `null`** để
-//     bên gọi tự quyết (ở đây: lùi về mã phiếu MES tự sinh). CỐ Ý KHÔNG ném lỗi chặn việc giao hàng —
-//     khác `erpTemBarcode` (chặn in tem) vì tem là thứ ERP BẮT BUỘC quét, còn số phiếu giao thì không.
+//     bên gọi tự quyết — lập phiếu giao (`delivery.service layMaPhieuGiao`) CHẶN, không lập phiếu (16/12/2026).
 //   · **CHIỀU ĐẨY** (`guiPhieuGiao` / `guiPhanLoaiLoi`): **KHÔNG BAO GIỜ ném lỗi ra ngoài** và bên gọi
 //     KHÔNG `await` — nghiệp vụ đã ghi xong vào MES rồi, ERP chỉ là bên nhận tin. Timeout 10s × 3 lần
 //     ⇒ xấu nhất ~33s, chặn response từng ấy là hỏng thao tác của người dùng.
@@ -234,7 +233,7 @@ async function layIdPhieuGiao(actorId = null) {
   if (!kq.ok) return null;
   const s = idPhieuTuPhanHoi(kq.data) || '';
   if (!s) {
-    console.warn('[lay-id-phieu-giao] ⚠ ERP trả về thành công nhưng không có id — dùng mã MES tự sinh');
+    console.warn('[lay-id-phieu-giao] ⚠ ERP trả về thành công nhưng không có id — không lập phiếu');
     return null;
   }
   return s;
