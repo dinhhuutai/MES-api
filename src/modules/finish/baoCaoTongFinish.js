@@ -235,15 +235,18 @@ function dongBaoCao(f, p) {
 //   lưu điều phối xóa ngay (`xoaNhom`). Dùng chung với Báo cáo tổng DONE.
 const TTL_BAO_CAO = 90000;
 const NHOM_CACHE = ['bao-cao-tong-finish', 'bao-cao-tong-done'];
+// 2 tập (11/12/2026, FE chọn xem): CỘNG DỒN = chưa finish có hạn finish ≤ ngày cuối (tồn chuyển tiếp) + đã finish có ngày
+//   finish trong khoảng · THEO NGÀY CHỌN = hạn finish trong khoảng (đã / chưa finish theo tình trạng hiện tại).
+//   Dùng chung Báo cáo điều phối (`dieuphoi/baoCaoDieuPhoi.js` — mục FINISH "mục tiêu hôm nay" = tập cộng dồn của ngày đó).
+const tapFinish = (f, tu, den) => ({
+  cong_don: f.finish ? (!!f.ngay_finish && f.ngay_finish >= tu && f.ngay_finish <= den) : (!!f.han_giao_hang && f.han_giao_hang <= den),
+  trong_ky: !!f.han_giao_hang && f.han_giao_hang >= tu && f.han_giao_hang <= den,
+});
+
 function baoCaoTongFinish(tu, den) {
   return nhoDoc('bao-cao-tong-finish', { tu, den }, async () => {
-    // 2 tập (11/12/2026, FE chọn xem): CỘNG DỒN = chưa finish có hạn finish ≤ ngày cuối (tồn chuyển tiếp) + đã finish có ngày
-    //   finish trong khoảng · THEO NGÀY CHỌN = hạn finish trong khoảng (đã / chưa finish theo tình trạng hiện tại).
-    //   Ứng viên `BAO_CAO` (đợt sống hạn ≤ ngày cuối + finish trong khoảng) đã chứa đủ cả 2.
-    const coCo = (f) => ({
-      cong_don: f.finish ? (!!f.ngay_finish && f.ngay_finish >= tu && f.ngay_finish <= den) : (!!f.han_giao_hang && f.han_giao_hang <= den),
-      trong_ky: !!f.han_giao_hang && f.han_giao_hang >= tu && f.han_giao_hang <= den,
-    });
+    // Ứng viên `BAO_CAO` (đợt sống hạn ≤ ngày cuối + finish trong khoảng) đã chứa đủ cả 2 tập của `tapFinish`.
+    const coCo = (f) => tapFinish(f, tu, den);
     const ds = (await docFinish({ cheDo: 'BAO_CAO', tuNgay: tu, denNgay: den }))
       .map((f) => ({ f, c: coCo(f) })).filter((x) => x.c.cong_don || x.c.trong_ky);
     const items = await dongTuFinish(ds.map((x) => x.f), (f, i) => ds[i].c);
@@ -341,4 +344,4 @@ async function dotVaiPhanIn(phanInId) {
   return rows.map((r) => ({ ...r, ten_giai_doan: r.stage ? (STAGE_LABEL[r.stage] || r.stage) : null }));
 }
 
-module.exports = { baoCaoTongFinish, dongTuFinish, TTL_BAO_CAO, luuDieuPhoi, lichSuDieuPhoi, dotVaiPhanIn, AUDIT_DIEU_PHOI };
+module.exports = { baoCaoTongFinish, tapFinish, dongTuFinish, TTL_BAO_CAO, luuDieuPhoi, lichSuDieuPhoi, dotVaiPhanIn, AUDIT_DIEU_PHOI };

@@ -162,7 +162,10 @@ function suKienPhanLoai(r) {
     });
   }
 
-  const conNay = Math.max(0, so(r.sl_kcs_sua) - so(r.cho_pll) - so(r.sl_sua_dat) - so(r.sl_sua_huy));
+  // Hư CHƯA phân loại lỗi lần nào (không phiếu, không lượt Sửa — `choSua.vaoSuaDuocSql`) ⇒ chưa phải sửa: không dựng điều chỉnh
+  //   (trước đó cả phần hư chờ phân loại lọt vào "Nhận (phải sửa)" qua dòng ĐIỀU CHỈNH — lệch Excel Nhật ký kiểm hàng sửa).
+  const conNay = r.vao_sua_duoc === false ? 0
+    : Math.max(0, so(r.sl_kcs_sua) - so(r.cho_pll) - so(r.sl_sua_dat) - so(r.sl_sua_huy));
   const lech = conNay - ev.reduce((s, e) => s + e.d, 0);
   if (lech) {
     const t0 = ms(r.tg_pll) ?? ms(r.tg_vao) ?? (ev.length ? Math.min(...ev.map((e) => e.t)) : null);

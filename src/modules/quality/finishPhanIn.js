@@ -74,6 +74,11 @@ const UNG = {
   IDS: 'SELECT unnest($1::uuid[])',
 };
 
+// Lệnh "chạy xong" (dùng trong LATERAL gom phiếu của 1 lệnh): lệnh SAN_XUAT/HOAN_TAT, có phiếu HOÀN TẤT, không phiếu ĐANG CHẠY.
+//   `l` = alias lệnh (có cột trang_thai), `p` = alias phiếu sản xuất đang gom. Dùng chung với Báo cáo tiến độ giao.
+const lenhXongSql = (l, p) => `(${l}.trang_thai IN ('SAN_XUAT', 'HOAN_TAT') AND bool_or(${p}.trang_thai = 'HOAN_TAT') IS TRUE
+  AND NOT COALESCE(bool_or(${p}.trang_thai = 'DANG_CHAY'), false))`;
+
 async function sqlFinish(ung) {
   const chuyenTem = await chuyenTemSql();
   const pll = (await coPhanLoaiLoi())
@@ -89,8 +94,7 @@ async function sqlFinish(ung) {
       SELECT lenh.phan_in_id, count(*)::int AS so_lenh, count(*) FILTER (WHERE NOT ph.xong)::int AS so_lenh_chua_xong,
              max(ph.tg_kt) AS tg_hoan_tat, max(ph.tg_bd) AS tg_chay
         FROM lenh CROSS JOIN LATERAL (
-          SELECT (lenh.trang_thai IN ('SAN_XUAT', 'HOAN_TAT') AND bool_or(p.trang_thai = 'HOAN_TAT') IS TRUE
-                  AND NOT COALESCE(bool_or(p.trang_thai = 'DANG_CHAY'), false)) AS xong,
+          SELECT ${lenhXongSql('lenh', 'p')} AS xong,
                  max(p.tg_kt) FILTER (WHERE p.trang_thai = 'HOAN_TAT') AS tg_kt,
                  max(p.tg_bd) FILTER (WHERE p.trang_thai <> 'HUY') AS tg_bd
             FROM phieu_san_xuat p WHERE p.lenh_san_xuat_id = lenh.id) ph
@@ -314,4 +318,4 @@ async function datMoDieuKien(phanInId, mo, lyDo, actorId) {
   return kq;
 }
 
-module.exports = { docFinish, danhSachFinishPhanIn, danhSachMoDieuKien, chuyenFinish, huyChuyenFinish, datMoDieuKien };
+module.exports = { lenhXongSql, docFinish, danhSachFinishPhanIn, danhSachMoDieuKien, chuyenFinish, huyChuyenFinish, datMoDieuKien };

@@ -5,6 +5,7 @@ const asyncHandler = require('../../utils/asyncHandler');
 const { ok, created } = require('../../utils/response');
 const { nhoDoc } = require('../../utils/cacheDoc');
 const { thamSoLichSu } = require('../../utils/lichSuTim');
+const { baoCaoTienDoGiao: baoCaoTienDoGiaoSvc } = require('./baoCaoTienDoGiao');
 
 // Tem chờ giao dùng chung kết quả giữa mọi người xem (`utils/cacheDoc.js` — ghi là hết hiệu lực ngay).
 const temSanSang = asyncHandler(async (req, res) => {
@@ -15,6 +16,11 @@ const temSanSang = asyncHandler(async (req, res) => {
 const tonKcs = asyncHandler(async (req, res) => ok(res, await service.listTonKcs()));
 const temChuaGiao = asyncHandler(async (req, res) => ok(res, await service.listTemChuaGiao(req.query)));
 const baoCaoDoanhThu = asyncHandler(async (req, res) => ok(res, await service.baoCaoDoanhThu(req.query)));
+// Báo cáo tiến độ giao (16/12/2026) — đợt vải đúng hạn / trễ / quá hạn chưa giao. Dùng chung kết quả giữa người xem.
+const baoCaoTienDoGiao = asyncHandler(async (req, res) => {
+  const q = { tuNgay: req.query.tuNgay, denNgay: req.query.denNgay, gomHeThong: req.query.gomHeThong === '1' };
+  return ok(res, await nhoDoc('delivery.tienDoGiao', q, () => baoCaoTienDoGiaoSvc(q)));
+});
 const list = asyncHandler(async (req, res) => ok(res, await service.listGiaoHang(req.query)));
 
 // Sidebar Lịch sử / Đã hoàn thành của màn *Danh sách tem giao* (khuôn chung các màn xác nhận).
@@ -107,7 +113,7 @@ const lichSuDieuPhoiDone = asyncHandler(async (req, res) => ok(res,
   await doneDelivery.lichSuDieuPhoiDone(kiemPhanIn(req.params.phanInId))));
 
 module.exports = {
-  temSanSang, tonKcs, temChuaGiao, baoCaoDoanhThu, list, detail, create, confirm, temChoTich, tich, boTich, traCuuTich,
+  temSanSang, tonKcs, temChuaGiao, baoCaoDoanhThu, baoCaoTienDoGiao, list, detail, create, confirm, temChoTich, tich, boTich, traCuuTich,
   history, done, cancelable, huy, boTem, themTem, guiLaiErp, datGiaoHangTai, datKlg, donHangCuaTem, xemTruocPhieu, nguoiLapPhieu,
   dsDoneDelivery, xacNhanDone, huyXacNhanDone,
   kyNhanDone, huyKyNhanDone, traCuuKyNhanDone, luuDieuPhoiDone, lichSuDieuPhoiDone,

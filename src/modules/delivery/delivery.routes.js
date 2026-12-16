@@ -14,6 +14,7 @@ router.get('/ton-kcs', rbac('DELIVERY_VIEW', 'DELIVERY_MANAGE'), c.tonKcs);
 // Danh sách tem chưa giao (modal màn Giao, 16/12/2026) + Báo cáo doanh thu (trang Giao hàng) — route tĩnh, trước `/:id`.
 router.get('/tem-chua-giao', rbac('DELIVERY_VIEW', 'DELIVERY_MANAGE'), c.temChuaGiao);
 router.get('/bao-cao-doanh-thu', rbac('DELIVERY_VIEW', 'DELIVERY_MANAGE'), c.baoCaoDoanhThu);
+router.get('/bao-cao-tien-do-giao', rbac('DELIVERY_VIEW', 'DELIVERY_MANAGE'), c.baoCaoTienDoGiao);
 
 // ─── Chốt chặn "bán hàng tích tem" (mig 092) — trang ở module Hệ thống ──────────────────────
 // ⚠⚠ 4 route TĨNH này phải đứng TRƯỚC `/:id` (Express khớp theo thứ tự) — đặt sau là `/tich` bị

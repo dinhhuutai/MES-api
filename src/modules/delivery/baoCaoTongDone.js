@@ -45,6 +45,13 @@ function truongDone({ f, g, kq, c }) {
   };
 }
 
+// Tập CỘNG DỒN (chưa DONE hạn ≤ ngày cuối + đã DONE có ngày DONE trong khoảng) / THEO NGÀY CHỌN (hạn trong khoảng) của 1
+//   phần in (`kq` = `danhGiaDone`, `han` = hạn DONE). Dùng chung Báo cáo điều phối (mục DONE "mục tiêu hôm nay").
+const tapDone = (kq, han, tu, den) => ({
+  cong_don: kq.done ? (!!kq.ngay_done && kq.ngay_done >= tu && kq.ngay_done <= den) : (!!han && han <= den),
+  trong_ky: !!han && han >= tu && han <= den,
+});
+
 function baoCaoTongDone(tu, den) {
   return nhoDoc('bao-cao-tong-done', { tu, den }, async () => {
     const [fs, idsDone] = await Promise.all([
@@ -60,11 +67,7 @@ function baoCaoTongDone(tu, den) {
     tat.forEach((f) => {
       const g = giao.get(String(f.phan_in_id)) || null;
       const kq = danhGiaDone(f, g);
-      const han = f.han_giao_hang || null;
-      const c = {
-        cong_don: kq.done ? (!!kq.ngay_done && kq.ngay_done >= tu && kq.ngay_done <= den) : (!!han && han <= den),
-        trong_ky: !!han && han >= tu && han <= den,
-      };
+      const c = tapDone(kq, f.han_giao_hang || null, tu, den);
       if (c.cong_don || c.trong_ky) ds.push({ f, g, kq, c });
     });
     const items = await dongTuFinish(ds.map((x) => x.f), (f, i) => truongDone(ds[i]));
@@ -72,4 +75,4 @@ function baoCaoTongDone(tu, den) {
   }, TTL_BAO_CAO, { boQuaPhienBan: true });
 }
 
-module.exports = { baoCaoTongDone };
+module.exports = { baoCaoTongDone, tapDone };

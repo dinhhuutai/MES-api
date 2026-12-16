@@ -115,6 +115,7 @@ app.use('/api/hskt', hsktRoutes);
 app.use('/api/gom-set', gomsetRoutes);
 app.use('/api/planning', planningRoutes);
 app.use('/api/ke-hoach-tu-dong', require('./modules/kehoachtudong/kehoachtudong.routes')); // 13/12/2026 — xếp lịch khu Máy
+app.use('/api/bao-cao-dieu-phoi', require('./modules/dieuphoi/dieuphoi.routes')); // 16/12/2026 — Báo cáo điều phối nhà máy
 app.use('/api/production', productionRoutes);
 app.use('/api/quality', qualityRoutes);
 app.use('/api/giao-hang', deliveryRoutes);

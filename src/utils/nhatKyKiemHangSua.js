@@ -6,7 +6,9 @@
 //   · tem CÒN TỒN chưa xác nhận sửa tới hết kỳ (đã phân loại lỗi) — kể cả tồn từ trước kỳ.
 // Cột (khớp tờ ERP mẫu: tem phân loại 27/11, nhận sửa + xác nhận 78/95 ngày 30/11 ⇒ Tồn đầu 95 · Đã sửa 95 · Nhận 95 · Đạt 78 · Tồn cuối 17):
 //   TONG   = xác nhận trong kỳ (đạt + hủy) + còn tồn cuối kỳ            (phần tem phải sửa của kỳ)
-//   SỬA    : Phải sửa = phần phân loại TRONG kỳ · Tồn đầu = TONG − Phải sửa · Tồn cuối = CHƯA NHẬN SỬA · Đã sửa = TONG − Tồn cuối
+//   SỬA    : Phải sửa = phần phân loại TRONG kỳ · Tồn đầu = TONG − Phải sửa · Đã sửa = xác nhận sửa trong kỳ (đạt + hủy) ·
+//            Tồn cuối = chưa xác nhận sửa cuối kỳ (chờ nhận + đang sửa) — CÙNG luật khối Kết quả sửa của màn Báo cáo sửa hàng
+//            (`utils/baoCaoSuaHang.suKienPhanLoai`, 16/12/2026) ⇒ Tồn đầu + Phải sửa − Đã sửa = Tồn cuối.
 //   KIỂM   : Nhận = tem NHẬN SỬA TRONG kỳ · Đạt / Hủy = lượt xác nhận trong kỳ · Tồn cuối = đã nhận sửa mà chưa xác nhận ·
 //            Tồn đầu = Tồn cuối + Đạt + Hủy − Nhận (16/12/2026, người dùng: "nhận / xác nhận từ mấy ngày trước thì phải nằm ở
 //            Tồn đầu") ⇒ khớp Tồn đầu + Nhận − Đạt − Hủy = Tồn cuối. Nhận trong kỳ vượt phần đó (dữ liệu lệch) ⇒ cắt về.
@@ -53,10 +55,10 @@ function dungDong(r, { tu, den, denNgay }) {
 
   const phaiSua = Math.min(tong, duong(suaCuoi - suaDau));
   const chuaNhan = Math.min(ton, duong(r.cho_nhan) + duong(r.nhan_sau));
-  const daSua = tong - chuaNhan;
+  const daSua = dat + huy;
   const tonCuoiKiem = ton - chuaNhan;
   const coNhanKy = r.nhan_ky != null;
-  const nhanKiem = coNhanKy ? Math.min(duong(r.nhan_ky), tonCuoiKiem + dat + huy) : daSua;
+  const nhanKiem = coNhanKy ? Math.min(duong(r.nhan_ky), tonCuoiKiem + dat + huy) : tong - chuaNhan;
   const kiemTonDau = coNhanKy ? tonCuoiKiem + dat + huy - nhanKiem : 0;
   const tgPll = pl.filter((p) => p.t < den && p.sua > 0).pop() || pl[0] || null;
   const ngayPll = tgPll ? ngayVn(tgPll.t) : null;
@@ -71,7 +73,7 @@ function dungDong(r, { tu, den, denNgay }) {
     khach: r.khach || null, po: r.po || null, ma_hang: r.ma_hang || null, ma_phan: r.ma_phan || null,
     mau_vai: r.mau_vai || null, kich_vai: r.kich_vai || null, kich_phim: r.kich_phim || null,
     tinh_chat_in: r.tinh_chat_in || null, sldh: so(r.so_luong_don_hang) || null,
-    ton_dau: tong - phaiSua, phai_sua: phaiSua, da_sua: daSua, ton_cuoi_sua: chuaNhan,
+    ton_dau: tong - phaiSua, phai_sua: phaiSua, da_sua: daSua, ton_cuoi_sua: ton,
     kiem_ton_dau: kiemTonDau, nhan: nhanKiem, dat, huy, ton_cuoi_kiem: tonCuoiKiem, tong_ton: ton,
     nguoi_sua: khacNhau(trongKy.map((s) => s.nguoi_sua)).join(', ') || null,
     nhan_vien_kiem: khacNhau(trongKy.map((s) => s.nguoi_sua || s.nguoi)).join(', ') || null,

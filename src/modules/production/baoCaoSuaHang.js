@@ -16,7 +16,7 @@ const { nhoDoc } = require('../../utils/cacheDoc');
 const { dungBaoCaoSuaHang } = require('../../utils/baoCaoSuaHang');
 const { MOC_VAO_TEM } = require('../../utils/siSoTram');
 const { coPhanLoaiLoi } = require('./baoCaoKiemHang');
-const { coNhanSua, dangSuaSql, huChoPhanLoaiSql } = require('../../utils/choSua');
+const { coNhanSua, dangSuaSql, huChoPhanLoaiSql, vaoSuaDuocSql } = require('../../utils/choSua');
 
 const VN = "AT TIME ZONE 'Asia/Ho_Chi_Minh'";
 const W0 = `(($1::date + time '06:00') ${VN})`;
@@ -51,7 +51,9 @@ async function docTem(tuNgay, denNgay) {
     : '';
   // 16/12/2026 — KẾT QUẢ SỬA theo PHÂN LOẠI LỖI: mốc phiếu (audit, kèm phần sửa của tem lúc lưu) + phần hư chờ phân loại lại.
   const coPll = await coPhanLoaiLoi();
-  const pllCols = !coPll ? ', 0 AS cho_pll, NULL::timestamptz AS tg_pll, NULL::json AS pll_ev' : `, ${huChoPhanLoaiSql('t')}::int AS cho_pll,
+  //   + `vao_sua_duoc` (`choSua.vaoSuaDuocSql`): hư CHƯA phân loại lỗi lần nào ⇒ chưa phải sửa.
+  const pllCols = !coPll ? ', 0 AS cho_pll, NULL::timestamptz AS tg_pll, NULL::json AS pll_ev, NULL::boolean AS vao_sua_duoc'
+    : `, ${huChoPhanLoaiSql('t')}::int AS cho_pll, ${vaoSuaDuocSql('t')} AS vao_sua_duoc,
       (SELECT min(zp.created_date) FROM phan_loai_loi zp WHERE zp.tem_id = t.id) AS tg_pll,
       (SELECT json_agg(json_build_object('tg', a.thoi_gian, 'sua', CASE WHEN a.hanh_dong = 'HUY_PHAN_LOAI_LOI' THEN 0
           ELSE COALESCE((a.gia_tri_moi->>'sl_kcs_sua')::int, 0) END) ORDER BY a.thoi_gian)

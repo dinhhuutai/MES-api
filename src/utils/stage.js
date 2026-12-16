@@ -114,8 +114,12 @@ function readyFallback(pinId) {
 //   lệnh công đoạn cuối thì lấy lệnh công đoạn đầu (tem khô xong ⇒ `CHO_CD_SAU` ⇒ rơi nhánh "Chờ sản xuất"). Kiếng ủi có In
 //   thường: lệnh In thường trước lệnh ép (tem ép không KCS). Thứ tự = `luongSanXuat.thuTuLenhDotSql`.
 function dotSource(pinId) {
+  return dotSourceDk(`d.phan_in_id=${pinId}`);
+}
+// Cùng rowsource nhưng lọc đợt `d` theo điều kiện tùy ý (vd `d.id = ANY($1::uuid[])` — Báo cáo điều phối, 16/12/2026).
+function dotSourceDk(dk) {
   const lenh = (col) => `(SELECT ls.${col} FROM lenh_sx_dot_vai lsd JOIN lenh_san_xuat ls ON ls.id=lsd.lenh_san_xuat_id WHERE lsd.dot_vai_ve_id=d.id AND ls.trang_thai<>'HUY' ORDER BY ${thuTuLenhDotSql('ls', 'd.phan_in_id')} LIMIT 1)`;
-  return `SELECT d.id, d.phan_in_id, d.tg_chuyen_ready, d.created_date, ${lenh('id')} AS lenh_id, ${lenh('trang_thai')} AS lenh_tt FROM dot_vai_ve d WHERE d.phan_in_id=${pinId} AND d.trang_thai NOT IN ('DA_GOP','DA_HUY') AND d.tg_chuyen_ready IS NOT NULL`;
+  return `SELECT d.id, d.phan_in_id, d.tg_chuyen_ready, d.created_date, ${lenh('id')} AS lenh_id, ${lenh('trang_thai')} AS lenh_tt FROM dot_vai_ve d WHERE ${dk} AND d.trang_thai NOT IN ('DA_GOP','DA_HUY') AND d.tg_chuyen_ready IS NOT NULL`;
 }
 
 // Biểu thức SCALAR: stage dominant của phần in `pinId` (dùng ở orders.stageCondition).
@@ -167,5 +171,5 @@ function chipCondition(chip, pinId = 'pin.id') {
 
 module.exports = {
   STAGE_ORDER, ORDER_SQL_ARRAY, CHIP_STAGES, STAGE_LABEL,
-  dotStageCase, readyFallback, dotSource, dominantStageScalar, chipCondition, lenhStageCase,
+  dotStageCase, readyFallback, dotSource, dotSourceDk, dominantStageScalar, chipCondition, lenhStageCase,
 };
