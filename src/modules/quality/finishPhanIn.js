@@ -79,6 +79,8 @@ async function sqlFinish(ung) {
   const pll = (await coPhanLoaiLoi())
     ? 'UNION ALL SELECT p.tem_id, COALESCE(p.updated_date, p.created_date) FROM phan_loai_loi p WHERE COALESCE(p.sl_huy_luc_luu, 0) > 0'
     : '';
+  // Vải hư / thiếu gắn tem đã HỦY không tính (như `soPhanSlBs` / `getRun.printed_huy`). Nạp lười tránh vòng require.
+  const coVaiTem = await require('../production/production.repository').vaiHuyCoCotTem();
   return `WITH ung AS MATERIALIZED (SELECT DISTINCT u.phan_in_id FROM (${ung}) u(phan_in_id) WHERE u.phan_in_id IS NOT NULL),
     lenh AS MATERIALIZED (
       SELECT DISTINCT dv.phan_in_id, ls.id, ls.trang_thai FROM ung JOIN dot_vai_ve dv ON dv.phan_in_id = ung.phan_in_id
@@ -127,7 +129,8 @@ async function sqlFinish(ung) {
       SELECT COALESCE(v.lenh_san_xuat_id, vps.lenh_san_xuat_id) AS lenh_id, v.phan_in_id,
              COALESCE(sum(v.so_luong) FILTER (WHERE COALESCE(v.loai, 'HUY') = 'HUY'), 0)::int AS hu,
              COALESCE(sum(v.so_luong) FILTER (WHERE v.loai = 'THIEU'), 0)::int AS thieu
-        FROM vai_huy v LEFT JOIN phieu_san_xuat vps ON vps.id = v.phieu_san_xuat_id GROUP BY 1, 2),
+        FROM vai_huy v LEFT JOIN phieu_san_xuat vps ON vps.id = v.phieu_san_xuat_id
+        ${coVaiTem ? "LEFT JOIN tem vt ON vt.id = v.tem_id WHERE vt.trang_thai IS DISTINCT FROM 'HUY'" : ''} GROUP BY 1, 2),
     vh AS (
       SELECT lenh.phan_in_id, sum(vv.hu)::int AS vai_hu, sum(vv.thieu)::int AS vai_thieu
         FROM vv JOIN lenh ON lenh.id = vv.lenh_id AND (vv.phan_in_id IS NULL OR vv.phan_in_id = lenh.phan_in_id)
