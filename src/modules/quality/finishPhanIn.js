@@ -123,12 +123,22 @@ async function sqlFinish(ung) {
       SELECT ta.phan_in_id, max(e.tg) AS tg FROM ta JOIN (
           SELECT s.tem_id, s.created_date AS tg FROM sua s WHERE ${notCancelledQc('s', 'sua')} ${pll}
         ) e ON e.tem_id = ta.id GROUP BY ta.phan_in_id),
+    vv AS (
+      SELECT COALESCE(v.lenh_san_xuat_id, vps.lenh_san_xuat_id) AS lenh_id, v.phan_in_id,
+             COALESCE(sum(v.so_luong) FILTER (WHERE COALESCE(v.loai, 'HUY') = 'HUY'), 0)::int AS hu,
+             COALESCE(sum(v.so_luong) FILTER (WHERE v.loai = 'THIEU'), 0)::int AS thieu
+        FROM vai_huy v LEFT JOIN phieu_san_xuat vps ON vps.id = v.phieu_san_xuat_id GROUP BY 1, 2),
+    vh AS (
+      SELECT lenh.phan_in_id, sum(vv.hu)::int AS vai_hu, sum(vv.thieu)::int AS vai_thieu
+        FROM vv JOIN lenh ON lenh.id = vv.lenh_id AND (vv.phan_in_id IS NULL OR vv.phan_in_id = lenh.phan_in_id)
+       GROUP BY lenh.phan_in_id),
     tc AS (${moiNhat(['CHUYEN_FINISH', 'HUY_CHUYEN_FINISH'])}),
     md AS (${moiNhat(['MO_DIEU_KIEN', 'DONG_DIEU_KIEN'])})
     SELECT ung.phan_in_id, ${PIN_INFO}, pin.luong_sx, ${SLNV('pin.id')} AS slnv,
       COALESCE(lx.so_lenh, 0) AS so_lenh, COALESCE(lx.so_lenh_chua_xong, 0) AS so_lenh_chua_xong,
       lx.tg_hoan_tat, ${NGAY('lx.tg_hoan_tat')} AS ngay_hoan_tat, ${NGAY('lx.tg_chay')} AS ngay_chay,
-      COALESCE(ag.so_tem, 0) AS so_tem, COALESCE(ag.slin, 0) AS slin, COALESCE(ag.con_kcs, 0) AS con_kcs,
+      COALESCE(ag.so_tem, 0) AS so_tem, COALESCE(ag.slin, 0) AS slin,
+      COALESCE(vh.vai_thieu, 0) AS vai_thieu, COALESCE(vh.vai_hu, 0) AS vai_hu, COALESCE(ag.con_kcs, 0) AS con_kcs,
       COALESCE(ag.chua_phan_loai, 0) AS chua_phan_loai, COALESCE(ag.con_sua, 0) AS con_sua, COALESCE(ag.con_oqc, 0) AS con_oqc,
       COALESCE(ag.chua_tich, 0) AS chua_tich, COALESCE(ag.sl_dat, 0) AS sl_dat, ag.tg_tich, ${NGAY('ag.tg_tich')} AS ngay_tich,
       COALESCE(ag.ton_cuoi, 0) AS ton_cuoi, COALESCE(ag.sua_dat, 0) AS sua_dat, COALESCE(ag.sua_huy, 0) AS sua_huy,
@@ -143,6 +153,7 @@ async function sqlFinish(ung) {
     FROM ung JOIN phan_in pin ON pin.id = ung.phan_in_id ${JOIN_PIN}
     LEFT JOIN lx ON lx.phan_in_id = ung.phan_in_id LEFT JOIN ag ON ag.phan_in_id = ung.phan_in_id
     LEFT JOIN ch ON ch.phan_in_id = ung.phan_in_id LEFT JOIN kq ON kq.phan_in_id = ung.phan_in_id
+    LEFT JOIN vh ON vh.phan_in_id = ung.phan_in_id
     LEFT JOIN tc ON tc.id_ban_ghi = ung.phan_in_id::text LEFT JOIN md ON md.id_ban_ghi = ung.phan_in_id::text
     WHERE pin.dang_hoat_dong`;
 }
