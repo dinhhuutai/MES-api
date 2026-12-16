@@ -20,8 +20,8 @@ const { withTransaction } = require('../../config/db');
 const AppError = require('../../utils/AppError');
 const { maTemUngVien, temCode } = require('../../utils/temPrefix');
 const { guiPhanLoaiLoi, tenDangNhap, dsMaLoi } = require('../../utils/erpApiChung');
-const { capIdMes } = require('../../utils/idMes');
 const { laMaTemErp, ghiChuaCoMaErp } = require('../../utils/erpGhiInTem');
+const { guiThayPhieuCu } = require('./su6Erp');
 const erpHuy = require('../../utils/erpHuy');
 const sockets = require('../../sockets');
 const repo = require('./phanloailoi.repository');
@@ -146,19 +146,6 @@ async function luu(temId, { dong = [], ghiChu = '' } = {}, actorId) {
 // Dựng payload rồi bắn sang ERP. Tách hàm riêng để `luu` không phình và để chỗ này chịu trách nhiệm
 // đọc thêm dữ liệu mô tả (mã tem / mã lỗi / tên biện pháp) mà bảng chi tiết chỉ lưu id.
 // ⚠ Bọc try/catch toàn bộ: kể cả câu đọc dữ liệu mô tả hỏng cũng KHÔNG được kéo theo lỗi cho `luu`.
-// IDMES của lần gửi phân loại lỗi gần nhất của tem (thành công hoặc lỗi) mà CHƯA bị báo hủy sang ERP; không có ⇒ null.
-async function idMesPhanLoaiCu(temId) {
-  const { query } = require('../../config/db');
-  const { rows } = await query(
-    `SELECT a.gia_tri_moi->>'id_mes' AS idm FROM audit_log a
-      WHERE a.ten_bang = 'tem' AND a.id_ban_ghi = $1 AND a.hanh_dong IN ('ERP_GUI_PHAN_LOAI_LOI', 'ERP_GUI_PHAN_LOAI_LOI_LOI')
-        AND a.gia_tri_moi->>'id_mes' ~ '^[0-9]+$'
-        AND NOT EXISTS (SELECT 1 FROM audit_log h WHERE h.ten_bang = 'erp_api' AND h.id_ban_ghi = $1 AND h.hanh_dong IN ('ERP_GUI_HUY_IDMES', 'ERP_GUI_HUY_IDMES_LOI')
-                         AND h.gia_tri_moi->'gui'->>'IDMES' = a.gia_tri_moi->>'id_mes')
-      ORDER BY a.thoi_gian DESC LIMIT 1`.replace(/\s+/g, ' '), [String(temId)]);
-  return rows[0] ? Number(rows[0].idm) : null;
-}
-
 async function guiErpPhanLoaiLoi(temId, { rows }, actorId) {
   try {
     const ct = await repo.chiTietGuiErp(temId, rows);
@@ -173,20 +160,18 @@ async function guiErpPhanLoaiLoi(temId, { rows }, actorId) {
       await ghiChuaCoMaErp('ERP_GUI_PHAN_LOAI_LOI', { idBanGhi: temId, maTem: ct.ma_tem, actorId });
       return;
     }
-    // ⚠ 23/11/2026: lưu lại phiếu (sửa phân loại) ⇒ DÙNG LẠI IDMES của lần gửi trước của tem — proc ERP ghi theo IDMes
-    //   (cùng IDMes ⇒ xóa phiếu cũ rồi tạo lại); xin IDMES mới mỗi lần lưu làm ERP ra 2 phiếu cho 1 tem (đo prod 23/11: 5 tem).
-    //   IDMES đã báo hủy (Hủy phân loại lỗi) ⇒ xin số mới.
-    const idMes = (await idMesPhanLoaiCu(temId)) ?? await capIdMes('gui-erp-phan-loai-loi');
-    if (idMes == null) return;
-    await guiPhanLoaiLoi({
-      IDMes: String(idMes),
+    // ⚠⚠ 16/12/2026: lưu lại phiếu (sửa phân loại / mở lại) ⇒ BÁO ERP HỦY mọi phiếu SU6 cũ của tem rồi gửi phiếu mới với
+    //   IDMES MỚI (`su6Erp.guiThayPhieuCu`). Luật 23/11 "dùng lại IDMES" làm ERP ra x2 — proc SU6 không ghi đè theo IDMes.
+    const than = {
       Ngayct: ct.ngay_phan_loai,
       nhanvien: await tenDangNhap(actorId),
       // ⚠ Người phân loại quét NHÃN HÀNG LỖI (tiền tố `16`), không phải mã tem in (`15`) — người dùng
       //   chốt 16/09/2026. DB vẫn lưu mã gốc; chỉ chuỗi GỬI ERP mang tiền tố công đoạn.
       Maquet: temCode(ct.ma_tem, 16),
       DsMaloi: dsLoi,
-    }, { temId, actorId });
+    };
+    await guiThayPhieuCu(temId, than, (idMes) => guiPhanLoaiLoi({ IDMes: String(idMes), ...than }, { temId, actorId }),
+      { actorId, maHien: than.Maquet });
   } catch (e) {
     console.error(`[gui-erp-phan-loai-loi] ✗ Không gửi được (tem ${temId}): ${e.message}`);
   }

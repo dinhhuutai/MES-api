@@ -7,8 +7,10 @@
 // một số của ERP, vô nghĩa). Mỗi API gửi lại bằng CHÍNH hàm nghiệp vụ của nó (dựng lại dữ liệu mới
 // nhất), KHÔNG tự chép payload cũ ⇒ các bản vá payload (vd `BarcodeSua`, `DsMaloi` = mã,SL hủy,SL sửa,SL đạt) tự áp dụng.
 //
-// ⚠⚠ DÙNG LẠI IDMES CŨ của dòng lịch sử: 3 proc `MES2SK6` · `MES2SU6` · `MES2SQ0` đều XÓA phiếu cùng
-//   `Soctcu` rồi tạo lại ⇒ gửi lại không đẻ phiếu trùng bên ERP. Dòng cũ không có IDMES ⇒ cấp số mới.
+// ⚠⚠ DÙNG LẠI IDMES CŨ của dòng lịch sử: proc `MES2SK6` · `MES2SQ0` XÓA phiếu cùng `Soctcu` rồi tạo lại ⇒ gửi lại không
+//   đẻ phiếu trùng bên ERP. Dòng cũ không có IDMES ⇒ cấp số mới.
+//   ⚠ TRỪ SU6 (phân loại lỗi, 16/12/2026): `MES2SU6` CHÈN THÊM khi trùng IDMes (ERP ra x2) ⇒ hủy mọi IDMES cũ rồi gửi số
+//   MỚI — `quality/su6Erp.guiThayPhieuCu`.
 // ⚠⚠ NGÀY CHỨNG TỪ GIỮ THEO LẦN GỬI TRƯỚC, KHÔNG lấy ngày bấm nút (04/11/2026 — ca thật: phân loại lỗi 13–15/10 bấm gửi
 //   lại 02/11 ⇒ ERP ghi Ngày CT 02/11). Dòng cũ không có ngày ⇒ ngày của chính lượt / phiếu. Sửa đạt + phiếu giao vốn
 //   đã lấy theo lượt / ngày giao. Chỉ "Sửa tem" (`opts.ngayCt`) hoặc "Sửa & gửi" mới đổi được ngày này.
@@ -36,7 +38,7 @@ const erp = require('../../utils/erpApiChung');
 const MA_GUI_LAI = new Set([
   'ERP_GHI_IN_TEM', 'ERP_GUI_PHIEU_GIAO', 'ERP_GUI_PHAN_LOAI_LOI', 'ERP_GUI_SUA_DAT', 'ERP_GUI_KIEM_PHAM',
   'ERP_GUI_TEM_GIA_CONG', 'ERP_GUI_DS_HUY_VAI', 'ERP_GUI_OQC', 'ERP_GUI_RELEASE_1', 'ERP_GUI_HUY_IDMES',
-  'ERP_GUI_HUY_RELEASE_1', 'ERP_GUI_NHAN_SUA',
+  'ERP_GUI_HUY_RELEASE_1', 'ERP_GUI_NHAN_SUA', 'ERP_GUI_TICH_GIAO',
 ]);
 
 const soHoacNull = (v) => { const n = Number(v); return v == null || v === '' || !Number.isFinite(n) ? null : n; };
@@ -173,6 +175,19 @@ async function guiLaiTrong(ma, auditId, actorId, opts = {}) {
     return { ok: true };
   }
 
+  // GN tích tem giao JQ0 (16/12/2026) — chỉ khi tem VẪN đang tích và dòng thuộc lượt tích hiện tại; giữ IDMES + SL cũ.
+  if (ma === 'ERP_GUI_TICH_GIAO') {
+    const kq = await require('../delivery/tichGiaoErp').guiLaiDong(id, { gui: g.gui || {}, thoi_gian: d.thoi_gian, id_mes: idMesCu(g) }, actorId);
+    const LY = {
+      CHUA_TICH: 'Tem đã được bỏ tích giao — không gửi lại',
+      LUOT_CU: 'Dòng này thuộc lượt tích trước (tem đã bỏ tích rồi tích lại) — không gửi lại',
+      TEM_HUY: 'Tem đã hủy — không gửi lại',
+    };
+    if (kq && kq.bo_qua && LY[kq.ly_do]) throw new AppError(LY[kq.ly_do], { status: 409, errorCode: kq.ly_do });
+    loiNeu(kq, 'Gửi tích tem giao');
+    return { ok: true };
+  }
+
   if (ma === 'ERP_GUI_KIEM_PHAM') {
     const qaRepo = require('../quality/quality.repository');
     const kiemPhamErp = require('../quality/kiemPhamErp');
@@ -209,13 +224,18 @@ async function guiLaiTrong(ma, auditId, actorId, opts = {}) {
     const dsLoi = phieu ? erp.dsMaLoi(phieu.dong, t[0].sl_kcs_dat) : '';
     if (!dsLoi) throw new AppError('Tem chưa có phiếu phân loại lỗi (có mã lỗi) — không có dữ liệu để gửi', { status: 409, errorCode: 'THIEU_DU_LIEU' });
     chanChuaCoMa(t[0].ma_tem);
-    const idMes = idMesCu(g) ?? await capIdMes('gui-erp-phan-loai-loi');
-    const kq = await erp.guiPhanLoaiLoi({
+    // ⚠⚠ 16/12/2026: proc SU6 KHÔNG ghi đè theo IDMes (gửi lại cùng số ⇒ ERP x2) ⇒ báo hủy mọi phiếu SU6 cũ của tem rồi gửi
+    //   phiếu mới với IDMES MỚI (`quality/su6Erp.guiThayPhieuCu`) — khác các kênh còn lại (giữ IDMES).
+    const than = {
       // Giữ nguyên Ngày CT (cả giờ) của lần gửi trước; dòng không có ⇒ lúc lưu phiếu phân loại.
-      IDMes: String(idMes), Ngayct: (g.gui || {}).Ngayct || phieu.updated_date || phieu.created_date,
+      Ngayct: (g.gui || {}).Ngayct || phieu.updated_date || phieu.created_date,
       nhanvien: await erp.tenDangNhap(actorId),
       Maquet: temCode(t[0].ma_tem, 16), DsMaloi: dsLoi,
-    }, { temId: id, actorId });
+    };
+    const { guiThayPhieuCu } = require('../quality/su6Erp');
+    const kq = await guiThayPhieuCu(id, than,
+      (idMes) => erp.guiPhanLoaiLoi({ IDMes: String(idMes), ...than }, { temId: id, actorId }), { actorId, maHien: than.Maquet });
+    if (kq.bo_qua) throw new AppError('API "Gửi phân loại lỗi" đang TẮT ở Hệ thống → Cài đặt API', { status: 409, errorCode: 'API_DANG_TAT' });
     loiNeu(kq, 'Gửi phân loại lỗi');
     return { ok: true };
   }

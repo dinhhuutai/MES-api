@@ -3246,7 +3246,7 @@ module.exports = {
   // Ngày chứng từ của tem (alias `t`) — Excel tồn KCS lọc theo ngày CT đọc CHUNG.
   NGAY_CT_TEM_SQL,
   // Phân công CỦA TEM (chốt lúc in / sửa riêng, lùi phiếu) — báo cáo theo tem đọc chung (alias `t`, `ps`).
-  PCT_LATERAL, PCT_CHUYEN_TRUONG, PCT_THO_IN, PCT_TO_ID,
+  PCT_LATERAL, PCT_CHUYEN_TRUONG, PCT_THO_IN, PCT_TO_ID, PCT_CA_ID,
   // Phần in đại diện của lệnh (alias `ls` ⇒ `info`) — Báo cáo kiểm hàng (nhật ký theo tem) đọc chung.
   PHAN_INFO_LATERAL,
   lenhCongDoanKhac,

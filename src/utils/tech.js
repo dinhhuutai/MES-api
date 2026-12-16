@@ -3,26 +3,19 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // MỤC KỸ THUẬT READY THEO KHÁCH HÀNG (dùng chung service + các query build SQL).
 //
-// LUẬT HIỆN HÀNH (chốt 2026-08-14):
-//   · Khách THƯỜNG      → cần **Khuôn + Mực**. Film KHÔNG phải bấm riêng nữa: xác nhận Khuôn thì
-//                          hệ thống TỰ ĐẶT Film = DAT (xem `technical.service.tuDatFilmTheoKhuon`).
-//   · Khách GIA CÔNG (`KHUON_OPTIONAL_KH`) → chỉ cần **Mực**. Nhóm này không xác nhận Khuôn, mà
-//                          Film nay đi theo Khuôn ⇒ giữ Film lại thì họ mắc kẹt vĩnh viễn.
-//
-// ⚠⚠ "ĐỦ MỤC KT" CỐ Ý **KHÔNG XÉT FILM** — đã cân nhắc rồi bỏ nhánh `OR existsFilm`:
-//   · Không mất gì: đo prod 14/08 — bỏ Film KHÔNG làm phần in nào tụt ngược (biểu thức mới là
-//     SIÊU TẬP của luật cũ), và 115 phần in có Film-mà-chưa-Khuôn thì **không cái nào đã xác nhận
-//     Mực** nên cũng chẳng cái nào tự dưng thành "đủ".
-//   · Nhận Film sẽ TẠO LỖ HỔNG: hủy xác nhận Khuôn (QC trả về / Test Run trả về / Hủy xác nhận
-//     READY) mà Film vẫn còn DAT ⇒ `tech_done` vẫn TRUE ⇒ QC duyệt lại được trong khi kỹ thuật
-//     CHƯA hề làm lại khuôn. Bỏ Film đi thì hủy Khuôn là chặn ngay, không cần đồng bộ 2 mục.
-//   ⇒ Film thuần túy là HỆ QUẢ của Khuôn, không phải điều kiện.
+// LUẬT HIỆN HÀNH (16/12/2026 người dùng chốt — thay luật 14/08 "Khuôn kéo theo Film"):
+//   · Khách THƯỜNG, công đoạn In → cần **Khuôn + Film + Mực**, mỗi mục xác nhận RIÊNG (Khuôn không còn tự đặt Film).
+//   · Khách GIA CÔNG (`KHUON_OPTIONAL_KH`) → chỉ cần **Mực** (miễn Khuôn lẫn Film).
+//   · Công đoạn Ép/Logo → theo tính chất in (`kt_yeu_cau`), KHÔNG có Film.
+//   Film / Khuôn là 2 điều kiện độc lập ⇒ hủy Khuôn thì đợt chưa đủ KT dù Film còn DAT (không có lỗ hổng "QC duyệt lại khi
+//   chưa làm lại khuôn"). Trả về READY chỉ hủy đúng mục được chọn — Film giữ nguyên nếu không chọn.
+//   Nhãn PHIM CŨ / PHIM MỚI theo giờ xác nhận Film: `utils/phimCuMoi.js`.
 //
 // ⚠ KHÔNG dùng "đếm ≥ N" (sẽ sai khi khách gia công có Khuôn+Film mà thiếu Mực).
 // SQL trả về gộp 1 dòng được (IPS-safe) — không đặt comment `-- …` trong chuỗi SQL.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// Khách hàng HÀNG GIA CÔNG — KHÔNG bắt buộc Khuôn, và (từ 2026-08-14) KHÔNG bắt buộc cả Film.
+// Khách hàng HÀNG GIA CÔNG — KHÔNG bắt buộc Khuôn lẫn Film.
 // Khớp theo `khach_hang.ten_khach_hang` (ERP set ma=ten).
 const KHUON_OPTIONAL_KH = ['II', 'AD'];
 
@@ -36,10 +29,9 @@ function isKhuonOptional(tenKhach) {
 const laHangGiaCong = isKhuonOptional;
 
 // Mục kỹ thuật CẦN thiết theo khách (JS side — cho FE/service dựng nhãn "/N").
-// ⚠ FILM không còn nằm trong danh sách của ai cả: khách thường thì Khuôn kéo theo, khách gia công
-//   thì miễn hẳn. Muốn biết "có HIỆN mục Film trên giao diện không" thì dùng `hienFilm()`.
+// Khách gia công miễn Khuôn + Film. (Luật chung công đoạn In — công đoạn Ép/Logo dùng `ktCan`.)
 function requiredTechItems(tenKhach) {
-  return isKhuonOptional(tenKhach) ? ['MUC'] : ['KHUON', 'MUC'];
+  return isKhuonOptional(tenKhach) ? ['MUC'] : ['KHUON', 'FILM', 'MUC'];
 }
 
 // Có hiện mục/cột Film cho khách này không (FE + Excel). Khách gia công: ẩn hẳn.
@@ -59,10 +51,13 @@ const KT_YC = ['KHUON_MUC', 'KHUON', 'MUC', 'KHONG'];
 const KT_YC_MAC_DINH = 'KHUON_MUC';
 const chuanKtYc = (v) => (KT_YC.includes(v) ? v : KT_YC_MAC_DINH);
 // Mục KT phải bấm (JS) theo khách + yêu cầu của công đoạn. `hskt` = công đoạn này phải "Xác nhận HSKT" (`ktHsktSql`).
-function ktCan(tenKhach, ktYc = KT_YC_MAC_DINH, hskt = false) {
+//   `ep` = công đoạn Ép/Logo (không có Film). Film bắt buộc khi cần Khuôn ở công đoạn In (16/12/2026).
+function ktCan(tenKhach, ktYc = KT_YC_MAC_DINH, hskt = false, ep = false) {
   const y = chuanKtYc(ktYc);
+  const khuon = !isKhuonOptional(tenKhach) && (y === 'KHUON_MUC' || y === 'KHUON');
   return {
-    khuon: !isKhuonOptional(tenKhach) && (y === 'KHUON_MUC' || y === 'KHUON'),
+    khuon,
+    film: khuon && !ep,
     muc: y === 'KHUON_MUC' || y === 'MUC',
     hskt: !!hskt,
   };
@@ -110,23 +105,23 @@ const ktYcSql = (pinIdExpr, ep = false) => `COALESCE((SELECT to_jsonb(zyt)->>'kt
 const ktEpSql = (pinIdExpr, ep = false) => (ep === true ? 'true'
   : `EXISTS (SELECT 1 FROM phan_in zep WHERE zep.id = ${pinIdExpr}${dkEpSql('zep', ep)})`);
 
-// Boolean "đủ KT" từ 2 biểu thức đã xác nhận Khuôn / Mực. Có `pinIdExpr` ⇒ theo yêu cầu của công đoạn (1 lần đọc tính chất)
-//   + mục HSKT khi công đoạn cần (`hsktExpr` = đã xác nhận HSKT; bỏ trống ⇒ dòng tổng mức phần in `hsktDatPinSql`);
-//   không ⇒ luật chung (Mực + Khuôn; II/AD chỉ Mực).
-const duKtSql = (khachExpr, khuonExpr, mucExpr, pinIdExpr = null, ep = false, hsktExpr = null) => (pinIdExpr
+// Boolean "đủ KT" từ các biểu thức đã xác nhận Khuôn / Mực (+ Film). Có `pinIdExpr` ⇒ theo yêu cầu của công đoạn (1 lần đọc
+//   tính chất) + mục HSKT khi công đoạn cần (`hsktExpr` = đã xác nhận HSKT; bỏ trống ⇒ dòng tổng mức phần in `hsktDatPinSql`);
+//   không ⇒ luật chung (Mực + Khuôn + Film; II/AD chỉ Mực). `filmExpr` (16/12/2026): đã xác nhận Film — bắt buộc ở công đoạn
+//   In của khách thường (Ép/Logo không có Film); null ⇒ không xét (chỉ dành cho câu đo Khuôn / Mực riêng).
+const duKtSql = (khachExpr, khuonExpr, mucExpr, pinIdExpr = null, ep = false, hsktExpr = null, filmExpr = null) => (pinIdExpr
   ? `((SELECT (zyc.v IN ('KHUON','KHONG') OR ${mucExpr}) AND ((${khachExpr}) IN (${KHUON_OPT_SQL_LIST}) OR zyc.v IN ('MUC','KHONG') OR ${khuonExpr})
       FROM (SELECT ${ktYcSql(pinIdExpr, ep)} AS v) zyc)
-     AND (NOT ${ktHsktSql(pinIdExpr, ep)} OR ${hsktExpr || hsktDatPinSql(pinIdExpr, ep)}))`
-  : `(${mucExpr} AND ((${khachExpr}) IN (${KHUON_OPT_SQL_LIST}) OR ${khuonExpr}))`);
+     AND (NOT ${ktHsktSql(pinIdExpr, ep)} OR ${hsktExpr || hsktDatPinSql(pinIdExpr, ep)})${filmExpr
+  ? `\n     AND ((${khachExpr}) IN (${KHUON_OPT_SQL_LIST}) OR ${ktEpSql(pinIdExpr, ep)} OR ${filmExpr})` : ''})`
+  : `(${mucExpr} AND ((${khachExpr}) IN (${KHUON_OPT_SQL_LIST}) OR (${khuonExpr}${filmExpr ? ` AND ${filmExpr}` : ''})))`);
 
 // Boolean "đủ mục KT" khi ĐÃ có sẵn trong scope: cột tên khách + 3 biểu thức EXISTS DAT từng mục.
 //   · khách gia công  → chỉ cần Mực
-//   · khách thường    → Mực AND Khuôn
-//   · `pinIdExpr` (16/11/2026) ⇒ công đoạn Ép/Logo theo tính chất in (`ktYcSql`); `ep` = bộ `_EP`.
-// ⚠ `existsFilm` GIỮ trong chữ ký (mọi call-site đang truyền đủ 3) nhưng CỐ Ý KHÔNG dùng — xem
-//   ghi chú "KHÔNG XÉT FILM" ở đầu file. Đừng nối lại vào biểu thức.
+//   · khách thường    → Mực AND Khuôn AND Film (công đoạn In — 16/12/2026)
+//   · `pinIdExpr` (16/11/2026) ⇒ công đoạn Ép/Logo theo tính chất in (`ktYcSql`), không có Film.
 function techDoneSql(khachExpr, existsKhuon, existsFilm, existsMuc, pinIdExpr = null, ep = false) {
-  return duKtSql(khachExpr, existsKhuon, existsMuc, pinIdExpr, ep);
+  return duKtSql(khachExpr, existsKhuon, existsMuc, pinIdExpr, ep, null, existsFilm);
 }
 
 // Boolean "đủ mục KT" chỉ từ 1 biểu thức phần in (tự dựng EXISTS + subquery khách).
@@ -262,14 +257,17 @@ const mocDotMucSql = (dvAlias, pinCol, ma) => `LEAST(
 //   mốc xong = lúc đợt vào READY (`vaoExpr`).
 // `hsktExpr` (mig 134): mốc đợt xác nhận HSKT khi công đoạn cần (`ktHsktSql`); bỏ trống ⇒ mốc dòng tổng mức phần in.
 // `epExpr` (17/11/2026): SQL boolean "đợt này là công đoạn Ép" (vd `dotEpSql('d')`) — bỏ trống ⇒ chỉ phần in LOGO.
-const mocKtXongDotSql = (khachExpr, khuonExpr, mucExpr, pinIdExpr = null, vaoExpr = 'NULL', hsktExpr = null, epExpr = false) => {
+// `filmExpr` (16/12/2026): mốc đợt xác nhận Film — công đoạn In của khách thường cần cả Film (mốc = muộn nhất của 3 mục).
+const mocKtXongDotSql = (khachExpr, khuonExpr, mucExpr, pinIdExpr = null, vaoExpr = 'NULL', hsktExpr = null, epExpr = false, filmExpr = null) => {
   const chung = `(CASE WHEN (${khachExpr}) IN (${KHUON_OPT_SQL_LIST}) THEN ${mucExpr}
   WHEN ${khuonExpr} IS NOT NULL AND ${mucExpr} IS NOT NULL THEN GREATEST(${khuonExpr}, ${mucExpr}) END)`;
-  if (!pinIdExpr) return chung;
+  const chungIn = filmExpr ? `(CASE WHEN (${khachExpr}) IN (${KHUON_OPT_SQL_LIST}) THEN ${mucExpr}
+  WHEN ${khuonExpr} IS NOT NULL AND ${filmExpr} IS NOT NULL AND ${mucExpr} IS NOT NULL THEN GREATEST(${khuonExpr}, ${filmExpr}, ${mucExpr}) END)` : chung;
+  if (!pinIdExpr) return chungIn;
   const theoYc = `(SELECT CASE zyc.v WHEN 'KHONG' THEN ${vaoExpr}
       WHEN 'KHUON' THEN (CASE WHEN (${khachExpr}) IN (${KHUON_OPT_SQL_LIST}) THEN ${vaoExpr} ELSE ${khuonExpr} END)
       WHEN 'MUC' THEN ${mucExpr}
-      ELSE ${chung} END
+      ELSE ${filmExpr ? `(CASE WHEN ${ktEpSql(pinIdExpr, epExpr)} THEN ${chung} ELSE ${chungIn} END)` : chung} END
     FROM (SELECT ${ktYcSql(pinIdExpr, epExpr)} AS v) zyc)`;
   return `(SELECT CASE WHEN NOT ${ktHsktSql(pinIdExpr, epExpr)} THEN zkb.m WHEN zkb.m IS NULL OR zkb.h IS NULL THEN NULL
       ELSE GREATEST(zkb.m, zkb.h) END
@@ -284,14 +282,14 @@ const relRoiReadyDotSql = (dvAlias) => `(SELECT min(zrl.created_date) FROM lenh_
   WHERE zrd.dot_vai_ve_id = ${dvAlias}.id AND zrl.trang_thai <> 'HUY'
     AND (zrl.trang_thai <> 'RELEASE_1' OR EXISTS (SELECT 1 FROM phieu_san_xuat zrp WHERE zrp.lenh_san_xuat_id = zrl.id)))`;
 
-// Đợt đã xong KỸ THUẬT (Mực + Khuôn; khách gia công II/AD chỉ cần Mực) — gương `techDoneNhom` ở service.
+// Đợt đã xong KỸ THUẬT (Mực + Khuôn + Film; khách gia công II/AD chỉ cần Mực; Ép/Logo không Film) — gương `techDoneNhom` ở service.
 // `khachExpr` = biểu thức tên khách của phần in (vd `kh.ten_khach_hang`).
 // 16/11/2026: theo yêu cầu KT của công đoạn Ép/Logo (tính chất in — `duKtSql` có phần in).
 // mig 134: + mục HSKT theo đợt khi công đoạn cần.
 // 17/11/2026: đợt Ép của phần in kiếng ủi cũng theo luật Ép/Logo (`dotEpSql`, dùng chung bộ checklist).
 const ktDotXongSql = (dvAlias, pinCol, khachExpr) => duKtSql(khachExpr,
   dotMucDatSql(dvAlias, pinCol, 'KHUON'), dotMucDatSql(dvAlias, pinCol, 'MUC'), pinCol, dotEpSql(dvAlias),
-  dotMucDatSql(dvAlias, pinCol, MA_HSKT));
+  dotMucDatSql(dvAlias, pinCol, MA_HSKT), dotMucDatSql(dvAlias, pinCol, 'FILM'));
 
 // Phần in CÒN đợt vải đang chờ ở READY (đã lên READY, CHƯA release) mà CHƯA được QC phủ?
 // Đây là điều kiện "còn việc ở READY" thay cho `qc_done = false` mức phần in.

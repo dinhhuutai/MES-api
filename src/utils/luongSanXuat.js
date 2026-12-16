@@ -170,6 +170,13 @@ const dotInKiengSql = (dv = 'dv', luongExpr = null) => {
 // SQL boolean: lệnh `ls` là lệnh IN KIẾNG (lệnh In có đợt kiếng — lệnh không trộn kiếng / thường nên EXISTS là đủ).
 const lenhInKiengSql = (ls = 'ls') => `(${ls}.giai_doan IS DISTINCT FROM '${GD_EP}' AND EXISTS (SELECT 1 FROM lenh_sx_dot_vai zkx
   JOIN dot_vai_ve zkd ON zkd.id = zkx.dot_vai_ve_id WHERE zkx.lenh_san_xuat_id = ${ls}.id AND ${dotInKiengSql('zkd')}))`;
+// SQL boolean: tem của lệnh `ls` có TÍNH VÀO SL GIAO của phần in `pinExpr` không (16/12/2026, người dùng chốt — phiếu giao thật chỉ
+//   có tem 1 công đoạn; script dọn tồn chạy đến giao từng đưa tem CẢ 2 công đoạn vào phiếu `HT-` ⇒ SL giao gấp đôi). Phần in 2 công
+//   đoạn chỉ đếm tem của công đoạn ĐI GIAO: IN_KIENG · IN_EP ⇒ công đoạn CUỐI (Ép; `ep_truoc` ⇒ In) · KIENG_EP_IN ⇒ lệnh In THƯỜNG
+//   (gương `anKcsCongDoan`). Phần in 1 công đoạn ⇒ mọi tem. Dùng ở Danh sách release, DONE / Theo dõi PO (`docGiao`), KPI READY.
+const lenhTinhGiaoSql = (ls, pinExpr) => `NOT EXISTS (SELECT 1 FROM phan_in zgg WHERE zgg.id = ${pinExpr} AND (
+  (zgg.luong_sx IN ('IN_KIENG','IN_EP') AND ${gdSql(ls)} <> (CASE WHEN COALESCE(zgg.ep_truoc, false) THEN '${GD_IN}' ELSE '${GD_EP}' END))
+  OR (zgg.luong_sx = '${LUONG_3CD}' AND (${gdSql(ls)} = '${GD_EP}' OR ${lenhInKiengSql(ls)}))))`;
 // Khóa "loại in" khi gom đợt / gộp lệnh: chỉ phần in KIENG_EP_IN tách In kiếng ('K') với In thường ('T'); còn lại ''.
 const khoaLoaiIn = (luong, gd, kiengDot) => (luong === LUONG_3CD && chuanGd(gd) === GD_IN ? (kiengDot ? 'K' : 'T') : '');
 // SQL boolean: đợt `dv` của phần in 2 công đoạn mang CẢ 2 công đoạn (gương `dotCaHai`).
@@ -256,7 +263,7 @@ async function luongTheoTinhChat(tinhChatIn) {
   return luongSxTheoPhanLoai((await bangLuongTinhChat()).get(normTcin(tinhChatIn)));
 }
 
-module.exports = {
+module.exports = { lenhTinhGiaoSql,
   LUONG_SX, MA_LUONG_SX, HAI_CONG_DOAN, GD_IN, GD_EP, LUONG_3CD, LUONG_KIENG, inKiengDot, dotInKiengSql, lenhInKiengSql, khoaLoaiIn,
   chuanLuong, laHaiCongDoan, laLogo, laKieng, laKiengSql, luongSauKhiBo, luongSauKhiThem, boQuaTestRun, boQuaTestRunLenhSql,
   chuanGd, congDoanDau, laCongDoanDau, canNhapKieng, nhanCongDoan,

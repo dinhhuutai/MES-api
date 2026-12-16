@@ -54,7 +54,9 @@ async function coCotTichGiao() {
 // `hanTu`/`hanDen` (14/10/2026) = lọc NGÀY GIAO = HẠN GIAO sớm nhất trong các đợt vải của lệnh (cùng nghĩa "ngày giao"
 //   của dải Theo dõi — `siso` tách theo `han_giao_hang`). Kèm `han_giao_hang` + `don_gia` (mig 113) cho Excel
 //   "BÁO CÁO GIAO HÀNG" (Giá trị = SL × đơn giá).
-async function listTemGiao({ cheDo = 'SAN_SANG', search = '', filters = {}, ngayTu = '', ngayDen = '', hanTu = '', hanDen = '' } = {}) {
+// `tichTu`/`tichDen` (16/12/2026) = lọc NGÀY GN TÍCH (giờ VN) — modal "Danh sách tem chưa giao".
+async function listTemGiao({ cheDo = 'SAN_SANG', search = '', filters = {}, ngayTu = '', ngayDen = '', hanTu = '', hanDen = '',
+  tichTu = '', tichDen = '' } = {}) {
   const f = filters || {};
   const params = [];
   // ⚠ LOẠI TEM ĐÃ HỦY (cùng lý do như `quality.repository.listCandByCon`): danh sách lọc theo sổ cái,
@@ -79,6 +81,10 @@ async function listTemGiao({ cheDo = 'SAN_SANG', search = '', filters = {}, ngay
   if (ngayDen) { params.push(ngayDen); conds.push(`(t.created_date AT TIME ZONE 'Asia/Ho_Chi_Minh')::date <= $${params.length}::date`); }
   if (hanTu) { params.push(hanTu); conds.push(`hg.han_giao_hang::date >= $${params.length}::date`); }
   if (hanDen) { params.push(hanDen); conds.push(`hg.han_giao_hang::date <= $${params.length}::date`); }
+  if (cheDo === 'SAN_SANG' && (tichTu || tichDen) && (await coCotTichGiao())) {
+    if (tichTu) { params.push(tichTu); conds.push(`(t.tg_tich_giao AT TIME ZONE 'Asia/Ho_Chi_Minh')::date >= $${params.length}::date`); }
+    if (tichDen) { params.push(tichDen); conds.push(`(t.tg_tich_giao AT TIME ZONE 'Asia/Ho_Chi_Minh')::date <= $${params.length}::date`); }
+  }
   const cotDonGia = (await coCotGia()) ? 'pin.don_gia' : 'NULL::numeric AS don_gia';
   // Cột "ai tích / lúc nào" chỉ SELECT khi đã có mig 092 — thiếu cột thì 2 khóa này vắng mặt,
   // FE hiện "—" như mọi giá trị rỗng khác.
@@ -186,6 +192,68 @@ async function listTonKcs() {
   return rows;
 }
 
+// ─── BÁO CÁO DOANH THU (16/12/2026, người dùng yêu cầu — trang *Giao hàng › Báo cáo doanh thu*) ───────────────────────────
+// 1 dòng / PHẦN IN (khuôn "BÁO CÁO DOANH THU" ERP). `cheDo`:
+//   · `CHUA_GIAO` = tem GN ĐÃ TÍCH còn giao (đúng tập *Danh sách tem giao*, KHÔNG áp Hiển thị theo PA in — đây là số tiền),
+//                   SL = Σ còn giao (`sl_oqc_dat − sl_da_giao`), lọc NGÀY TÍCH (giờ VN; trống ⇒ mọi ngày).
+//   · `DA_GIAO`   = dòng phiếu giao `DA_GIAO` (phiếu hủy không tính), SL = Σ `so_luong_giao`, lọc NGÀY GIAO của phiếu.
+// Phần in của tem = phần in của lệnh (như `listTemGiao` — lệnh chỉ gộp đợt cùng phần in). Doanh thu = SL × `phan_in.don_gia`
+//   (ERP `Dongia`, mig 113), làm tròn 2 số lẻ từng dòng (khuôn `planning.tongDoanhThuRelease`); chưa có giá ⇒ NULL.
+async function baoCaoDoanhThu({ cheDo = 'CHUA_GIAO', tuNgay = '', denNgay = '' } = {}) {
+  const daGiao = cheDo === 'DA_GIAO';
+  const params = [];
+  const conds = [];
+  const ngayCot = daGiao ? 'gh.ngay_giao' : "(t.tg_tich_giao AT TIME ZONE 'Asia/Ho_Chi_Minh')::date";
+  if (tuNgay) { params.push(tuNgay); conds.push(`${ngayCot} >= $${params.length}::date`); }
+  if (denNgay) { params.push(denNgay); conds.push(`${ngayCot} <= $${params.length}::date`); }
+  const phanInLenh = `JOIN LATERAL (SELECT pin.id AS phan_in_id FROM lenh_sx_dot_vai lsd JOIN dot_vai_ve dv ON dv.id = lsd.dot_vai_ve_id
+      JOIN phan_in pin ON pin.id = dv.phan_in_id WHERE lsd.lenh_san_xuat_id = ps.lenh_san_xuat_id ORDER BY pin.ma_phan, dv.ma_dot_vai LIMIT 1) info ON true`;
+  let nguon;
+  if (daGiao) {
+    nguon = `SELECT info.phan_in_id, gt.so_luong_giao AS sl, t.id AS tem_id, gh.id AS phieu_id
+      FROM giao_hang_tem gt JOIN giao_hang gh ON gh.id = gt.giao_hang_id AND gh.trang_thai = 'DA_GIAO'
+      JOIN tem t ON t.id = gt.tem_id JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id ${phanInLenh}
+      ${conds.length ? `WHERE ${conds.join(' AND ')}` : ''}`;
+  } else {
+    if (!(await coCotTichGiao())) return [];
+    nguon = `SELECT info.phan_in_id, (t.sl_oqc_dat - t.sl_da_giao) AS sl, t.id AS tem_id, NULL::uuid AS phieu_id
+      FROM tem t JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id ${phanInLenh}
+      WHERE ${["t.trang_thai <> 'HUY'", 't.da_tich_giao', '(t.sl_oqc_dat - t.sl_da_giao) > 0', ...conds].join(' AND ')}`;
+  }
+  const cotDonGia = (await coCotGia()) ? 'pin.don_gia' : 'NULL::numeric AS don_gia';
+  const sql = `
+    WITH x AS (${nguon}),
+    g AS (SELECT phan_in_id, sum(sl)::int AS so_luong, count(DISTINCT tem_id)::int AS so_tem, count(DISTINCT phieu_id)::int AS so_phieu
+            FROM x GROUP BY phan_in_id)
+    SELECT g.phan_in_id, g.so_luong, g.so_tem, g.so_phieu,
+           kh.ma_khach_hang, kh.ten_khach_hang, dh.ma_don_hang, dh.so_po, dh.ddh_id, mh.ma_hang,
+           pin.ma_phan, pin.mau_vai, pin.kich_vai, pin.kich_phim, pin.mau_in, pin.tinh_chat_in, pin.do_in,
+           pin.ddh_sub_id, pin.so_luong_don_hang, ${cotDonGia}
+      FROM g JOIN phan_in pin ON pin.id = g.phan_in_id JOIN ma_hang mh ON mh.id = pin.ma_hang_id
+      JOIN don_hang dh ON dh.id = mh.don_hang_id JOIN khach_hang kh ON kh.id = dh.khach_hang_id
+     WHERE g.so_luong > 0
+     ORDER BY kh.ten_khach_hang, dh.ma_don_hang, mh.ma_hang, pin.ma_phan`;
+  const { rows } = await query(sql.replace(/\s+/g, ' '), params);
+  return rows;
+}
+
+// IDMES JQ0 (tích tem giao) đã gửi THÀNH CÔNG của các tem, chỉ lượt gửi SAU mốc tích hiện tại ⇒ { 'temId|Maquet': idMes }.
+//   Cột "Soct" của modal *Danh sách tem chưa giao*.
+async function idMesTichGiao(temIds) {
+  const ids = [...new Set((temIds || []).map(String))];
+  if (!ids.length) return {};
+  const { rows } = await query(
+    `SELECT DISTINCT ON (a.id_ban_ghi, a.gia_tri_moi->'gui'->>'Maquet') a.id_ban_ghi AS tem_id,
+            a.gia_tri_moi->'gui'->>'Maquet' AS maquet, COALESCE(a.gia_tri_moi->'gui'->>'IDMes', a.gia_tri_moi->>'id_mes') AS id_mes
+       FROM tem t JOIN audit_log a ON a.ten_bang = 'tem' AND a.id_ban_ghi = t.id::text
+      WHERE t.id = ANY($1::uuid[]) AND a.hanh_dong = 'ERP_GUI_TICH_GIAO'
+        AND t.tg_tich_giao IS NOT NULL AND a.thoi_gian >= t.tg_tich_giao
+      ORDER BY a.id_ban_ghi, a.gia_tri_moi->'gui'->>'Maquet', a.thoi_gian DESC`.replace(/\s+/g, ' '), [ids]);
+  const out = {};
+  rows.forEach((r) => { if (r.maquet) out[`${r.tem_id}|${r.maquet}`] = r.id_mes; });
+  return out;
+}
+
 // 2 lối vào của CÙNG câu trên — xem ghi chú `cheDo` ở `listTemGiao`.
 const listTemSanSang = (q = {}) => listTemGiao({ ...q, cheDo: 'SAN_SANG' });
 const listTemChoTich = (q = {}) => listTemGiao({ ...q, cheDo: 'CHO_TICH' });
@@ -210,14 +278,17 @@ async function tichTem(client, temIds, actorId) {
 //   trong khi phiếu vẫn còn dòng của nó ⇒ kho không hiểu vì sao. Muốn gỡ thì xử ở phiếu giao.
 // ⚠ PHIẾU ĐÃ HỦY thì KHÔNG tính (`gh.trang_thai <> 'HUY'`): hủy phiếu là trả tem về màn Giao, giữ
 //   nguyên chặn ở đây thì tem vĩnh viễn không bỏ tích được vì một tờ phiếu không còn hiệu lực.
+// `tg_tich_cu` = mốc tích TRƯỚC khi bỏ (đọc trong cùng câu, khóa dòng) ⇒ báo ERP hủy đúng IDMES JQ0 của lượt tích đó.
 async function boTichTem(client, temIds, actorId) {
   const { rows } = await client.query(
-    `UPDATE tem SET da_tich_giao = false, tg_tich_giao = NULL, nguoi_tich_giao_id = NULL,
+    `WITH cu AS (SELECT id, tg_tich_giao FROM tem WHERE id = ANY($1::uuid[]) FOR UPDATE)
+     UPDATE tem SET da_tich_giao = false, tg_tich_giao = NULL, nguoi_tich_giao_id = NULL,
         updated_by = $2, updated_date = CURRENT_TIMESTAMP
-      WHERE id = ANY($1::uuid[]) AND da_tich_giao
+       FROM cu
+      WHERE tem.id = cu.id AND tem.da_tich_giao
         AND NOT EXISTS (SELECT 1 FROM giao_hang_tem gt JOIN giao_hang gh ON gh.id = gt.giao_hang_id
                          WHERE gt.tem_id = tem.id AND COALESCE(gh.trang_thai,'') <> 'HUY')
-      RETURNING id, ma_tem`,
+      RETURNING tem.id, tem.ma_tem, cu.tg_tich_giao AS tg_tich_cu`,
     [temIds, actorId]
   );
   return rows;
@@ -478,7 +549,8 @@ async function getGiaoHang(giaoHangId) {
     `SELECT gh.id, gh.ma_phieu_giao, gh.ngay_giao, gh.trang_thai, gh.ghi_chu, gh.created_date,
             ${colGht}, ${await cotDauPhieu()},
             (SELECT count(*) FROM giao_hang_tem gt WHERE gt.giao_hang_id = gh.id)::int AS so_tem,
-            (SELECT COALESCE(SUM(gt.so_luong_giao),0)::int FROM giao_hang_tem gt WHERE gt.giao_hang_id = gh.id) AS tong_sl
+            (SELECT COALESCE(SUM(gt.so_luong_giao),0)::int FROM giao_hang_tem gt WHERE gt.giao_hang_id = gh.id) AS tong_sl,
+            (SELECT nd.ho_ten FROM nguoi_dung nd WHERE nd.id = gh.created_by) AS nguoi_tao
      FROM giao_hang gh
      LEFT JOIN don_hang dh ON dh.id = ${DON_PHIEU_SQL()}
      LEFT JOIN khach_hang kh ON kh.id = dh.khach_hang_id
@@ -901,7 +973,7 @@ module.exports = {
   listTemSanSang, listTemChoTich, listTonKcs, donHangCuaTems, nguoiLapPhieu, nextMaPhieuGiao, maPhieuGiaoDaDung, doiMaPhieuGiao, createGiaoHang, addTem,
   getGiaoHang, listGiaoHang, getGiaoHangTems, dauPhieuTheoDon, dongXemTruoc, markGiaoDone, applyGiaoLedger, insertGiaoAudit, khoaTemTx, khoaPhieuGiaoTx,
   coCotTichGiao, coCotGiaoHangTai, cotPhieuThem, setGiaoHangTai,
-  tichTem, boTichTem, temDaVaoPhieu, traCuuTemTich, ghiAuditTich,
+  tichTem, boTichTem, temDaVaoPhieu, traCuuTemTich, ghiAuditTich, baoCaoDoanhThu, idMesTichGiao,
   historyGiaoByDate, doneGiaoByDate, DON_PHIEU_SQL,
   listPhieuGiaoCancelable, temThieuSoDeHuy, revertGiaoLedger, markGiaoHuy, insertHuyPhieuAudit,
   truSoGiaoDong, docDongPhieuTx, xoaDongPhieuTx, coQuyenXoaDongPhieu, insertBoTemAudit,

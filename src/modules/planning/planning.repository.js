@@ -35,7 +35,7 @@ const { temTrongKySql } = require('../../utils/ngaySxTem');
 // BTP khác kế hoạch (mig 120): đợt có cờ release được 2 × SL vải (2 đầu tấm vải, 2 kế hoạch) — nguồn luật duy nhất.
 const { coBtpSql, soDauSql, sucChuaSql, conReleaseSql, conRelease, coDauCho } = require('../../utils/btpKhacKh');
 // Luồng sản xuất theo tính chất in (mig 126): phần in 2 công đoạn (in kiếng / in + ép) có phần ÉP ỦI release RIÊNG.
-const { lenhInKiengSql,
+const { lenhInKiengSql, lenhTinhGiaoSql,
   daRelSql, gdSql, haiCongDoanSql, GD_IN, GD_EP, chuanGd, khtGdSql, khtLaGdSql, khtCoCotGd, paCongDoanSql, boQuaTestRunLenhSql,
   dotThuocGdSql, dotGdSql, gdChinhDotSql,
 } = require('../../utils/luongSanXuat');
@@ -2772,7 +2772,8 @@ async function docDongRelease(dk, thamSo, { tinhGiaiDoan = true } = {}) {
 // SL ĐÃ IN / SL GIAO THEO CODE PHẦN (29/10/2026, người dùng: "phải lấy theo code phần — đợt vải trước của phần đó đã in
 //   hay đã giao thì phải hiện ở đây, đang toàn bộ bằng 0"): Σ tem của MỌI lệnh còn sống chứa phần in (cả đợt trước) —
 //   đã in = tem GỐC chưa hủy (`so_luong`), giao = `sl_da_giao` mọi tem chưa hủy. Cùng cách `production/dsReleaseSx` (lệnh
-//   gom set cũ: tem của lệnh tính cho mọi phần in của lệnh — tem không lưu phần in).
+//   gom set cũ: tem của lệnh tính cho mọi phần in của lệnh — tem không lưu phần in). Giao: phần in 2 công đoạn chỉ đếm tem công
+//   đoạn đi giao (`lenhTinhGiaoSql`, 16/12/2026).
 async function daInGiaoTheoPhanIn(pinIds) {
   if (!pinIds || !pinIds.length) return new Map();
   const { rows } = await query(
@@ -2782,8 +2783,8 @@ async function daInGiaoTheoPhanIn(pinIds) {
                  WHERE ls.trang_thai <> 'HUY' AND dv.phan_in_id = ANY($1::uuid[]))
      SELECT p.phan_in_id,
             COALESCE(SUM(t.so_luong) FILTER (WHERE t.tem_goc_id IS NULL), 0)::int AS da_in,
-            COALESCE(SUM(t.sl_da_giao), 0)::int AS da_giao
-       FROM p JOIN phieu_san_xuat ps ON ps.lenh_san_xuat_id = p.lenh_id
+            COALESCE(SUM(t.sl_da_giao) FILTER (WHERE ${lenhTinhGiaoSql('ls', 'p.phan_in_id')}), 0)::int AS da_giao
+       FROM p JOIN lenh_san_xuat ls ON ls.id = p.lenh_id JOIN phieu_san_xuat ps ON ps.lenh_san_xuat_id = p.lenh_id
        JOIN tem t ON t.phieu_san_xuat_id = ps.id AND t.trang_thai <> 'HUY'
       GROUP BY p.phan_in_id`.replace(/\s+/g, ' '),
     [pinIds]

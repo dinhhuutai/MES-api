@@ -39,6 +39,9 @@ const lay = (k, md) => { const a = args.find((x) => x.startsWith(`--${k}=`)); re
 const GUI = args.includes('--gui');
 const CHI_SH6 = args.includes('--chi-sh6');
 const CHI_SU6 = args.includes('--chi-su6');
+// ⚠⚠ 16/12/2026: proc SU6 CHÈN THÊM khi gửi lại cùng IDMes (ERP x2) ⇒ phần SU6 của script này bị chặn; gửi lại phân loại lỗi
+//   dùng `donSu6X2.js --tem=<mã>` (hủy IDMES cũ rồi gửi số mới). Chỉ còn chạy được với `--chi-sh6`.
+if (GUI && !CHI_SH6) { console.error('Phần SU6 đã bị chặn (ERP x2) — chạy với --chi-sh6, phân loại lỗi dùng src/scripts/donSu6X2.js'); process.exit(1); }
 const NGUOI = lay('nguoi', 'admin');
 const nghi = (ms) => new Promise((r) => setTimeout(r, ms));
 

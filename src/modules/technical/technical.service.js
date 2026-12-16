@@ -11,14 +11,15 @@ const { isValidPain } = require('../../utils/hskt');
 const { buildMeta } = require('../../utils/pagination');
 const sockets = require('../../sockets');
 const tracking = require('../workflow/tracking.service');
-const { ktCan, chuanKtYc } = require('../../utils/tech');
+const { ktCan, chuanKtYc, hienFilm } = require('../../utils/tech');
+const { phimCuMoi } = require('../../utils/phimCuMoi');
 const { slaQcReady, slaReadyHan, giaHanTraVeKt } = require('../../utils/slaTheoGio');
 const hsktRepo = require('../hskt/hskt.repository');
 const { ganThongTinPhanIn } = require('../../utils/thongTinLichSu');
 // ⚠⚠ READY THEO CÔNG ĐOẠN (14/11/2026, người dùng chốt — `utils/readyCongDoan.js`): mọi hàm nhận `gd` = BỘ checklist
 //   ('IN' bộ gốc · 'EP_UI' bộ Ép/Logo KHUON_EP/FILM_EP/MUC_EP/QC_XAC_NHAN_EP). Trong module này mã mục LUÔN là mã GỐC
 //   (KHUON/FILM/MUC/QC_XAC_NHAN): `loadConfigGd` trả `byMa` khóa mã gốc trỏ checkpoint thật của bộ, `getResultsGd` lọc +
-//   đổi tên kết quả về mã gốc ⇒ toàn bộ luật cũ (theo đợt, Khuôn kéo Film, khóa QC…) chạy y nguyên cho từng công đoạn.
+//   đổi tên kết quả về mã gốc ⇒ toàn bộ luật cũ (theo đợt, khóa QC…) chạy y nguyên cho từng công đoạn.
 const {
   GD_IN, GD_EP, MA_GOC, maCd, maGocCua, laMaEp, coBoEp,
 } = require('../../utils/readyCongDoan');
@@ -65,17 +66,10 @@ const depApplies = () => false; // không còn ràng buộc phụ thuộc nào
 // Option mặc định (dùng khi cấu hình checkpoint chưa khai báo trong DB).
 const DEFAULT_OPTIONS = {};
 
-// ─── KHUÔN KÉO THEO FILM (chốt 2026-08-14) ───────────────────────────────────
-// Xác nhận Khuôn ⇒ hệ thống TỰ ĐẶT Film = DAT luôn, người làm film không phải bấm nữa.
-// ⚠ Film VẪN là 1 mục thật (có người + giờ + lịch sử) — cố ý KHÔNG gỡ checkpoint, vì gỡ là
-//   kéo theo quyền `READY_FILM`, cột Film ở READY/QC/Excel, 3 dataset báo cáo và metric `FILM_CHO`.
-// ⚠ Lịch sử ghi rõ `LY_DO_TU_DONG` để sau này phân biệt được với lần ai đó bấm Film THẬT
-//   (`lich_su_trang_thai` chỉ có dòng DAT — xem DATABASE.md §8).
-// ⚠ CỐ Ý áp cho MỌI khách, kể cả khách gia công (II/AD): với họ Film không bắt buộc nên đặt thêm
-//   cũng vô hại, mà tránh phải tra tên khách trong đường xác nhận HÀNG LOẠT (thêm 1 query nặng).
-const FILM_CP = 'FILM';
-const LY_DO_TU_DONG = 'Tự động theo Khuôn';
-const keoTheoFilm = (ma) => ma === 'KHUON';
+// ─── FILM / KHUÔN XÁC NHẬN RIÊNG (16/12/2026 — thay luật 14/08 "Khuôn kéo theo Film") ──────────
+// Film là mục BẮT BUỘC riêng (khách thường, công đoạn In — `utils/tech.js ktCan`); xác nhận Khuôn KHÔNG còn tự đặt Film.
+// Giờ xác nhận Film quyết định nhãn PHIM CŨ / PHIM MỚI (`utils/phimCuMoi.js`) — gắn vào dòng READY ở `listCandidates`.
+// Dòng lịch sử cũ có lý do "Tự động theo Khuôn" = Film do luật cũ tự đặt.
 
 // Đọc options của 1 checkpoint từ cau_hinh_json, fallback về DEFAULT_OPTIONS theo mã.
 function optionsFor(ma, cfg) {
@@ -167,17 +161,15 @@ function buildState(results) {
   const film_done = done('FILM');
   const muc_done = done('MUC');
   // Khách HÀNG GIA CÔNG (II/AD): miễn CẢ Khuôn LẪN Film → đủ KT = chỉ Mực.
-  // Khách thường: Mực + Khuôn (xác nhận Khuôn tự kéo Film theo).
-  // ⚠ CỐ Ý không xét `film_done` — Film là HỆ QUẢ của Khuôn, không phải điều kiện. Nếu xét thì
-  //   hủy Khuôn xong Film vẫn DAT ⇒ tech_done vẫn true ⇒ QC duyệt được mà khuôn chưa làm lại.
-  //   Phải khớp với `utils/tech.js techDoneSql` (nguồn của mọi query) — xem ghi chú ở đó.
+  // Khách thường: Mực + Khuôn + Film (16/12/2026 — Film xác nhận riêng, không còn đi theo Khuôn); Ép/Logo không có Film.
+  //   Phải khớp với `utils/tech.js techDoneSql` (nguồn của mọi query).
   const tenKhach = results[0]?.ten_khach_hang;
   // 16/11/2026: yêu cầu KT của công đoạn Ép/Logo theo tính chất in (`getResultsGd` gắn `kt_yc`/`kt_ep`; đọc thẳng `getResults`
   //   ⇒ bộ gốc). Ép/Logo không có Film.
   const r0 = results[0] || {};
   const ktYc = r0.kt_yc ?? r0.kt_yc_in;
   const laEp = r0.kt_ep ?? r0.kt_ep_in ?? false;
-  const can = ktCan(tenKhach, ktYc, r0.kt_hskt ?? r0.kt_hskt_in);
+  const can = ktCan(tenKhach, ktYc, r0.kt_hskt ?? r0.kt_hskt_in, !!laEp);
   const hskt_done = done(HSKT_CP);
   return {
     khuon_done,
@@ -189,9 +181,9 @@ function buildState(results) {
     hskt_required: can.hskt, // mig 134 — công đoạn Ép/Logo phải xác nhận HSKT
     kt_yc: chuanKtYc(ktYc),
     kt_ep: !!laEp,
-    film_required: false,   // Film không còn là mục BẮT BUỘC của ai (khách thường: Khuôn kéo theo)
-    film_hien: can.khuon && !laEp, // vẫn HIỆN cột/mục Film khi cần Khuôn (trừ công đoạn Ép/Logo)
-    tech_done: (!can.muc || muc_done) && (!can.khuon || khuon_done) && (!can.hskt || hskt_done),
+    film_required: can.film,
+    film_hien: can.film, // HIỆN cột/mục Film khi bắt buộc (khách thường, công đoạn In)
+    tech_done: (!can.muc || muc_done) && (!can.khuon || khuon_done) && (!can.film || film_done) && (!can.hskt || hskt_done),
     qc_done: done(QC_CP),
   };
 }
@@ -350,9 +342,11 @@ async function taiNhomLoai(phanInIds, byMa, gd = GD_IN) {
 
 // 16/11/2026: `ktYc` = yêu cầu KT của công đoạn (tính chất in — `utils/tech.js ktCan`): KHUON_MUC · KHUON · MUC · KHONG.
 // mig 134: `hskt` = công đoạn phải xác nhận HSKT (dòng `kt_hskt`).
-const techDoneNhom = (g, tenKhach, ktYc, hskt = false) => {
-  const can = ktCan(tenKhach, ktYc, hskt);
-  return !!((!can.muc || g.items.MUC?.done) && (!can.khuon || g.items.KHUON?.done) && (!can.hskt || g.items.HSKT?.done));
+// `ep` = nhóm đợt công đoạn Ép/Logo (không có Film — 16/12/2026 Film bắt buộc ở công đoạn In).
+const techDoneNhom = (g, tenKhach, ktYc, hskt = false, ep = false) => {
+  const can = ktCan(tenKhach, ktYc, hskt, ep);
+  return !!((!can.muc || g.items.MUC?.done) && (!can.khuon || g.items.KHUON?.done) && (!can.film || g.items.FILM?.done)
+    && (!can.hskt || g.items.HSKT?.done));
 };
 // Trường KT của DÒNG nhóm đợt (FE: ẩn Film, cột HSKT, nhãn yêu cầu) + công đoạn hiển thị của dòng.
 // `ca_hai_cong_doan` (mig 139): dòng là đợt mang CẢ 2 công đoạn (In + Logo mặc định, kiếng ủi đợt 'CA_HAI') ⇒ FE vẽ "In kiếng +
@@ -365,7 +359,7 @@ const ktDongNhom = (g, r) => {
   return { kt_yc: chuanKtYc(y.yc), kt_ep: y.ep || !!r.kt_ep, kt_hskt: y.hskt, ca_hai_cong_doan: caHai, ...(laDotEp ? { giai_doan: GD_EP } : {}) };
 };
 // Nhóm đợt `g` đã đủ KT theo yêu cầu của CHÍNH công đoạn của nhóm (17/11/2026 — `ycNhom`).
-const techDoneNhomP = (g, p) => { const y = ycNhom(g, p); return techDoneNhom(g, p && p.ten_khach_hang, y.yc, y.hskt); };
+const techDoneNhomP = (g, p) => { const y = ycNhom(g, p); return techDoneNhom(g, p && p.ten_khach_hang, y.yc, y.hskt, y.ep || !!(p && p.kt_ep)); };
 
 // ⚠⚠⚠ "READY ĐÃ KHÓA" ≠ "dòng TỔNG đang DAT" (đổi 16/09/2026 — READY đi theo ĐỢT VẢI).
 //   Phần in đã QC xong cho đợt trước, nay có ĐỢT VẢI MỚI về thì READY của đợt mới CHƯA ai làm ⇒ nếu
@@ -512,10 +506,10 @@ async function listCandidates({ search, page, limit, offset, onlyQcReady = false
         const han = g.dots.map((d) => d.han_giao_hang).filter(Boolean).sort();
         const xongDot = techDoneNhomP(g, r);
         const nDone = ['KHUON', 'FILM', 'MUC'].filter((ma) => it[ma]?.done).length;
-        // Mốc KT xong CỦA ĐỢT = lần xác nhận muộn nhất (Khuôn/Mực) — bắt đầu đếm SLA của QC.
+        // Mốc KT xong CỦA ĐỢT = lần xác nhận muộn nhất (Khuôn/Film/Mực) — bắt đầu đếm SLA của QC.
         // ⚠ Cộng thêm `qc_mo_lai_tg` (30/09/2026): phần in bị TRẢ VỀ READY giữ xác nhận KT cũ ⇒ QC được
         //   tính lại SLA từ lúc vào lại hàng đợi, không đỏ ngay (utils/tech.js qcMoLaiSql).
-        const ktTg = [it.KHUON?.tg, it.MUC?.tg, r.qc_mo_lai_tg].map(tMs).filter(Boolean);
+        const ktTg = [it.KHUON?.tg, ktDongNhom(g, r).kt_ep ? null : it.FILM?.tg, it.MUC?.tg, r.qc_mo_lai_tg].map(tMs).filter(Boolean);
         items.push({
           ...r,
           _key: nhieu ? `${r.id}|${g.key}` : r.id,
@@ -543,6 +537,7 @@ async function listCandidates({ search, page, limit, offset, onlyQcReady = false
           // KT xong sau 16:30 ⇒ QC có 16 giờ (utils/slaTheoGio KHUNG_SLA_QC — 25/09/2026).
           sla_phut: xongDot ? slaQcReady(ktTg.length ? new Date(Math.max(...ktTg)) : r.tg_vao, qcSla) : null,
           trang_thai_ready: xongDot ? 'CHO_QC' : nDone > 0 ? 'DANG' : 'CHUA',
+          film_nguoi: it.FILM?.nguoi || null, film_tg: it.FILM?.tg || null,
         });
       });
       return;
@@ -598,6 +593,11 @@ async function listCandidates({ search, page, limit, offset, onlyQcReady = false
         hskt_nguoi: it.HSKT?.nguoi || null, hskt_tg: it.HSKT?.tg || null,
       });
     });
+  });
+  // Nhãn PHIM CŨ / PHIM MỚI (16/12/2026 — `utils/phimCuMoi.js`): mốc = giờ đợt lên MES của dòng, chỉ dòng có mục Film.
+  items.forEach((it) => {
+    if (it.kt_ep || !hienFilm(it.ten_khach_hang)) return;
+    Object.assign(it, phimCuMoi(it.tg_qua_ready, it.film_done ? it.film_tg : null));
   });
   // Nhận file BH (11/11/2026) — chỉ màn READY Kỹ thuật; trạng thái theo đợt của dòng (`nhanFileBh.ganVaoDong`, lỗi ⇒ bỏ qua).
   if (!onlyQcReady) await require('./nhanFileBh').ganVaoDong(items);
@@ -772,11 +772,6 @@ async function confirmItem(phanInId, ma, value, actorId, phuongAnIn = null, dotV
     throw new AppError(`Phải xác nhận ${byMa[dep]?.ten_checkpoint || dep} trước khi xác nhận ${cp.ten_checkpoint} (khuôn mới)`, { status: 409, errorCode: 'DEP_NOT_MET' });
   }
 
-  // Khuôn kéo theo Film — bỏ qua nếu Film đã DAT sẵn (không ghi đè người/giờ của lần bấm thật).
-  const filmCp = byMa[FILM_CP];
-  const themFilm = keoTheoFilm(ma) && filmCp
-    && results.find((r) => r.ma_checkpoint === FILM_CP)?.trang_thai !== 'DAT';
-
   const datId = await wf.getTrangThaiId('DAT');
   await withTransaction(async (client) => {
     const kqId = await repo.upsertResult(client, {
@@ -791,22 +786,12 @@ async function confirmItem(phanInId, ma, value, actorId, phuongAnIn = null, dotV
     await repo.insertStatusLog(client, {
       ketQuaId: kqId, trangThaiMoiId: datId, nguoiId: actorId, lyDo: `Xác nhận ${cp.ten_checkpoint}`,
     });
-    if (themFilm) {
-      const filmId = await repo.upsertResult(client, {
-        phanInId, checkpointId: filmCp.id, trangThai: 'DAT', giaTriText: null,
-        nguoiXacNhanId: actorId, tgXacNhan: new Date(), actorId,
-      });
-      await repo.insertStatusLog(client, {
-        ketQuaId: filmId, trangThaiMoiId: datId, nguoiId: actorId,
-        lyDo: `Xác nhận ${filmCp.ten_checkpoint} — ${LY_DO_TU_DONG}`,
-      });
-    }
   });
 
   if (ma === 'KHUON' && gd === GD_IN) await applyPhuongAnIn(phanInId, phuongAnIn, actorId);
   const after = buildState(await getResultsGd(tram.id, phanInId, gd));
   await tracking.moveByPhanIn(phanInId, READY_TRAM, actorId); // theo dõi dòng chảy: đợt vải vào trạm READY
-  sockets.emit('ready:confirmed', { phanInId, buoc: themFilm ? [ma, FILM_CP] : ma, tech_done: after.tech_done });
+  sockets.emit('ready:confirmed', { phanInId, buoc: ma, tech_done: after.tech_done });
   sockets.emit('dashboard:refresh', {});
   return getDetail(phanInId, [], gd);
 }
@@ -845,14 +830,6 @@ async function confirmItemsBatch(phanInId, items, actorId, phuongAnIn = null, do
     todo.push({ ma, value: OPTION_CPS.includes(ma) ? (it.value ?? null) : null });
   }
   if (todo.length === 0) throw new AppError('Không có mục nào đủ điều kiện xác nhận', { status: 422, errorCode: 'NOTHING' });
-  // Khuôn kéo theo Film: chèn Film vào cùng lô nếu chưa DAT và người dùng chưa tự chọn.
-  // ⚠ Đặt SAU guard `todo.length === 0` — nếu không, lô chỉ toàn mục đã DAT sẽ bị Film "cứu" thành
-  //   hợp lệ và ta ghi Film cho một lượt bấm mà thực chất không xác nhận được gì.
-  if (todo.some((t) => keoTheoFilm(t.ma)) && byMa[FILM_CP]
-      && !todo.some((t) => t.ma === FILM_CP)
-      && results.find((r) => r.ma_checkpoint === FILM_CP)?.trang_thai !== 'DAT') {
-    todo.push({ ma: FILM_CP, value: null, tuDong: true });
-  }
   // Ràng buộc phụ thuộc: mục phụ thuộc phải đã DAT HOẶC được xác nhận cùng lô này (vd Khuôn cần Film).
   for (const t of todo) {
     const dep = CP_REQUIRES[t.ma];
@@ -870,7 +847,7 @@ async function confirmItemsBatch(phanInId, items, actorId, phuongAnIn = null, do
       });
       await repo.insertStatusLog(client, {
         ketQuaId: kqId, trangThaiMoiId: datId, nguoiId: actorId,
-        lyDo: `Xác nhận ${byMa[t.ma].ten_checkpoint}${t.tuDong ? ` — ${LY_DO_TU_DONG}` : ''}`,
+        lyDo: `Xác nhận ${byMa[t.ma].ten_checkpoint}`,
       });
     }
   });
@@ -907,11 +884,6 @@ async function xacNhanTheoNhom(phanInId, items, actorId, dotVaiIds, { byMa, resu
     throw new AppError(`Đợt vải ${nhanNhom(chon)} đã xác nhận đủ các mục đang chọn rồi — không cần xác nhận lại`,
       { status: 422, errorCode: 'NOTHING' });
   }
-  // Khuôn kéo theo Film — cùng luật đường phần in (đặt SAU guard rỗng).
-  if (todo.some((t) => keoTheoFilm(t.ma)) && byMa[FILM_CP] && !todo.some((t) => t.ma === FILM_CP)
-      && chon.some((g) => !g.items[FILM_CP]?.done)) {
-    todo.push({ ma: FILM_CP, value: null, tuDong: true });
-  }
   const datId = await wf.getTrangThaiId('DAT');
   const bayGio = new Date();
   await withTransaction(async (client) => {
@@ -937,7 +909,7 @@ async function xacNhanTheoNhom(phanInId, items, actorId, dotVaiIds, { byMa, resu
         });
         await repo.insertStatusLog(client, {
           ketQuaId: kqId, trangThaiMoiId: datId, nguoiId: actorId,
-          lyDo: `Xác nhận ${byMa[t.ma].ten_checkpoint}${t.tuDong ? ` — ${LY_DO_TU_DONG}` : ''} (đủ ${nhom.length} đợt vải)`,
+          lyDo: `Xác nhận ${byMa[t.ma].ten_checkpoint} (đủ ${nhom.length} đợt vải)`,
         });
       }
     }
@@ -1011,15 +983,11 @@ async function confirmItemBulk(phanInIds, ma, value, actorId, gdVao = GD_IN) {
   const depMa = CP_REQUIRES[ma];
   const depId = (depMa && depApplies(ma, value)) ? byMa[depMa]?.id : null; // Khuôn cũ/Gia công → bỏ ràng buộc Film
 
-  // Khuôn kéo theo Film — cần biết phần in nào ĐÃ có Film để không ghi đè người/giờ của lần bấm thật.
-  const filmCp = keoTheoFilm(ma) ? byMa[FILM_CP] : null;
-
   // Bỏ qua phần in đã xác nhận mục này, đã QC (khóa), hoặc CHƯA xác nhận mục phụ thuộc (vd Khuôn cần Film).
-  const states = await repo.getBulkStates(phanInIds, [cp.id, qcId, depId, filmCp?.id].filter(Boolean));
+  const states = await repo.getBulkStates(phanInIds, [cp.id, qcId, depId].filter(Boolean));
   const itemDone = new Set(states.filter((s) => s.checkpoint_id === cp.id).map((s) => s.phan_in_id));
   const qcDone = new Set(qcId ? states.filter((s) => s.checkpoint_id === qcId).map((s) => s.phan_in_id) : []);
   const depDone = new Set(depId ? states.filter((s) => s.checkpoint_id === depId).map((s) => s.phan_in_id) : []);
-  const filmDone = new Set(filmCp ? states.filter((s) => s.checkpoint_id === filmCp.id).map((s) => s.phan_in_id) : []);
   const eligible = phanInIds.filter((id) => !qcDone.has(id) && !itemDone.has(id) && (!depId || depDone.has(id)));
 
   const datId = await wf.getTrangThaiId('DAT');
@@ -1033,16 +1001,6 @@ async function confirmItemBulk(phanInIds, ma, value, actorId, gdVao = GD_IN) {
       await repo.insertStatusLog(client, {
         ketQuaId: kqId, trangThaiMoiId: datId, nguoiId: actorId, lyDo: `Xác nhận ${cp.ten_checkpoint}`,
       });
-      if (filmCp && !filmDone.has(id)) {
-        const filmId = await repo.upsertResult(client, {
-          phanInId: id, checkpointId: filmCp.id, trangThai: 'DAT', giaTriText: null,
-          nguoiXacNhanId: actorId, tgXacNhan: new Date(), actorId,
-        });
-        await repo.insertStatusLog(client, {
-          ketQuaId: filmId, trangThaiMoiId: datId, nguoiId: actorId,
-          lyDo: `Xác nhận ${filmCp.ten_checkpoint} — ${LY_DO_TU_DONG}`,
-        });
-      }
     }
   });
   for (const id of eligible) await tracking.moveByPhanIn(id, READY_TRAM, actorId); // theo dõi dòng chảy

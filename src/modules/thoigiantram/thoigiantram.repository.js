@@ -19,7 +19,7 @@ const { mocDotMucSql, khongReadyTuDongSql, mocKtXongDotSql, dotEpSql } = require
 // ⚠⚠ Nguồn `DV.READY_KT/READY_QC` của sĩ số ở MỨC PHẦN IN: vào = đợt vải MỚI NHẤT lên READY, ra = mốc
 //   kỹ thuật/QC của dòng TỔNG ⇒ phần in có 2 đợt thì lấy mốc của đợt này trừ mốc của đợt kia (người
 //   dùng báo "thời gian tồn sai"). READY đi theo đợt vải từ 16/09/2026 nên ở đây đo 1 dòng / ĐỢT VẢI:
-//   · READY_KT: vào = đợt lên READY · ra = đợt đủ mục KT (Mực + Khuôn; khách II/AD chỉ Mực), hoặc
+//   · READY_KT: vào = đợt lên READY · ra = đợt đủ mục KT (Mực + Khuôn + Film; khách II/AD chỉ Mực), hoặc
 //     rời READY vì đợt đã được release (lệnh ≠ HUY tạo sớm nhất) — mốc nào tới TRƯỚC.
 //   · READY_QC: vào = đợt đủ mục KT · ra = QC xác nhận đợt đó, hoặc đợt được release.
 //     Đợt release TRƯỚC khi KT xong ⇒ không hề qua hàng đợi QC ⇒ loại (tg_vao NULL).
@@ -38,10 +38,11 @@ const NGUON_READY_DOT = (loai) => `SELECT dv.phan_in_id, dv.ma_dot_vai, dv.han_g
   JOIN don_hang zdh ON zdh.id = zmh.don_hang_id
   JOIN khach_hang zkh ON zkh.id = zdh.khach_hang_id
   LEFT JOIN LATERAL (SELECT
-      ${mocKtXongDotSql('zkh.ten_khach_hang', 'z.khuon', 'z.muc', 'dv.phan_in_id', 'dv.tg_chuyen_ready', null, dotEpSql('dv'))} AS kt,
+      ${mocKtXongDotSql('zkh.ten_khach_hang', 'z.khuon', 'z.muc', 'dv.phan_in_id', 'dv.tg_chuyen_ready', null, dotEpSql('dv'), 'z.film')} AS kt,
       z.qc
     FROM (SELECT ${mocDotMucSql('dv', 'dv.phan_in_id', 'MUC')} AS muc,
                  ${mocDotMucSql('dv', 'dv.phan_in_id', 'KHUON')} AS khuon,
+                 ${mocDotMucSql('dv', 'dv.phan_in_id', 'FILM')} AS film,
                  ${loai === 'KT' ? 'NULL::timestamptz' : mocDotMucSql('dv', 'dv.phan_in_id', 'QC_XAC_NHAN')} AS qc) z
   ) m ON true
   LEFT JOIN LATERAL (SELECT min(xls.created_date) AS moc FROM lenh_sx_dot_vai xlsd

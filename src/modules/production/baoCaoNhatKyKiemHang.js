@@ -33,14 +33,14 @@ const PL_HUY = "CASE WHEN a.hanh_dong = 'HUY_PHAN_LOAI_LOI' THEN 0 ELSE COALESCE
 
 async function docTem(tuNgay, denNgay) {
   const {
-    PCT_LATERAL, PCT_CHUYEN_TRUONG, PCT_THO_IN, PCT_TO_ID, PHAN_INFO_LATERAL, vaiTemSql,
+    PCT_LATERAL, PCT_CHUYEN_TRUONG, PCT_THO_IN, PCT_TO_ID, PCT_CA_ID, PHAN_INFO_LATERAL, vaiTemSql,
   } = require('./production.repository');
   const { soVai, ERP_VAI_LATERAL } = await vaiTemSql();
   const NGAY_SX = ngaySxTemSql('t');
   // Số lần OQC trả về của tem tới hết kỳ (03/12/2026, "báo cáo kiểm hàng có đánh dấu những lần trả về") — cờ thật + ghi nhận.
   const TV = require('../quality/quality.repository').TRA_VE_OQC_TEM_SQL('t.id', W1);
   const sql = `WITH k AS MATERIALIZED (
-      SELECT k.tem_id, k.created_date AS tg,
+      SELECT k.tem_id, k.created_date AS tg, k.created_by AS nguoi,
         COALESCE(k.so_luong_dat, 0) AS dat, COALESCE(k.so_luong_loi, 0) AS loi, COALESCE(k.so_luong_huy, 0) AS huy,
         COALESCE(k.so_luong_chenh_lech, 0) AS chenh, COALESCE(k.so_luong_mau, 0) AS mau,
         CASE WHEN k.created_date >= ${MAU_TU} THEN COALESCE(k.so_luong_mau, 0) ELSE 0 END AS mau_tru,
@@ -60,7 +60,8 @@ async function docTem(tuNgay, denNgay) {
         sum(k.loi) FILTER (WHERE ${TRONG} AND k.ht) AS ht_hu,
         sum(k.loi) FILTER (WHERE k.tg < ${W0}) AS hu_truoc,
         sum(k.loi) AS hu_den,
-        max(k.tg) FILTER (WHERE ${THAT}) AS tg_kiem
+        max(k.tg) FILTER (WHERE ${THAT}) AS tg_kiem,
+        array_agg(DISTINCT k.nguoi) FILTER (WHERE ${THAT} AND k.nguoi IS NOT NULL) AS nguoi_kiem_ids
       FROM k GROUP BY k.tem_id),
     pl AS (SELECT a.id_ban_ghi AS tem_id,
         (array_agg(${PL_SUA} ORDER BY a.thoi_gian DESC) FILTER (WHERE a.thoi_gian < ${W0}))[1] AS sua0,
@@ -73,7 +74,7 @@ async function docTem(tuNgay, denNgay) {
         (CASE WHEN ${NGAY_SX} < $1::date THEN t.so_luong ELSE 0 END) - COALESCE(ka.ra_truoc, 0) AS ton_dau,
         (CASE WHEN ${NGAY_SX} >= $1::date THEN t.so_luong ELSE 0 END) AS nhan,
         t.so_luong - COALESCE(ka.ra_den, 0) AS ton_cuoi,
-        ka.da_kiem, ka.dat, ka.khong_dat, ka.du, ka.thieu, ka.mau, ka.ht_ra, ka.ht_hu, ka.tg_kiem,
+        ka.da_kiem, ka.dat, ka.khong_dat, ka.du, ka.thieu, ka.mau, ka.ht_ra, ka.ht_hu, ka.tg_kiem, ka.nguoi_kiem_ids,
         COALESCE(ka.hu_truoc, 0) - COALESCE(pl.sua0, 0) - COALESCE(pl.huy0, 0) AS pl_ton_dau,
         COALESCE(pl.sua1, 0) - COALESCE(pl.sua0, 0) AS pl_sua,
         COALESCE(pl.huy1, 0) - COALESCE(pl.huy0, 0) + COALESCE(ka.huy_kcs, 0) AS pl_huy,
@@ -88,6 +89,12 @@ async function docTem(tuNgay, denNgay) {
       ti.ma_to, ${PCT_CHUYEN_TRUONG} AS chuyen_truong, ${PCT_THO_IN(', ')} AS tho_in, NULL::text AS tho_in_kh,
       info.ten_khach_hang AS khach, info.ma_don_hang AS po, info.ma_hang, info.ma_phan, info.mau_vai, info.kich_vai,
       info.kich_phim, info.tinh_chat_in, info.nha_gia_cong AS ngc,
+      info.phan_in_id, info.do_in, info.so_luong_don_hang AS sldh, t.ma_ngay_ca,
+      to_char(t.created_date ${VN}, 'YYYY-MM-DD') AS ngay_in, to_char(t.created_date ${VN}, 'HH24:MI') AS gio_in,
+      (SELECT nd.ho_ten FROM nguoi_dung nd WHERE nd.id = ${PCT_CA_ID}) AS ca_truong,
+      (SELECT string_agg(nd.ho_ten, ', ' ORDER BY nd.ho_ten) FROM nguoi_dung nd WHERE nd.id = ANY(c.nguoi_kiem_ids)) AS nv_kiem,
+      (SELECT string_agg(ll.ma_loi, ', ' ORDER BY ct.thu_tu, ll.ma_loi) FROM phan_loai_loi p JOIN phan_loai_loi_ct ct ON ct.phan_loai_loi_id = p.id
+        JOIN loai_loi ll ON ll.id = ct.loai_loi_id WHERE p.tem_id = t.id) AS ds_loi,
       CASE WHEN c.nhan > 0 THEN ${soVai('HUY', 'Soluongloi')} ELSE 0 END AS vai_hu,
       ${TV.so} AS so_lan_tra_ve, ${TV.loi} AS loi_tra_ve
     FROM c JOIN tem t ON t.id = c.tem_id
@@ -101,7 +108,28 @@ async function docTem(tuNgay, denNgay) {
     ${ERP_VAI_LATERAL}
     WHERE COALESCE(lc.ma_loai, '') <> 'GIA_CONG'`;
   const { rows } = await query(sql.replace(/\s+/g, ' '), [tuNgay, denNgay]);
+  await ganSlDaIn(rows, denNgay);
   return rows;
+}
+
+// SL ĐÃ IN của PHẦN IN (cột vàng tờ Excel Báo cáo CLSP, 16/12/2026 — người dùng chốt "tổng tem in của phần in tới hết kỳ"):
+//   Σ SL tem GỐC chưa HỦY có ngày SX ≤ hết kỳ, BỎ tem công đoạn không KCS (`cong_doan_dau` — in kiếng) — cùng tập tem đi KCS.
+//   Phần in của tem = `danhSachFinish.PIN_CUA_TEM` (đọc lại hàm nguồn). 1 câu cho mọi phần in của báo cáo.
+async function ganSlDaIn(rows, denNgay) {
+  const ids = [...new Set(rows.map((r) => r.phan_in_id).filter(Boolean).map(String))];
+  if (!ids.length) return;
+  const { PIN_CUA_TEM, LENH_DOT } = require('../quality/danhSachFinish');
+  const sql = `SELECT z.pin::text AS pin, sum(z.sl)::int AS sl FROM (
+      SELECT COALESCE(t.so_luong, 0) AS sl, ${PIN_CUA_TEM} AS pin
+        FROM tem t JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
+       WHERE t.tem_goc_id IS NULL AND t.trang_thai <> 'HUY' AND NOT COALESCE(t.cong_doan_dau, false)
+         AND ${ngaySxTemSql('t')} <= $2::date
+         AND ${LENH_DOT} IN (SELECT yl.lenh_san_xuat_id FROM lenh_sx_dot_vai yl JOIN dot_vai_ve yv ON yv.id = yl.dot_vai_ve_id
+           WHERE yv.phan_in_id = ANY($1::uuid[]))
+      OFFSET 0) z WHERE z.pin = ANY($1::uuid[]) GROUP BY 1`;
+  const { rows: s } = await query(sql.replace(/\s+/g, ' '), [ids, denNgay]);
+  const m = new Map(s.map((x) => [x.pin, x.sl]));
+  rows.forEach((r) => { r.sl_da_in = r.phan_in_id ? (m.get(String(r.phan_in_id)) || 0) : null; });
 }
 
 const CACHE_MS = 15000;

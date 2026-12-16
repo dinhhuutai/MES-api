@@ -42,6 +42,7 @@ const KENH = {
   OQC: { ma: 'ERP_GUI_OQC', bang: 'oqc', ten: 'OQC' },
   PHAN_LOAI_LOI: { ma: 'ERP_GUI_PHAN_LOAI_LOI', bang: 'tem', ten: 'phân loại lỗi' },
   PHIEU_GIAO: { ma: 'ERP_GUI_PHIEU_GIAO', bang: 'giao_hang', ten: 'phiếu giao', chiGui: true },
+  TICH_GIAO: { ma: 'ERP_GUI_TICH_GIAO', bang: 'tem', ten: 'tích tem giao' },
 };
 
 const laIdMes = (v) => /^\d{6,10}$/.test(String(v || '')) && Number(v) <= IDMES_TOI_DA;

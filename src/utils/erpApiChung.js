@@ -305,6 +305,34 @@ async function guiPhanLoaiLoi(payload, { temId = null, actorId = null } = {}) {
   });
 }
 
+// ─── 3b. ĐẨY GN TÍCH TEM GIAO (tem vào chờ giao, 16/12/2026) ──────────────────────
+// Hợp đồng proc `MES_spr_MES2JQ0` — ĐÚNG 5 tham số:
+//   pIDMes NVARCHAR(20) · pNgayct DATETIME · pnhanvien NVARCHAR(20) · pMaquet NVARCHAR(20) · psoluong INT
+// Tên khóa body theo đúng khuôn SU6 (`IDMes` · `nhanvien` · `Maquet` viết như proc) + `soluong` viết THƯỜNG như `@psoluong`.
+// Luật dựng thân ở `modules/delivery/tichGiaoErp.js`.
+async function guiTichGiao(payload, { temId = null, actorId = null } = {}) {
+  const sl = Number(payload.soluong);
+  const body = {
+    IDMes: catChuoi(payload.IDMes, 20),
+    Ngayct: ngayGio(payload.Ngayct),
+    nhanvien: catChuoi(payload.nhanvien, 20),
+    Maquet: catChuoi(payload.Maquet, 20),
+    soluong: Number.isFinite(sl) ? Math.round(sl) : null,
+  };
+  return goiErp('ERP_GUI_TICH_GIAO', {
+    nhan: 'gui-erp-tich-giao',
+    url: env.erp.guiTichGiaoUrl,
+    method: 'POST',
+    body,
+    timeoutMs: env.erp.guiTichGiaoTimeoutMs,
+    retry: env.erp.guiTichGiaoRetry,
+    idBanGhi: temId,
+    maTem: body.Maquet,
+    moTa: body.Maquet ? `tem ${body.Maquet}` : null,
+    actorId,
+  });
+}
+
 // ─── 4. BÁO ERP HỦY ĐỢT READY KHI TRẢ PHẦN IN VỀ GN (đổi 07/10/2026) ──────────────
 // Router ERP `/gui-ds-huy-vai` → proc `SX_spr_DSPhieuNhanvaiReadyHuy(@pDsPhanDotVai nvarchar(4000))`
 // (soạn sẵn: `docs/erp-router/gui-ds-huy-vai.js`). Body:
@@ -366,6 +394,6 @@ async function guiDsHuyVai(cap, { actorId = null, idKetNoi = null, idBanGhi = nu
 }
 
 module.exports = {
-  layIdPhieuGiao, guiPhieuGiao, guiPhanLoaiLoi, guiDsHuyVai, goiErp,
+  layIdPhieuGiao, guiPhieuGiao, guiPhanLoaiLoi, guiTichGiao, guiDsHuyVai, goiErp,
   tenDangNhap, catChuoi, ngayGio, dsMaLoi, SO_TRUONG_MA_LOI, dsTemGiao,
 };

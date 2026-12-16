@@ -23,9 +23,10 @@ const erp = require('./layDinhMucErp');
 const LOAI_CHUYEN = 'MAY';
 const PA_MAY = 2;
 const SO_NGAY = 14;
+const SO_CHUYEN = [5, 8]; // số chuyền chạy cùng lúc cho chọn
 const MAC_DINH = {
-  nghi_phan_in: 120, // phút dọn + chuẩn bị giữa 2 phần in
-  nghi_cung_phim: 120, // … khi 2 phần in cùng phim, chỉ khác màu
+  nghi_phan_in: 120, // phút dọn máy giữa 2 phần in không nối tiếp được (cùng kích vải + kích phim / cùng màu mực ⇒ 0, ở FE `xepLich.js`)
+  so_chuyen: 5, // số chuyền chạy CÙNG LÚC (số tổ thợ) — chọn 5..8
   nghi_ca: 60, // phút nghỉ trong 1 ca (file định mức: kíp 12 giờ tính 11 giờ)
   toc_do: 'DINH_MUC', // 'DINH_MUC' | 'THUC_TE' (nhân tỉ lệ tốc độ thật 21 ngày của từng máy)
   nghi_chu_nhat: true,
@@ -155,7 +156,7 @@ async function luuCaiDat(body = {}, actorId) {
     const cu = gopCaiDat(cu0);
     const out = { ...cu };
     if (body.nghi_phan_in !== undefined) out.nghi_phan_in = soTrong(body.nghi_phan_in, 0, 720, 'Nghỉ giữa 2 phần in (phút)');
-    if (body.nghi_cung_phim !== undefined) out.nghi_cung_phim = soTrong(body.nghi_cung_phim, 0, 720, 'Nghỉ khi cùng phim khác màu (phút)');
+    if (body.so_chuyen !== undefined) out.so_chuyen = soTrong(body.so_chuyen, SO_CHUYEN[0], SO_CHUYEN[1], 'Số chuyền chạy cùng lúc');
     if (body.nghi_ca !== undefined) out.nghi_ca = soTrong(body.nghi_ca, 0, 240, 'Nghỉ trong ca (phút)');
     if (body.toc_do !== undefined) {
       if (!['DINH_MUC', 'THUC_TE'].includes(body.toc_do)) throw loi422('Tốc độ tính không hợp lệ', 'CAI_DAT_SAI');

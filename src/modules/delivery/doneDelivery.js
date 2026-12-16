@@ -28,6 +28,7 @@ const { nhoDoc } = require('../../utils/cacheDoc');
 const { soNgay } = require('../../utils/danhSachFinish');
 const { docFinish } = require('../quality/finishPhanIn');
 const { PIN_CUA_TEM, LENH_DOT } = require('../quality/danhSachFinish');
+const { lenhTinhGiaoSql } = require('../../utils/luongSanXuat');
 const dieuPhoi = require('../finish/baoCaoTongFinish');
 
 const AUDIT_DONE = 'phan_in_done_delivery';
@@ -52,17 +53,18 @@ async function ungVien(tuNgay, denNgay, cheDo, gomHeThong) {
   return rows.map((r) => r.phan_in_id).filter(Boolean);
 }
 
-// Số giao theo phần in + xác nhận tay mới nhất. `db` = client trong transaction (kiểm lại trước khi ghi) hoặc pool.
+// Số giao theo phần in + xác nhận tay mới nhất. Phần in 2 công đoạn chỉ tính tem công đoạn đi giao (`lenhTinhGiaoSql`, 16/12/2026).
+//   `db` = client trong transaction (kiểm lại trước khi ghi) hoặc pool.
 async function docGiao(ids, db = { query }) {
   if (!ids.length) return new Map();
   const sql = `WITH ung AS MATERIALIZED (SELECT DISTINCT u FROM unnest($1::uuid[]) u),
     lenh AS MATERIALIZED (SELECT DISTINCT ls.id FROM ung JOIN dot_vai_ve dv ON dv.phan_in_id = ung.u
         JOIN lenh_sx_dot_vai l ON l.dot_vai_ve_id = dv.id JOIN lenh_san_xuat ls ON ls.id = l.lenh_san_xuat_id AND ls.trang_thai <> 'HUY'),
     ta AS MATERIALIZED (
-      SELECT z.* FROM (SELECT t.id, t.sl_oqc_dat, t.sl_da_giao, ${PIN_CUA_TEM} AS phan_in_id
+      SELECT z.* FROM (SELECT t.id, t.sl_oqc_dat, t.sl_da_giao, ${PIN_CUA_TEM} AS phan_in_id, ${lenhTinhGiaoSql('ls', PIN_CUA_TEM)} AS tinh_giao
           FROM tem t JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
          WHERE t.trang_thai <> 'HUY' AND ${LENH_DOT} IN (SELECT id FROM lenh) OFFSET 0) z
-       WHERE z.phan_in_id IN (SELECT u FROM ung)),
+       WHERE z.phan_in_id IN (SELECT u FROM ung) AND z.tinh_giao),
     ag AS (SELECT phan_in_id, sum(COALESCE(sl_oqc_dat, 0))::int AS sl_qua_oqc, sum(COALESCE(sl_da_giao, 0))::int AS sl_giao,
              sum(GREATEST(COALESCE(sl_oqc_dat, 0) - COALESCE(sl_da_giao, 0), 0))::int AS con_giao
         FROM ta GROUP BY phan_in_id),

@@ -5,7 +5,7 @@
 //   Phần mô tả bên dưới là thiết kế cũ, giữ để hiểu các hàm còn được gọi.
 // READY THEO CÔNG ĐOẠN (14/11/2026, người dùng chốt) — NGUỒN LUẬT DUY NHẤT.
 //   Phần in 2 công đoạn (IN_KIENG · IN_EP — `utils/luongSanXuat.js`) ra 2 DÒNG từ READY: dòng công đoạn in (giai_doan 'IN')
-//   và dòng công đoạn Ép/Logo ('EP_UI'). Mỗi dòng qua Kỹ thuật (Khuôn + Mực, Film theo Khuôn; II/AD chỉ Mực) rồi QA, và
+//   và dòng công đoạn Ép/Logo ('EP_UI'). Mỗi dòng qua Kỹ thuật (Khuôn + Film + Mực; II/AD chỉ Mực) rồi QA, và
 //   Release 1 dòng nào chỉ cần CHÍNH công đoạn đó Ready. Trả về Kỹ thuật từ lệnh ép chỉ làm lại READY của công đoạn ép.
 //
 //   ⚠⚠ CÔNG ĐOẠN ÉP DÙNG BỘ CHECKLIST RIÊNG trong trạm READY (mig 131): KHUON_EP · FILM_EP · MUC_EP · QC_XAC_NHAN_EP

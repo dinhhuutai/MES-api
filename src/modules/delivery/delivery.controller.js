@@ -13,6 +13,8 @@ const temSanSang = asyncHandler(async (req, res) => {
 });
 // Tem tồn từ KCS — đã kiểm phẩm, chưa giao (modal màn Giao hàng, 14/10/2026).
 const tonKcs = asyncHandler(async (req, res) => ok(res, await service.listTonKcs()));
+const temChuaGiao = asyncHandler(async (req, res) => ok(res, await service.listTemChuaGiao(req.query)));
+const baoCaoDoanhThu = asyncHandler(async (req, res) => ok(res, await service.baoCaoDoanhThu(req.query)));
 const list = asyncHandler(async (req, res) => ok(res, await service.listGiaoHang(req.query)));
 
 // Sidebar Lịch sử / Đã hoàn thành của màn *Danh sách tem giao* (khuôn chung các màn xác nhận).
@@ -105,7 +107,7 @@ const lichSuDieuPhoiDone = asyncHandler(async (req, res) => ok(res,
   await doneDelivery.lichSuDieuPhoiDone(kiemPhanIn(req.params.phanInId))));
 
 module.exports = {
-  temSanSang, tonKcs, list, detail, create, confirm, temChoTich, tich, boTich, traCuuTich,
+  temSanSang, tonKcs, temChuaGiao, baoCaoDoanhThu, list, detail, create, confirm, temChoTich, tich, boTich, traCuuTich,
   history, done, cancelable, huy, boTem, themTem, guiLaiErp, datGiaoHangTai, datKlg, donHangCuaTem, xemTruocPhieu, nguoiLapPhieu,
   dsDoneDelivery, xacNhanDone, huyXacNhanDone,
   kyNhanDone, huyKyNhanDone, traCuuKyNhanDone, luuDieuPhoiDone, lichSuDieuPhoiDone,

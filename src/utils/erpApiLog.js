@@ -40,6 +40,8 @@ const TEN_BANG = {
   ERP_GUI_SUA_DAT: 'sua',
   // Gắn theo LƯỢT NHẬN SỬA (`nhan_sua.id`, 26/11/2026) — 1 tem nhận nhiều lượt; khóa chống gửi trùng mỗi lượt.
   ERP_GUI_NHAN_SUA: 'nhan_sua',
+  // GN tích tem giao JQ0 (16/12/2026) — gắn `tem`+id tem; nguồn (15/17) nằm ở `gui.Maquet`, lượt tích = dòng sau `tem.tg_tich_giao`.
+  ERP_GUI_TICH_GIAO: 'tem',
   // Gắn theo LƯỢT KIỂM (`kcs.id`) — 1 tem có thể kiểm nhiều lượt; khóa chống gửi trùng mỗi lượt.
   ERP_GUI_KIEM_PHAM: 'kcs',
   // Gắn theo LƯỢT OQC (`oqc.id`, 02/10/2026) — 1 tem có thể OQC nhiều lượt/nhiều nguồn; khóa chống gửi trùng.

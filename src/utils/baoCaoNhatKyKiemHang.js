@@ -54,6 +54,10 @@ function dongCuaTem(r) {
     ma_lenh_san_xuat: r.ma_lenh_san_xuat || null, ma_chuyen: r.ma_chuyen || null, ten_chuyen: r.ten_chuyen || null,
     nhom, ten_nhom: NHAN_NHOM[nhom] || nhom, to: r.ma_to || null, ca: r.ca || null,
     tho: ds[0], tho_ds: ds.join(', '),
+    // Cột tờ ERP "Nhật ký kiểm hàng" đủ 43 cột (Excel Báo cáo CLSP, 16/12/2026) — chỉ để hiện, không cộng.
+    phan_in_id: r.phan_in_id ? String(r.phan_in_id) : null, ma_ngay_ca: r.ma_ngay_ca || null, ngay_in: r.ngay_in || null, gio_in: r.gio_in || null, do_in: r.do_in ?? null,
+    ca_truong: r.ca_truong || null, chuyen_truong: r.chuyen_truong || null, nv_kiem: r.nv_kiem || null, ds_loi: r.ds_loi || null,
+    sldh: r.sldh != null ? so(r.sldh) : null, sl_da_in: r.sl_da_in != null ? so(r.sl_da_in) : null,
     ton_dau: so(r.ton_dau), nhan: so(r.nhan), da_kiem: so(r.da_kiem), dat: so(r.dat), khong_dat: so(r.khong_dat),
     du: so(r.du), thieu: so(r.thieu), mau: so(r.mau), vai_hu: so(r.vai_hu), ton_cuoi: so(r.ton_cuoi),
     pl_ton_dau: so(r.pl_ton_dau), pl_nhan: so(r.khong_dat), pl_sua: so(r.pl_sua), pl_huy: so(r.pl_huy),

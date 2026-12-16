@@ -1,5 +1,7 @@
 'use strict';
 
+const { lenhTinhGiaoSql } = require('./luongSanXuat');
+
 // ─────────────────────────────────────────────────────────────────────────────
 // KPI READY — nguồn luật DUY NHẤT cho trang *Dashboard → KPI READY* (mig 093).
 //
@@ -65,7 +67,7 @@ const COT_KPI = [
   { ma: 'hskt', ten: 'HSKT', nhom: 'moc', col: 'moc_hskt', checkpoint: 'HSKT', tgTu: ['moc_vai'],
     ghiChu: 'Hồ sơ kỹ thuật được tạo trên MES' },
   { ma: 'film', ten: 'Film', nhom: 'moc', col: 'moc_film', checkpoint: 'FILM', tgTu: ['moc_hskt', 'moc_vai'],
-    ghiChu: 'Xác nhận Film (tự đạt theo Khuôn)' },
+    ghiChu: 'Xác nhận Film' },
   { ma: 'khuon', ten: 'Khuôn', nhom: 'moc', col: 'moc_khuon', checkpoint: 'KHUON', tgTu: ['moc_hskt', 'moc_vai'],
     ghiChu: 'Xác nhận Khuôn' },
   { ma: 'muc', ten: 'Mực', nhom: 'moc', col: 'moc_muc', checkpoint: 'MUC', tgTu: ['moc_hskt', 'moc_vai'],
@@ -240,7 +242,9 @@ const LENH = `ln AS (
          AND c.ma_checkpoint = 'TEST_QA') tq ON true
    GROUP BY dv.phan_in_id)`;
 
-// Số lượng theo SỔ CÁI TEM. Xem 2 cảnh báo ở đầu file (gom set + tem con).
+// Số lượng theo SỔ CÁI TEM. Xem 2 cảnh báo ở đầu file (gom set + tem con). SL giao / còn giao: phần in 2 công đoạn chỉ tính tem công
+//   đoạn đi giao (`lenhTinhGiaoSql`, 16/12/2026).
+const GIAO_TINH = lenhTinhGiaoSql('lsg', 'lp.phan_in_id');
 const TEM = `tm AS (
   SELECT lp.phan_in_id,
          COALESCE(sum(t.so_luong)   FILTER (WHERE t.tem_goc_id IS NULL), 0)::int AS sl_in,
@@ -252,18 +256,19 @@ const TEM = `tm AS (
          COALESCE(sum(t.sl_sua_dat) FILTER (WHERE t.tem_goc_id IS NULL), 0)::int AS sl_sua_dat,
          COALESCE(sum(t.sl_sua_huy) FILTER (WHERE t.tem_goc_id IS NULL), 0)::int AS sl_sua_huy,
          COALESCE(sum(t.sl_oqc_dat), 0)::int AS sl_oqc_dat,
-         COALESCE(sum(t.sl_da_giao), 0)::int AS sl_giao,
+         COALESCE(sum(t.sl_da_giao) FILTER (WHERE ${GIAO_TINH}), 0)::int AS sl_giao,
          COALESCE(sum(GREATEST((COALESCE(t.so_luong,0) + COALESCE(t.sl_chenh_lech,0))
               - (COALESCE(t.sl_kcs_dat,0) + COALESCE(t.sl_kcs_sua,0) + COALESCE(t.sl_kcs_huy,0)), 0)), 0)::int AS con_kcs,
          COALESCE(sum(COALESCE(t.sl_kcs_sua,0)
               - (COALESCE(t.sl_sua_dat,0) + COALESCE(t.sl_sua_huy,0))), 0)::int AS con_sua,
          COALESCE(sum((COALESCE(t.sl_kcs_dat,0) + COALESCE(t.sl_sua_dat,0) - COALESCE(t.sl_sua_tach,0))
               - COALESCE(t.sl_oqc_dat,0)), 0)::int AS con_oqc,
-         COALESCE(sum(COALESCE(t.sl_oqc_dat,0) - COALESCE(t.sl_da_giao,0)), 0)::int AS con_giao,
+         COALESCE(sum(COALESCE(t.sl_oqc_dat,0) - COALESCE(t.sl_da_giao,0)) FILTER (WHERE ${GIAO_TINH}), 0)::int AS con_giao,
          count(*) FILTER (WHERE t.tem_goc_id IS NULL)::int AS so_tem
     FROM tem t
     JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id AND ps.trang_thai <> 'HUY'
     JOIN lenh_pin lp ON lp.lenh_id = ps.lenh_san_xuat_id
+    JOIN lenh_san_xuat lsg ON lsg.id = ps.lenh_san_xuat_id
    WHERE t.trang_thai <> 'HUY'
    GROUP BY lp.phan_in_id)`;
 

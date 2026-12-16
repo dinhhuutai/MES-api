@@ -121,6 +121,17 @@ const DANH_MUC_API = [
     macDinh: () => env.erp.guiNhanSuaEnabled,
     url: () => env.erp.guiNhanSuaUrl,
   },
+  // GN TÍCH TEM GIAO (16/12/2026) — /gui-erp-tich-giao → proc MES_spr_MES2JQ0. Luật ở `delivery/tichGiaoErp.js`.
+  {
+    ma: 'ERP_GUI_TICH_GIAO',
+    ten: 'Gửi tích tem giao (tem vào chờ giao) sang ERP',
+    mo_ta: 'Mỗi lần GN TÍCH tem ở Giao hàng (proc MES_spr_MES2JQ0): 1 lần gọi cho mỗi nguồn còn giao của tem — Maquet = mã tem '
+      + 'đúng nhãn (15 hàng KCS · 17 hàng sửa · 13 gia công), soluong = SL còn giao của nguồn đó lúc tích, Ngayct = giờ tích, '
+      + 'nhanvien = MSNV người tích. Bỏ tích ⇒ báo ERP hủy IDMES. Chạy ngầm — TẮT hay lỗi đều KHÔNG chặn việc tích.',
+    canh_bao: 'Chỉ BẬT khi bên ERP đã có router /gui-erp-tich-giao (bật trước thì mọi lượt tích ghi lỗi ở Lịch sử).',
+    macDinh: () => env.erp.guiTichGiaoEnabled,
+    url: () => env.erp.guiTichGiaoUrl,
+  },
   // ĐỊNH MỨC HSKT (13/12/2026) — /hskt-dinh-muc → proc Mes_Spr_HSKT. Trang Kế hoạch tự động (`kehoachtudong/layDinhMucErp.js`).
   {
     ma: 'ERP_LAY_DINH_MUC_HSKT',
@@ -256,7 +267,7 @@ const DANH_MUC_API = [
 const THU_TU_HIEN = [
   'ERP_BARCODE_TEM', 'ERP_BARCODE_TEM_17', 'ERP_BARCODE_TEM_13', 'ERP_LAY_ID_PHIEU_GIAO',
   'ERP_GHI_IN_TEM', 'ERP_GUI_KIEM_PHAM', 'ERP_GUI_PHAN_LOAI_LOI', 'ERP_GUI_NHAN_SUA', 'ERP_GUI_SUA_DAT', 'ERP_GUI_OQC',
-  'ERP_GUI_PHIEU_GIAO', 'ERP_GUI_RELEASE_1', 'ERP_GUI_TEM_GIA_CONG',
+  'ERP_GUI_TICH_GIAO', 'ERP_GUI_PHIEU_GIAO', 'ERP_GUI_RELEASE_1', 'ERP_GUI_TEM_GIA_CONG',
   'ERP_GUI_DS_HUY_VAI', 'ERP_GUI_HUY_RELEASE_1', 'ERP_GUI_HUY_IDMES',
   'ERP_LAY_DINH_MUC_HSKT', 'ERP_DS_SUA_THONG_TIN', 'ERP_DONG_BO_VAI', 'ERP_TU_GUI_LAI',
 ];

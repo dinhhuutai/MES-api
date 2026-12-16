@@ -66,12 +66,12 @@ const SL_LENH = `COALESCE((SELECT sum(xlsd.so_luong)::int
 // ⚠ Chỉ chạy trong `siso.repository` (đọc `q.id`, `q.tg_vao`, `q.ten_khach_hang` của dòng phần in).
 const slDotReady = (laQa) => {
   // Yêu cầu KT theo tính chất in (công đoạn Ép/Logo — 16/11/2026); KT không cần mục nào ⇒ xong lúc đợt vào READY.
-  const kt = mocKtXongDotSql('q.ten_khach_hang', 'zm.khuon', 'zm.muc', 'zd.phan_in_id', 'COALESCE(zd.tg_chuyen_ready, zd.created_date)', null, dotEpSql('zd'));
+  const kt = mocKtXongDotSql('q.ten_khach_hang', 'zm.khuon', 'zm.muc', 'zd.phan_in_id', 'COALESCE(zd.tg_chuyen_ready, zd.created_date)', null, dotEpSql('zd'), 'zm.film');
   const conO = laQa
     ? `${kt} IS NOT NULL AND COALESCE(LEAST(zm.qc, zm.rel), 'infinity'::timestamptz) >= q.tg_vao`
     : `COALESCE(LEAST(${kt}, zm.qc, zm.rel), 'infinity'::timestamptz) >= q.tg_vao`;
   return `COALESCE((SELECT sum(zd.so_luong_vai_ve)::int FROM dot_vai_ve zd
-    CROSS JOIN LATERAL (SELECT ${mocDotMucSql('zd', 'zd.phan_in_id', 'KHUON')} AS khuon,
+    CROSS JOIN LATERAL (SELECT ${mocDotMucSql('zd', 'zd.phan_in_id', 'KHUON')} AS khuon, ${mocDotMucSql('zd', 'zd.phan_in_id', 'FILM')} AS film,
       ${mocDotMucSql('zd', 'zd.phan_in_id', 'MUC')} AS muc, ${mocDotMucSql('zd', 'zd.phan_in_id', 'QC_XAC_NHAN')} AS qc,
       ${relRoiReadyDotSql('zd')} AS rel) zm
     WHERE zd.phan_in_id = q.id AND zd.trang_thai NOT IN ('DA_GOP','DA_HUY') AND zd.tg_chuyen_ready IS NOT NULL

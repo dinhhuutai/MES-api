@@ -15,10 +15,11 @@ const { capIdMes } = require('../../utils/idMes');
 const { taoIdKetNoi } = require('../../utils/idKetNoi');
 const { ngayHomNayVN } = require('../../utils/khoangNgay');
 const { ganThongTinPhanIn } = require('../../utils/thongTinLichSu');
+const { maTemNhan } = require('../../utils/temPrefix');
 
 // Dùng chung 2 màn (xem `repo.listTemGiao`): `SAN_SANG` = Giao hàng · `CHO_TICH` = Tích tem giao hàng.
 async function dsTemGiao(q = {}, cheDo) {
-  const { search, ngayTu, ngayDen, hanTu, hanDen, tem, khach, don, maHang, mauVai, kichVai, kichPhim } = q;
+  const { search, ngayTu, ngayDen, hanTu, hanDen, tichTu, tichDen, tem, khach, don, maHang, mauVai, kichVai, kichPhim } = q;
   const nap = cheDo === 'CHO_TICH' ? repo.listTemChoTich : repo.listTemSanSang;
   const ngay = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : '');
   const rows = await nap({
@@ -27,6 +28,7 @@ async function dsTemGiao(q = {}, cheDo) {
     ngayTu: ngayTu || '', ngayDen: ngayDen || '',
     // "Ngày giao" (= hạn giao) — 14/10/2026. Chỉ nhận đúng 'YYYY-MM-DD' (chuỗi lạ ⇒ bỏ lọc, không lỗi 500).
     hanTu: ngay(hanTu), hanDen: ngay(hanDen),
+    tichTu: ngay(tichTu), tichDen: ngay(tichDen),
   });
   // Gắn "người xác nhận trạm trước" (Giao ← OQC) — query nhẹ theo tem_id.
   const pc = await qualityRepo.prevConfirmerByTems(rows.map((r) => r.tem_id));
@@ -38,7 +40,41 @@ async function dsTemGiao(q = {}, cheDo) {
 const listTemSanSang = (q = {}) => dsTemGiao(q, 'SAN_SANG');
 
 // Tem tồn từ KCS (đã kiểm phẩm, chưa giao) — modal ở màn Giao hàng (14/10/2026). Xem `repo.listTonKcs`.
+// ⚠ 16/12/2026 nút "Tồn từ KCS" đã bỏ khỏi màn Giao (thay bằng "Tem chưa giao") — endpoint giữ lại, chưa nơi nào gọi.
 const listTonKcs = () => repo.listTonKcs();
+
+// DANH SÁCH TEM CHƯA GIAO (16/12/2026 — modal ở màn Giao hàng, khuôn "BÁO CÁO GIAO HÀNG"): đúng tập *Danh sách tem giao*
+//   (GN đã tích, còn giao), lọc thêm NGÀY TÍCH (`tichTu`/`tichDen`). Gắn IDMES JQ0 đã gửi của lượt tích hiện tại theo
+//   từng nguồn (`id_mes_jq0_kcs` / `id_mes_jq0_sua`) — cột "Soct".
+async function listTemChuaGiao(q = {}) {
+  const rows = await dsTemGiao(q, 'SAN_SANG');
+  const map = await repo.idMesTichGiao(rows.map((r) => r.tem_id));
+  rows.forEach((r) => {
+    const ma = (pre) => maTemNhan(r.ma_tem, pre, null, r.la_tem_sua);
+    r.id_mes_jq0_kcs = map[`${r.tem_id}|${ma(15)}`] || null;
+    r.id_mes_jq0_sua = map[`${r.tem_id}|${ma(17)}`] || null;
+  });
+  return rows;
+}
+
+// BÁO CÁO DOANH THU (16/12/2026) — trang *Giao hàng › Báo cáo doanh thu*. Xem `repo.baoCaoDoanhThu`.
+//   `cheDo` CHUA_GIAO (tem đã tích chưa giao, lọc ngày tích; trống ⇒ mọi ngày) | DA_GIAO (phiếu đã giao, lọc ngày giao — bắt buộc).
+async function baoCaoDoanhThu(q = {}) {
+  const ngay = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : '');
+  const cheDo = q.cheDo === 'DA_GIAO' ? 'DA_GIAO' : 'CHUA_GIAO';
+  const tuNgay = ngay(q.tuNgay);
+  const denNgay = ngay(q.denNgay);
+  if (cheDo === 'DA_GIAO' && (!tuNgay || !denNgay)) {
+    throw new AppError('Chọn khoảng ngày giao', { status: 422, errorCode: 'THIEU_NGAY' });
+  }
+  if (tuNgay && denNgay && tuNgay > denNgay) throw new AppError('Từ ngày phải trước đến ngày', { status: 422, errorCode: 'SAI_NGAY' });
+  const rows = await repo.baoCaoDoanhThu({ cheDo, tuNgay, denNgay });
+  rows.forEach((r) => {
+    const gia = r.don_gia == null || r.don_gia === '' ? NaN : Number(r.don_gia);
+    r.doanh_thu = Number.isFinite(gia) ? Math.round(Number(r.so_luong) * gia * 100) / 100 : null;
+  });
+  return { che_do: cheDo, tu_ngay: tuNgay, den_ngay: denNgay, items: rows };
+}
 
 // ─── CHỐT CHẶN "BÁN HÀNG TÍCH TEM" (mig 092) ─────────────────────────────────────────────────
 // Một endpoint phục vụ 2 tab của trang *Tích tem giao hàng*: `daTich` = tab "Đã tích" (để BỎ tích
@@ -72,6 +108,8 @@ async function tichTem(temIds, actorId) {
   if (rows.length) {
     await repo.ghiAuditTich('TICH_GIAO', rows, actorId);
     sockets.emit('delivery:updated', { stage: 'TICH', so_tem: rows.length });
+    // ERP JQ0 (16/12/2026) — tem vào chờ giao: 1 lần gọi / nguồn còn giao, NGẦM (lỗi / API tắt không chặn việc tích).
+    require('./tichGiaoErp').guiNgam(rows.map((r) => r.id), actorId);
   }
   return { da_tich: rows.length, bo_qua: ids.length - rows.length, tems: rows };
 }
@@ -86,8 +124,10 @@ async function boTichTem(temIds, actorId) {
   if (rows.length) {
     await repo.ghiAuditTich('BO_TICH_GIAO', rows, actorId);
     sockets.emit('delivery:updated', { stage: 'BO_TICH', so_tem: rows.length });
+    // ERP JQ0 — báo hủy IDMES đã gửi của lượt tích vừa bỏ (ngầm).
+    require('./tichGiaoErp').huyNgam(rows, actorId);
   }
-  return { da_bo: rows.length, tems: rows, vuong_phieu: vuong };
+  return { da_bo: rows.length, tems: rows.map(({ tg_tich_cu: _b, ...t }) => t), vuong_phieu: vuong };
 }
 
 // Quét không ra thì phải NÓI VÌ SAO (khuôn `technical.traCuuMaQuet`, §6): người quét chỉ thấy
@@ -635,7 +675,7 @@ function ngayErp(v) {
 }
 
 module.exports = {
-  listTemSanSang, listTonKcs, getDetail, createGiaoHang, listGiaoHang, confirmGiao,
+  listTemSanSang, listTonKcs, listTemChuaGiao, baoCaoDoanhThu, getDetail, createGiaoHang, listGiaoHang, confirmGiao,
   listTemChoTich, tichTem, boTichTem, traCuuTemTich,
   historyGiao, doneGiao, huyPhieuGiao, listPhieuGiaoCancelable, boTemKhoiPhieu, themTemVaoPhieu,
   guiErpPhieuGiao, // export để kiểm thực payload + gửi lại bằng tay khi ERP lỗi

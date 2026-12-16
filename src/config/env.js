@@ -117,6 +117,12 @@ const env = {
     guiNhanSuaTimeoutMs: parseInt(process.env.ERP_GUI_NHAN_SUA_TIMEOUT_MS || '10000', 10),
     guiNhanSuaRetry: parseInt(process.env.ERP_GUI_NHAN_SUA_RETRY || '3', 10),
     guiNhanSuaEnabled: String(process.env.ERP_GUI_NHAN_SUA_ENABLED || 'false').toLowerCase() === 'true',
+    // Đẩy GN TÍCH TEM (tem vào chờ giao) sang ERP — proc `MES_spr_MES2JQ0` (16/12/2026). Xem `delivery/tichGiaoErp.js`.
+    // ⚠ MẶC ĐỊNH TẮT: router `/gui-erp-tich-giao` bên ERP chưa có (soạn sẵn ở docs/erp-router/gui-erp-tich-giao.js).
+    guiTichGiaoUrl: process.env.ERP_GUI_TICH_GIAO_URL || `${ERP_GOC}/gui-erp-tich-giao`,
+    guiTichGiaoTimeoutMs: parseInt(process.env.ERP_GUI_TICH_GIAO_TIMEOUT_MS || '10000', 10),
+    guiTichGiaoRetry: parseInt(process.env.ERP_GUI_TICH_GIAO_RETRY || '3', 10),
+    guiTichGiaoEnabled: String(process.env.ERP_GUI_TICH_GIAO_ENABLED || 'false').toLowerCase() === 'true',
     // LẤY THÔNG SỐ IN CỦA HSKT (máy được chạy · vòng tháo · vải / mâm) — proc `Mes_Spr_HSKT` (13/12/2026), trang Kế hoạch
     //   tự động dùng tính định mức khu Máy. GET `?BarcodeHSKT=mã1,mã2,…`. Xem `kehoachtudong/layDinhMucErp.js`.
     // ⚠ MẶC ĐỊNH TẮT: router bên ERP chưa có (soạn sẵn ở docs/erp-router/hskt-dinh-muc.js) — dựng xong BẬT ở Cài đặt API.

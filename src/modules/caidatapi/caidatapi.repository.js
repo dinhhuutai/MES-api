@@ -162,7 +162,8 @@ function dkTruongSql(loc, p, chuyenTem = 'ps.chuyen_id') {
 //   có lần lỗi (gửi lại / thử lại tự động — `cac_lan_loi`) · `OK` = mới nhất thành công. SL = `gui.Soluong` (dòng trước
 //   15/08/2026: `payload.Soluong`) — chỉ 5 kênh 20 tham số có (in tem: SL in · gia công / kiểm phẩm / sửa đạt: SL đạt ·
 //   OQC: SL qua giao); API khác lọc SL ra rỗng.
-const SO_LUONG_GUI = `COALESCE(a.gia_tri_moi->'gui'->>'Soluong', a.gia_tri_moi->'payload'->>'Soluong')`;
+// + `soluong` viết thường (tích tem giao JQ0, 16/12/2026).
+const SO_LUONG_GUI = `COALESCE(a.gia_tri_moi->'gui'->>'Soluong', a.gia_tri_moi->'payload'->>'Soluong', a.gia_tri_moi->'gui'->>'soluong')`;
 const KET_QUA = new Set(['LOI', 'TUNG_LOI', 'OK']);
 
 async function lichSu({ ma, date = '', search = '', offset = 0, limit = 20, loc = {}, ketQua = '', soLuong = '' }) {

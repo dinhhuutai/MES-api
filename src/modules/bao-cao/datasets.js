@@ -617,12 +617,7 @@ const readyMark = (maCp) => `(CASE WHEN EXISTS (SELECT 1 FROM ket_qua_checkpoint
 //   ⇒ Từ 25/09/2026 3 cột `ready_khuon`/`ready_film`/`ready_muc` CŨNG tính theo đợt (`ganChoMuc`) —
 //   hết cảnh ô "Đã" mà "Tình trạng chờ" vẫn ghi đang chờ mục đó.
 //
-// ⚠⚠⚠ FILM VÀ KHUÔN LUÔN CÙNG TRẠNG THÁI ⇒ thực tế chỉ ra 3 nhãn: "Chờ Film, Khuôn, Mực" ·
-//   "Chờ Film, Khuôn" · "Chờ Mực" (+ "Chờ QC" khi đã đủ mục). Từ 14/08/2026 xác nhận Khuôn thì hệ
-//   thống TỰ ĐẶT Film (`technical.service` `keoTheoFilm`, ghi cả dòng theo đợt ở `xacNhanTheoNhom`).
-//   Đo prod 23/09: 181 phần in chờ cả hai, **0 phần in chỉ chờ một bên**. Các tổ hợp còn lại
-//   ("Chờ Khuôn, Mực" / "Chờ Film, Mực" / "Chờ Khuôn" / "Chờ Film") vẫn được dựng đúng nếu dữ liệu
-//   có — đừng bỏ bớt nhánh vì "thực tế không thấy".
+// Film / Khuôn xác nhận RIÊNG (16/12/2026) ⇒ mọi tổ hợp "Chờ Film / Khuôn / Mực" đều có thể ra.
 //
 // ⚠ Khách GIA CÔNG (II/AD) MIỄN Khuôn + Film ⇒ 2 cờ đó luôn false (họ chỉ có thể "Chờ Mực").
 const TEN_MUC_KT = { FILM: 'Film', KHUON: 'Khuôn', MUC: 'Mực' };
@@ -773,10 +768,7 @@ const COT_READY_CHO_MUC = [
 //   Đo prod 23/09/2026: lọc theo đợt là SIÊU TẬP an toàn của lọc mức phần in — bắt thêm đúng 10 phần
 //   in mỗi mục, KHÔNG mất dòng nào (0 ca "chưa DAT tổng mà hết đợt chờ").
 //
-// ⚠⚠⚠ "CHỜ FILM" VÀ "CHỜ KHUÔN" LUÔN RA CÙNG MỘT DANH SÁCH — không phải lỗi: từ 14/08/2026 xác nhận
-//   Khuôn thì hệ thống TỰ ĐẶT Film (`technical.service` `keoTheoFilm`, ghi cả dòng theo đợt ở
-//   `xacNhanTheoNhom`) ⇒ 2 mục luôn cùng trạng thái. Đo prod 23/09: 181 phần in chờ cả hai,
-//   **0 phần in chỉ chờ một bên**. Giữ 2 nguồn riêng vì người dùng cần 2 file riêng.
+// "Chờ Film" và "Chờ Khuôn" là 2 nguồn riêng — 2 mục xác nhận độc lập (16/12/2026).
 //
 // ⚠ Khách GIA CÔNG (II/AD) được MIỄN Khuôn + Film ⇒ loại khỏi 2 nguồn đó (nếu không, toàn bộ hàng
 //   II/AD sẽ lọt vào "chờ khuôn/chờ film" trong khi không ai phải làm gì). "Chờ Mực" thì tính đủ.
@@ -1147,8 +1139,7 @@ const DEFS = [
   { ma: 'DS_READY_CHO_FILM', ten: 'Open chờ Film (đang ở READY, chưa xác nhận Film)', don_vi_dong: 'phần in',
     mo_ta: '1 dòng = 1 PHẦN IN đang ở READY mà CÒN ĐỢT VẢI chưa xác nhận Film. Cùng bộ cột với "Đang ở READY" '
       + '(nguồn Open) — luôn là TẬP CON của nguồn đó. Ảnh chụp HIỆN TẠI (không có bộ lọc ngày). '
-      + '⚠ Khách gia công (II/AD) được miễn Film nên không có trong danh sách. '
-      + '⚠ Danh sách này LUÔN trùng "Open chờ Khuôn": xác nhận Khuôn thì hệ thống tự đặt Film.',
+      + '⚠ Khách gia công (II/AD) được miễn Film nên không có trong danh sách.',
     loc: locList(['khach', 'nhom_bo_sung', 'tim']), cot: COT_READY_CHO_MUC,
     run: (a) => runReadyDangO({ ...a, mucCho: 'FILM' }) },
   { ma: 'DS_READY_CHO_KHUON', ten: 'Open chờ Khuôn (đang ở READY, chưa xác nhận Khuôn)', don_vi_dong: 'phần in',

@@ -35,6 +35,9 @@ const DEN = ngays[1] || ngays[0] || '2026-11-30';
 const GUI = args.includes('--gui');
 const CA_CHUA_GUI = args.includes('--ca-chua-gui');
 const NGUOI = (args.find((a) => a.startsWith('--nguoi=')) || '--nguoi=admin').slice('--nguoi='.length);
+// ⚠⚠ 16/12/2026 — NGỪNG: proc SU6 CHÈN THÊM khi gửi lại cùng IDMes (ERP x2), "chạy lại vô hại" ở trên là SAI. Dùng
+//   `src/scripts/donSu6X2.js` (hủy IDMES cũ rồi gửi số mới).
+if (GUI) { console.error('Script đã ngừng (gửi lại cùng IDMES làm ERP x2) — dùng src/scripts/donSu6X2.js'); process.exit(1); }
 
 // Phiếu còn sống, lưu lần cuối trong khoảng + lần gửi SU6 gần nhất sau lần hủy phân loại gần nhất của tem.
 const SQL = `

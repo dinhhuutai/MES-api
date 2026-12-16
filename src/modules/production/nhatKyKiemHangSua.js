@@ -26,13 +26,18 @@ async function docTem(tuNgay, denNgay) {
     ? `(SELECT COALESCE(sum(n.so_luong), 0)::int FROM nhan_sua n WHERE n.tem_id = t.id AND n.loai = 'NHAN' AND NOT n.da_huy
         AND n.created_date >= ${W1})`
     : '0';
+  // Nhận sửa TRONG kỳ (16/12/2026 — cột "Nhận" của phần Kiểm hàng sửa; nhận từ trước kỳ mà còn tồn ⇒ "Tồn đầu").
+  const nhanKy = co
+    ? `(SELECT COALESCE(sum(n.so_luong), 0)::int FROM nhan_sua n WHERE n.tem_id = t.id AND n.loai = 'NHAN' AND NOT n.da_huy
+        AND n.created_date >= ${W0} AND n.created_date < ${W1})`
+    : 'NULL::int';
   const sql = `WITH c AS MATERIALIZED (SELECT t.id, p.created_date AS tg_pll
       FROM phan_loai_loi p JOIN tem t ON t.id = p.tem_id
       WHERE p.created_date < ${W1} AND t.tem_goc_id IS NULL AND t.trang_thai <> 'HUY'
         AND (t.sl_kcs_sua > t.sl_sua_dat + t.sl_sua_huy
           OR EXISTS (SELECT 1 FROM sua s WHERE s.tem_id = t.id AND s.created_date >= ${W0})))
     SELECT t.id AS tem_id, t.ma_tem, t.sl_kcs_sua, t.sl_sua_dat, t.sl_sua_huy, c.tg_pll,
-      ${huChoPhanLoaiSql('t')}::int AS cho_pll, ${choNhanSql('t', co)}::int AS cho_nhan, ${nhanSau} AS nhan_sau,
+      ${huChoPhanLoaiSql('t')}::int AS cho_pll, ${choNhanSql('t', co)}::int AS cho_nhan, ${nhanSau} AS nhan_sau, ${nhanKy} AS nhan_ky,
       (SELECT json_agg(json_build_object('tg', s.created_date, 'dat', s.so_luong_sua_dat, 'huy', s.so_luong_sua_huy,
           'nguoi_sua', s.nguoi_sua, 'nguoi', nd.ho_ten, 'ht', COALESCE(s.ghi_chu, '') LIKE '[HỆ THỐNG%',
           'ghi_chu', s.ghi_chu) ORDER BY s.created_date)

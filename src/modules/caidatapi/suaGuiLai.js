@@ -308,21 +308,32 @@ async function suaGuiLai(ma, auditId, { gui, lyDo } = {}, actorId) {
   const { moi, doi } = dungThanMoi(k, cu, gui);
   const idBanGhi = d.id_ban_ghi && d.id_ban_ghi !== '-' ? d.id_ban_ghi : null;
   const maHien = (k.maHien && k.maHien(moi)) || g.ma_tem || null;
-  const kq = await goiErp(ma, {
+  const goi = (body, idKetNoi) => goiErp(ma, {
     nhan: k.nhan,
     url: k.url(),
     method: 'POST',
-    body: moi,
+    body,
     timeoutMs: k.timeoutMs(),
     retry: k.retry(),
     idBanGhi,
     maTem: maHien,
-    // Giữ đúng ID kết nối của dòng cũ (dòng không có ID trong thân ⇒ lấy `id_mes` đã ghi).
-    idKetNoi: g.id_mes != null && g.id_mes !== '' ? String(g.id_mes) : null,
+    idKetNoi,
     moTa: `sửa & gửi lại · ${Object.keys(doi).join(', ')}`,
     actorId,
     suaTay: { ly_do: ly, tu_dong: String(d.id), doi },
   });
+  let kq;
+  if (ma === 'ERP_GUI_PHAN_LOAI_LOI' && idBanGhi) {
+    // ⚠⚠ 16/12/2026: proc SU6 không ghi đè theo IDMes (cùng số ⇒ ERP x2) ⇒ báo hủy mọi phiếu SU6 cũ của tem rồi gửi thân đã
+    //   sửa với IDMES MỚI (`quality/su6Erp.guiThayPhieuCu`).
+    const { IDMes, ...than } = moi; // eslint-disable-line no-unused-vars
+    kq = await require('../quality/su6Erp').guiThayPhieuCu(idBanGhi, than,
+      (idMes) => goi({ ...moi, IDMes: String(idMes) }, String(idMes)), { actorId, maHien });
+    if (kq.bo_qua) throw new AppError('API đang TẮT ở Hệ thống → Cài đặt API', { status: 409, errorCode: 'API_DANG_TAT' });
+  } else {
+    // Giữ đúng ID kết nối của dòng cũ (dòng không có ID trong thân ⇒ lấy `id_mes` đã ghi).
+    kq = await goi(moi, g.id_mes != null && g.id_mes !== '' ? String(g.id_mes) : null);
+  }
   loiNeu(kq, ma);
   // Hủy đợt READY (trả về GN): thành công ⇒ lượt GN chuyển "ERP đã hủy" như nút "Gửi lại ERP".
   if (ma === 'ERP_GUI_DS_HUY_VAI' && idBanGhi) {

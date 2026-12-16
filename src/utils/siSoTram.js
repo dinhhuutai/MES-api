@@ -64,22 +64,23 @@ const VN = "AT TIME ZONE 'Asia/Ho_Chi_Minh'";
 // Khách được miễn Khuôn (II/AD) + yêu cầu KT theo tính chất in: luật ở `utils/tech.js` (`mocKtXongDotSql`) — đừng chép ra đây.
 
 // 1 LATERAL gộp MỌI mốc READY của phần in (đủ mục KT + QC). `n_km = 2` nghĩa là có CẢ Khuôn lẫn Mực.
-// ⚠ KHÔNG xét FILM — Film tự đạt theo Khuôn (CLAUDE.md §6), đưa vào là tạo lỗ hổng.
+// 16/12/2026: Film là mục bắt buộc riêng (công đoạn In, khách thường) ⇒ có `moc_film`, `moc_dot_kt` gồm cả Film.
 const LAT_READY = (pinCol) => `LEFT JOIN LATERAL (
   SELECT count(*) FILTER (WHERE xcp.ma_checkpoint IN ('KHUON','MUC'))::int AS n_km,
          max(xkq.tg_xac_nhan) FILTER (WHERE xcp.ma_checkpoint IN ('KHUON','MUC')) AS moc_km,
          max(xkq.tg_xac_nhan) FILTER (WHERE xcp.ma_checkpoint = 'MUC') AS moc_muc,
          max(xkq.tg_xac_nhan) FILTER (WHERE xcp.ma_checkpoint = 'KHUON') AS moc_khuon,
+         max(xkq.tg_xac_nhan) FILTER (WHERE xcp.ma_checkpoint = 'FILM') AS moc_film,
          max(xkq.tg_xac_nhan) FILTER (WHERE xcp.ma_checkpoint = 'QC_XAC_NHAN') AS moc_qc,
          (SELECT max(xd.tg_xac_nhan) FROM ready_xac_nhan_dot xd JOIN checkpoint xdc ON xdc.id = xd.checkpoint_id
-           WHERE xd.phan_in_id = ${pinCol} AND xd.trang_thai = 'DAT' AND xdc.ma_checkpoint IN ('KHUON','MUC')) AS moc_dot_kt,
+           WHERE xd.phan_in_id = ${pinCol} AND xd.trang_thai = 'DAT' AND xdc.ma_checkpoint IN ('KHUON','FILM','MUC')) AS moc_dot_kt,
          (SELECT max(xd.tg_xac_nhan) FROM ready_xac_nhan_dot xd JOIN checkpoint xdc ON xdc.id = xd.checkpoint_id
            WHERE xd.phan_in_id = ${pinCol} AND xd.trang_thai = 'DAT' AND xdc.ma_checkpoint = 'QC_XAC_NHAN') AS moc_dot_qc
     FROM ket_qua_checkpoint xkq JOIN checkpoint xcp ON xcp.id = xkq.checkpoint_id
    WHERE xkq.phan_in_id = ${pinCol} AND xkq.trang_thai = 'DAT'
 ) rdy ON true`;
 
-// Mốc "kỹ thuật làm xong" — khách II/AD chỉ cần Mực, còn lại cần đủ Khuôn + Mực.
+// Mốc "kỹ thuật làm xong" — khách II/AD chỉ cần Mực, còn lại cần đủ Khuôn + Film + Mực (Ép/Logo không Film).
 // ⚠ Khớp theo `ten_khach_hang` Y HỆT `utils/tech.js` (ERP set ma = ten; đối chiếu prod: đúng 2 khách
 //   `II`/`AD`, ma = ten). Trước đây dùng `ma_khach_hang` — cùng kết quả nhưng lệch nguồn luật.
 // ⚠ 16/11/2026: theo YÊU CẦU KT của công đoạn Ép/Logo (tính chất in — `tech.mocKtXongDotSql` có phần in); không cần mục nào
@@ -87,7 +88,7 @@ const LAT_READY = (pinCol) => `LEFT JOIN LATERAL (
 //   (`CASE WHEN khách II/AD THEN moc_muc WHEN n_km = 2 THEN moc_km END`).
 const VAO_READY_PIN = `(SELECT max(COALESCE(zvr.tg_chuyen_ready, zvr.created_date)) FROM dot_vai_ve zvr
   WHERE zvr.phan_in_id = pin.id AND zvr.trang_thai NOT IN ('DA_GOP','DA_HUY'))`;
-const MOC_KT_XONG = mocKtXongDotSql('kh.ten_khach_hang', 'rdy.moc_khuon', 'rdy.moc_muc', 'pin.id', VAO_READY_PIN);
+const MOC_KT_XONG = mocKtXongDotSql('kh.ten_khach_hang', 'rdy.moc_khuon', 'rdy.moc_muc', 'pin.id', VAO_READY_PIN, null, false, 'rdy.moc_film');
 
 // ⚠⚠ LỐI THOÁT THỨ HAI CỦA READY — "đã release nên rời màn" (fix 16/08/2026).
 // Bản đầu chỉ cho READY một lối ra duy nhất (đủ mục KT / QC xác nhận) ⇒ phần in được release THẲNG
