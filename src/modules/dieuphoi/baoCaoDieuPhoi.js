@@ -6,8 +6,8 @@
 //     (1) TỒN TẠI NHÀ MÁY (Snapshot + 2.1 OPEN + 2.2 READY): vải đã về (đợt sống đã lên READY) còn nằm trong nhà máy, của
 //         phần in CHƯA DONE (`doneDelivery.danhGiaDone`). Đợt chia 3 (theo `dotStageCase`, đợt chưa có lệnh hoặc lệnh còn
 //         RELEASE_1 chưa phiếu mới phải tính stage): OPEN = READY_KT / READY_QA · READY = QC xong, chưa có lệnh sống ·
-//         ĐÃ RELEASE = đợt đã xác nhận Release 1 (có lệnh sống) của phần in CHƯA FINISH, SL = Σ SL Release 1 − Σ SL ĐÃ IN (phần
-//         còn chờ in, lệnh chạy xong = 0); phần in đã finish ra khỏi khối. Số tồn là số HIỆN TẠI — ngày đã qua xem số đã chốt.
+//         ĐÃ RELEASE = Release 1 TRONG NGÀY báo cáo (tập 2.3) − SL đã in của chính các lệnh đó tới hết ngày. Tổng = OPEN + READY +
+//         đã release. Số tồn là số HIỆN TẠI — ngày đã qua xem số đã chốt.
 //         + 4.5 ĐƠN PHẢI RELEASE NGÀY MAI (`ds_release_mai`): đợt chưa Release 1 của khách VIP, hạn giao đã qua, chưa giao đủ.
 //     (2) PHÁT SINH TRONG NGÀY báo cáo (giờ VN): 2.3 RELEASE 1 = đợt được gắn vào lệnh (`lenh_sx_dot_vai.created_date`, lệnh
 //         ≠ HUY) theo loại chuyền KẾ HOẠCH (Máy · In tay = Bàn · Robot · Ép = Ép + Logo · Gia công), SL = SL của đợt trong
@@ -33,7 +33,7 @@ const { nhoDoc, xoaNhom } = require('../../utils/cacheDoc');
 const { laNgay } = require('../../utils/khoangNgay');
 const { dotStageCase, dotSourceDk } = require('../../utils/stage');
 const { dotMucDatSql, ktYcSql, ktEpSql, ktHsktSql, dotEpSql, ktCan, MA_HSKT } = require('../../utils/tech');
-const { docFinish, lenhXongSql } = require('../quality/finishPhanIn');
+const { docFinish } = require('../quality/finishPhanIn');
 const { docGiao, danhGiaDone } = require('../delivery/doneDelivery');
 const { tapFinish } = require('../finish/baoCaoTongFinish');
 const { tapDone } = require('../delivery/baoCaoTongDone');
@@ -153,12 +153,12 @@ const SQL_LENH = mot(`SELECT l.dot_vai_ve_id, ls.id AS lenh_id, ls.trang_thai, l
   FROM lenh_sx_dot_vai l JOIN lenh_san_xuat ls ON ls.id = l.lenh_san_xuat_id AND ls.trang_thai <> 'HUY'
   JOIN dot_vai_ve dv ON dv.id = l.dot_vai_ve_id LEFT JOIN chuyen_san_xuat cs ON cs.id = ls.chuyen_id LEFT JOIN loai_chuyen lc ON lc.id = cs.loai_chuyen_id
   WHERE l.dot_vai_ve_id = ANY($1::uuid[])`);
-// SL ĐÃ IN của lệnh (tem gốc ≠ HỦY — như `baoCaoTongFinish` tồn in) + Σ SL release của lệnh (chia phần đã in theo tỷ lệ khi lệnh
-//   gộp nhiều đợt) + lệnh đã chạy xong (`lenhXongSql` — xong thì không còn gì chờ in).
-const sqlInLenh = () => mot(`SELECT ls.id AS lenh_id, a.xong, b.da_in, c.rel FROM lenh_san_xuat ls
-  CROSS JOIN LATERAL (SELECT ${lenhXongSql('ls', 'p')} AS xong FROM phieu_san_xuat p WHERE p.lenh_san_xuat_id = ls.id) a
+// SL ĐÃ IN của lệnh TỚI HẾT ngày báo cáo ($2 — tem gốc ≠ HỦY, như `baoCaoTongFinish` tồn in) + Σ SL release của lệnh (chia phần
+//   đã in theo tỷ lệ khi lệnh gộp nhiều đợt).
+const sqlInLenh = () => mot(`SELECT ls.id AS lenh_id, b.da_in, c.rel FROM lenh_san_xuat ls
   CROSS JOIN LATERAL (SELECT COALESCE(sum(t.so_luong), 0)::int AS da_in FROM phieu_san_xuat p JOIN tem t ON t.phieu_san_xuat_id = p.id
-    WHERE p.lenh_san_xuat_id = ls.id AND t.tem_goc_id IS NULL AND t.trang_thai <> 'HUY') b
+    WHERE p.lenh_san_xuat_id = ls.id AND t.tem_goc_id IS NULL AND t.trang_thai <> 'HUY'
+    AND t.created_date < (($2::date + 1)::timestamp ${VN})) b
   CROSS JOIN LATERAL (SELECT COALESCE(sum(COALESCE(l2.so_luong, d2.so_luong_vai_ve, 0)), 0)::int AS rel FROM lenh_sx_dot_vai l2
     JOIN dot_vai_ve d2 ON d2.id = l2.dot_vai_ve_id WHERE l2.lenh_san_xuat_id = ls.id AND d2.trang_thai NOT IN ('DA_GOP','DA_HUY')) c
   WHERE ls.id = ANY($1::uuid[])`);
@@ -183,7 +183,7 @@ const TU_DOT = `JOIN dot_vai_ve dv ON dv.id = l.dot_vai_ve_id JOIN phan_in p ON 
     JOIN ma_hang mh ON mh.id = p.ma_hang_id JOIN don_hang dh ON dh.id = mh.don_hang_id`;
 // Đợt được gắn vào lệnh trong ngày (Release 1 · xác nhận KH tạm · gia công …).
 const SQL_R1_NGAY = mot(`SELECT ${COT_DOT}, l.lenh_san_xuat_id AS lenh_id, COALESCE(l.so_luong, dv.so_luong_vai_ve, 0)::int AS sl,
-    ls.trang_thai, lc.ma_loai
+    ls.trang_thai, lc.ma_loai, COALESCE(ls.giai_doan, 'IN') AS giai_doan
   FROM lenh_sx_dot_vai l JOIN lenh_san_xuat ls ON ls.id = l.lenh_san_xuat_id AND ls.trang_thai <> 'HUY' ${TU_DOT}
   LEFT JOIN chuyen_san_xuat cs ON cs.id = ls.chuyen_id LEFT JOIN loai_chuyen lc ON lc.id = cs.loai_chuyen_id
   WHERE ${TRONG_NGAY('l.created_date')}`);
@@ -266,12 +266,12 @@ function dongHold(rows) {
 }
 
 // Chạy 1 câu `= ANY($1)` theo từng lượt 4.000 mã (mảng tham số quá lớn làm câu chậm / dễ rớt).
-async function docMap(sql, ids) {
+async function docMap(sql, ids, them = []) {
   if (!ids.length) return [];
   const kq = [];
   for (const ds of lo(ids, 4000)) {
     // eslint-disable-next-line no-await-in-loop
-    const { rows } = await query(sql, [ds]);
+    const { rows } = await query(sql, [ds, ...them]);
     kq.push(...rows);
   }
   return kq;
@@ -370,32 +370,22 @@ async function tinhTon(ngay) {
     return { khoa: n.ma, ten: n.ten, ten_kr: n.ten_kr, nguyen_nhan: n.nguyen_nhan, bp: n.bp, ...dem(n.dots), theo_ngay: dong };
   });
 
-  // ── ĐÃ RELEASE (17/12/2026, người dùng: "đã release = tổng Release 1 − tổng đã in") — đợt đã xác nhận Release 1 của phần in
-  //   CHƯA FINISH, SL = phần CÒN CHỜ IN: mỗi lệnh sống của đợt = SL đợt trong lệnh − SL đã in của lệnh × tỷ lệ của đợt (lệnh gộp
-  //   nhiều đợt), lệnh đã chạy xong ⇒ 0. Cộng các lệnh CÙNG công đoạn (1 đợt release theo số lượng ra nhiều lệnh); phần in 2 công
-  //   đoạn lấy công đoạn còn nhiều nhất (cùng 1 vải — không cộng 2 lần). Phần in đã finish không tính. ──
-  const daFinish = new Set(pins.filter((p) => p.finish).map((p) => p.id));
-  const lenhRel = [...new Set(release.filter((d) => !daFinish.has(String(d.phan_in_id)))
-    .flatMap((d) => (lenhCuaDot.get(d.id) || []).map((l) => l.lenh_id)))];
-  const inLenh = new Map((await docMap(sqlInLenh(), lenhRel)).map((r) => [r.lenh_id, r]));
-  const conChoIn = (d) => {
-    const theoGd = new Map();
-    (lenhCuaDot.get(d.id) || []).forEach((l) => {
-      const x = inLenh.get(l.lenh_id) || {};
-      const sl = so(l.sl_lenh);
-      const con = x.xong ? 0 : Math.max(0, sl - (so(x.rel) > 0 ? (so(x.da_in) * sl) / so(x.rel) : 0));
-      theoGd.set(l.giai_doan, (theoGd.get(l.giai_doan) || 0) + con);
-    });
-    return Math.round(Math.max(0, ...theoGd.values()));
-  };
-  const releaseTheoPin = new Map();
-  release.forEach((d) => {
-    const k = String(d.phan_in_id);
-    if (daFinish.has(k)) return;
-    if (!releaseTheoPin.has(k)) releaseTheoPin.set(k, { ...d, id: `pin:${k}`, sl: 0 });
-    releaseTheoPin.get(k).sl += conChoIn(d);
+  // ── ĐÃ RELEASE (17/12/2026 tối, người dùng: "= số Release 1 trong hôm nay − số lượng in của Release 1 trong hôm nay") — đợt gắn vào
+  //   lệnh TRONG NGÀY báo cáo (cùng tập 2.3 `SQL_R1_NGAY`), SL = SL đợt trong lệnh − SL đã in của lệnh tới hết ngày × tỷ lệ của đợt
+  //   (lệnh gộp nhiều đợt). Cộng các lệnh CÙNG công đoạn của đợt; phần in 2 công đoạn lấy công đoạn còn nhiều nhất (1 tấm vải). ──
+  const r1Ngay = (await query(SQL_R1_NGAY, [ngay])).rows;
+  const inLenh = new Map((await docMap(sqlInLenh(), [...new Set(r1Ngay.map((r) => r.lenh_id))], [ngay])).map((r) => [r.lenh_id, r]));
+  const releaseTheoDot = new Map();
+  r1Ngay.forEach((r) => {
+    const x = inLenh.get(r.lenh_id) || {};
+    const sl = so(r.sl);
+    const con = Math.max(0, sl - (so(x.rel) > 0 ? (so(x.da_in) * sl) / so(x.rel) : 0));
+    if (!releaseTheoDot.has(r.dot_id)) releaseTheoDot.set(r.dot_id, { ...r, id: r.dot_id, theoGd: new Map() });
+    const d = releaseTheoDot.get(r.dot_id);
+    d.theoGd.set(r.giai_doan, (d.theoGd.get(r.giai_doan) || 0) + con);
   });
-  const releaseTon = [...releaseTheoPin.values()].filter((r) => r.sl > 0);
+  const releaseNgay = [...releaseTheoDot.values()].map(({ theoGd, ...d }) => ({ ...d, sl: Math.round(Math.max(0, ...theoGd.values())) }))
+    .filter((d) => d.sl > 0);
 
   // ── 4.5 ĐƠN PHẢI RELEASE NGÀY MAI (17/12/2026): đợt CHƯA Release 1 (OPEN + READY) của khách VIP (`laKhachVip`) có hạn giao
   //   TRƯỚC ngày báo cáo ("hôm qua đã đến hạn") mà phần in chưa giao đủ SLĐH. Trễ lâu nhất lên đầu. ──
@@ -423,7 +413,7 @@ async function tinhTon(ngay) {
   const daDone = mtDone.filter((p) => p.done);
   const tru = (a, b) => ({ po: a.po - b.po, ma: a.ma - b.ma, phan: a.phan - b.phan, sl: a.sl - b.sl });
 
-  const tong = dem([...open, ...ready, ...releaseTon]);
+  const tong = dem([...open, ...ready, ...releaseNgay]);
   const khoi = (ds) => { const c = dem(ds); return { ...c, pt_sl: ptCua(c.sl, tong.sl), pt_don: ptCua(c.don, tong.don) }; };
   const mtF = demPin(mtFinish); const kqF = demPin(kqFinish);
   const mtD = demPin(mtDone); const daD = demPin(daDone);
@@ -431,7 +421,7 @@ async function tinhTon(ngay) {
     tong,
     open: { ...khoi(open), nhom: nhomOpenDs },
     ready: khoi(ready),
-    release: khoi(releaseTon),
+    release: khoi(releaseNgay),
     finish: { muc_tieu: mtF, ket_qua: kqF, chua_dat: tru(mtF, kqF) },
     done: { muc_tieu: mtD, da_xac_nhan: daD, cho_xac_nhan: tru(mtD, daD) },
     ds_open: dsOpen,
