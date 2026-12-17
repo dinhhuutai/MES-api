@@ -35,6 +35,13 @@ function timGoc(cha, x) {
 }
 
 const soSanh = (a, b) => String(a || '').localeCompare(String(b || ''), 'vi', { numeric: true });
+// Tem `t` in SAU tem `c` (chọn máy in lần cuối): tem gốc thắng tem con; cùng loại ⇒ giờ tạo tem muộn hơn.
+const tgSo = (x) => (x ? new Date(x).getTime() || 0 : 0);
+const laSauHon = (t, c) => {
+  if (!c) return true;
+  if (!t.tem_goc_id !== !c.tem_goc_id) return !t.tem_goc_id;
+  return tgSo(t.tg_tao_tem) > tgSo(c.tg_tao_tem);
+};
 
 /**
  * @param {object} p
@@ -74,7 +81,7 @@ function dungDotFinish({ pin, dots = [], links = [], tems = [], vai = [], dm = n
     const g = timGoc(cha, String(dotId));
     if (!nhom.has(g)) {
       nhom.set(g, {
-        khoa: g, loai: loaiDot(dotTheoId.get(g)), dots: [], lenh: new Map(), chuyen: new Set(), chuyenDs: new Map(), chuyenKh: new Map(), tho: new Set(),
+        khoa: g, loai: loaiDot(dotTheoId.get(g)), dots: [], lenh: new Map(), cuoi: null, chuyenKh: new Map(), tho: new Set(),
         tg_bd: null, tg_kt: null, ngay_in_xong: null, sl_release: 0,
         ...Object.fromEntries(COT_SO.map((k) => [k, 0])),
       });
@@ -100,7 +107,7 @@ function dungDotFinish({ pin, dots = [], links = [], tems = [], vai = [], dm = n
   const khac = () => {
     if (!nhom.has('KHAC')) {
       nhom.set('KHAC', {
-        khoa: 'KHAC', loai: 'SL', dots: [], lenh: new Map(), chuyen: new Set(), chuyenDs: new Map(), chuyenKh: new Map(), tho: new Set(), tg_bd: null, tg_kt: null,
+        khoa: 'KHAC', loai: 'SL', dots: [], lenh: new Map(), cuoi: null, chuyenKh: new Map(), tho: new Set(), tg_bd: null, tg_kt: null,
         ngay_in_xong: null, sl_release: 0, ...Object.fromEntries(COT_SO.map((k) => [k, 0])),
       });
     }
@@ -141,7 +148,8 @@ function dungDotFinish({ pin, dots = [], links = [], tems = [], vai = [], dm = n
     v.tong_huy = v.sl_huy_kcs + v.sl_sua_huy;
     phanCua(t).forEach(([g, h]) => {
       Object.entries(v).forEach(([k, x]) => { g[k] += x * h; });
-      if (t.ma_chuyen) { g.chuyen.add(t.ma_chuyen); g.chuyenDs.set(t.ma_chuyen, { ma_chuyen: t.ma_chuyen, ma_loai_chuyen: t.ma_loai_chuyen || null }); }
+      // IN NHIỀU MÁY ⇒ CHỈ LẤY MÁY IN LẦN CUỐI (17/12/2026, người dùng chốt): tem gốc in sau cùng (tem con chỉ dùng khi đợt không có tem gốc).
+      if (t.ma_chuyen && laSauHon(t, g.cuoi)) g.cuoi = t;
       String(t.tho_in || '').split(',').map((s) => s.trim()).filter(Boolean).forEach((x) => g.tho.add(x));
       if (t.tg_bd && (!g.tg_bd || t.tg_bd < g.tg_bd)) g.tg_bd = t.tg_bd;
       if (t.tg_kt && (!g.tg_kt || t.tg_kt > g.tg_kt)) g.tg_kt = t.tg_kt;
@@ -183,9 +191,10 @@ function dungDotFinish({ pin, dots = [], links = [], tems = [], vai = [], dm = n
       slnv: song.reduce((a, d) => a + (d.tinh_slnv === false ? 0 : so(d.sl_vai)), 0),
       sl_release: g.sl_release,
       lenh: [...g.lenh.values()].filter(Boolean).sort(soSanh),
-      chuyen: [...g.chuyen].sort(soSanh).join(', '),
-      // Chuyền để lọc theo chip khu (Excel theo đợt): chuyền THẬT của tem (cùng nguồn chip Danh sách finish); chưa in ⇒ chuyền KẾ HOẠCH của lệnh.
-      chuyen_ds: [...(g.chuyenDs.size ? g.chuyenDs : g.chuyenKh).values()],
+      chuyen: g.cuoi ? g.cuoi.ma_chuyen : '',
+      // Chuyền để lọc theo chip khu (Excel theo đợt): chuyền THẬT của tem in sau cùng (cùng nguồn chip Danh sách finish); chưa in ⇒
+      //   chuyền KẾ HOẠCH của lệnh.
+      chuyen_ds: g.cuoi ? [{ ma_chuyen: g.cuoi.ma_chuyen, ma_loai_chuyen: g.cuoi.ma_loai_chuyen || null }] : [...g.chuyenKh.values()],
       tho_in: [...g.tho].sort(soSanh).join(', '),
       tg_bd: g.tg_bd, tg_kt: g.tg_kt, ngay_in_xong: g.ngay_in_xong,
     };

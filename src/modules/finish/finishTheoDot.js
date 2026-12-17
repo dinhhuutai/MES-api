@@ -39,7 +39,7 @@ async function sqlTem() {
         ${LENH_DOT} AS lenh_id, COALESCE(t.so_luong, 0) AS so_luong, COALESCE(t.cong_doan_dau, false) AS cong_doan_dau,
         t.sl_kcs_sua, t.sl_kcs_huy, t.sl_kcs_dat, t.sl_sua_dat, t.sl_sua_huy, t.sl_oqc_dat, t.da_tich_giao,
         COALESCE(t.sl_bo_sung_cty, 0) + COALESCE(t.sl_bo_sung_khach, 0) AS bs, cs.ma_chuyen, lc.ma_loai AS ma_loai_chuyen, ps.id AS phieu_id,
-        ps.tg_bd, ps.tg_kt, to_char(${ngaySxTemSql('t')}, 'YYYY-MM-DD') AS ngay_sx, ${PIN_CUA_TEM} AS phan_in_id
+        ps.tg_bd, ps.tg_kt, t.created_date AS tg_tao_tem, to_char(${ngaySxTemSql('t')}, 'YYYY-MM-DD') AS ngay_sx, ${PIN_CUA_TEM} AS phan_in_id
       FROM tem t JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
       LEFT JOIN chuyen_san_xuat cs ON cs.id = ${chuyen} LEFT JOIN loai_chuyen lc ON lc.id = cs.loai_chuyen_id
       WHERE t.trang_thai <> 'HUY' AND ${LENH_DOT} IN (SELECT id FROM lenh) OFFSET 0) z WHERE z.phan_in_id = ANY($1::uuid[])),

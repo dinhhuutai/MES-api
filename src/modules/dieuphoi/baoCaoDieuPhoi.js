@@ -6,8 +6,8 @@
 //     (1) TỒN TẠI NHÀ MÁY (Snapshot + 2.1 OPEN + 2.2 READY): vải đã về (đợt sống đã lên READY) còn nằm trong nhà máy, của
 //         phần in CHƯA DONE (`doneDelivery.danhGiaDone`). Đợt chia 3 (theo `dotStageCase`, đợt chưa có lệnh hoặc lệnh còn
 //         RELEASE_1 chưa phiếu mới phải tính stage): OPEN = READY_KT / READY_QA · READY = QC xong, chưa có lệnh sống ·
-//         ĐÃ RELEASE = có lệnh sống, tồn TỚI KHI GIAO: theo phần in = max(0, Σ SL vải các đợt đã release − SL đã giao
-//         (`docGiao.sl_giao`)). Số tồn là số HIỆN TẠI — ngày đã qua xem số đã chốt.
+//         ĐÃ RELEASE = đợt đã xác nhận Release 1 (có lệnh sống) của phần in CHƯA FINISH, tính ĐỦ Σ SL vải các đợt (không trừ
+//         SL đã giao — từ Release 1 tới finish); phần in đã finish ra khỏi khối. Số tồn là số HIỆN TẠI — ngày đã qua xem số đã chốt.
 //     (2) PHÁT SINH TRONG NGÀY báo cáo (giờ VN): 2.3 RELEASE 1 = đợt được gắn vào lệnh (`lenh_sx_dot_vai.created_date`, lệnh
 //         ≠ HUY) theo loại chuyền KẾ HOẠCH (Máy · In tay = Bàn · Robot · Ép = Ép + Logo · Gia công), SL = SL của đợt trong
 //         lệnh; đợt ở 2 nhóm đếm cả 2 (TOTAL cộng thẳng, "không trùng" đếm 1 lần) · 2.4 TEST RUN = lệnh có lần test ĐẠT trong
@@ -288,17 +288,17 @@ async function tinhTon(ngay) {
     return { khoa: n.ma, ten: n.ten, ten_kr: n.ten_kr, nguyen_nhan: n.nguyen_nhan, bp: n.bp, ...dem(n.dots), theo_ngay: dong };
   });
 
-  // ── ĐÃ RELEASE còn tồn (tới khi giao) — theo phần in ──
-  const giaoCua = new Map(pins.map((p) => [p.id, p.sl_giao]));
+  // ── ĐÃ RELEASE (17/12/2026, người dùng: "đã release tức là đã xác nhận Release 1", tính từ Release 1 tới finish) — theo
+  //   phần in CHƯA FINISH: đủ Σ SL vải các đợt đã release (không trừ SL đã giao); phần in đã finish không tính. ──
+  const daFinish = new Set(pins.filter((p) => p.finish).map((p) => p.id));
   const releaseTheoPin = new Map();
   release.forEach((d) => {
     const k = String(d.phan_in_id);
+    if (daFinish.has(k)) return;
     if (!releaseTheoPin.has(k)) releaseTheoPin.set(k, { ...d, id: `pin:${k}`, sl: 0 });
     releaseTheoPin.get(k).sl += so(d.sl);
   });
-  const releaseTon = [...releaseTheoPin.values()]
-    .map((r) => ({ ...r, sl: Math.max(0, r.sl - so(giaoCua.get(String(r.phan_in_id)))) }))
-    .filter((r) => r.sl > 0);
+  const releaseTon = [...releaseTheoPin.values()].filter((r) => r.sl > 0);
 
   // ── FINISH / DONE của ngày báo cáo (mọi phần in có đợt sống) ──
   const mtFinish = pins.filter((p) => tapFinish(p, ngay, ngay).cong_don);

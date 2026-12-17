@@ -101,7 +101,7 @@ async function sqlFinish(ung) {
        GROUP BY lenh.phan_in_id),
     ta AS MATERIALIZED (
       SELECT z.* FROM (SELECT t.id, t.so_luong, t.sl_chenh_lech, t.sl_kcs_dat, t.sl_kcs_sua, t.sl_kcs_huy, t.sl_sua_dat,
-            t.sl_sua_huy, t.sl_oqc_dat, t.sl_sua_tach, t.tem_goc_id, t.cong_doan_dau, t.da_tich_giao, t.tg_tich_giao,
+            t.sl_sua_huy, t.sl_oqc_dat, t.sl_sua_tach, t.tem_goc_id, t.cong_doan_dau, t.da_tich_giao, t.tg_tich_giao, t.created_date,
             ${chuyenTem} AS chuyen_id, ${PIN_CUA_TEM} AS phan_in_id
           FROM tem t JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
          WHERE t.trang_thai <> 'HUY' AND ${LENH_DOT} IN (SELECT id FROM lenh) OFFSET 0) z
@@ -120,11 +120,10 @@ async function sqlFinish(ung) {
         sum(t.sl_sua_huy + CASE WHEN t.tem_goc_id IS NULL THEN t.sl_kcs_huy ELSE 0 END)::int AS sua_huy
         FROM ta t GROUP BY t.phan_in_id),
     ch AS (
-      SELECT t.phan_in_id, COALESCE(json_agg(DISTINCT jsonb_build_object('ma_chuyen', cs.ma_chuyen, 'ten_chuyen', cs.ten_chuyen,
-               'ma_loai_chuyen', lc.ma_loai)) FILTER (WHERE cs.id IS NOT NULL), '[]') AS chuyen,
-             string_agg(DISTINCT cs.ma_chuyen, ', ') AS ma_chuyen
-        FROM ta t LEFT JOIN chuyen_san_xuat cs ON cs.id = t.chuyen_id LEFT JOIN loai_chuyen lc ON lc.id = cs.loai_chuyen_id
-       GROUP BY t.phan_in_id),
+      SELECT DISTINCT ON (t.phan_in_id) t.phan_in_id, jsonb_build_array(jsonb_build_object('ma_chuyen', cs.ma_chuyen,
+               'ten_chuyen', cs.ten_chuyen, 'ma_loai_chuyen', lc.ma_loai)) AS chuyen, cs.ma_chuyen
+        FROM ta t JOIN chuyen_san_xuat cs ON cs.id = t.chuyen_id LEFT JOIN loai_chuyen lc ON lc.id = cs.loai_chuyen_id
+       ORDER BY t.phan_in_id, (t.tem_goc_id IS NULL) DESC, t.created_date DESC NULLS LAST, t.id DESC),
     kq AS (
       SELECT ta.phan_in_id, max(e.tg) AS tg FROM ta JOIN (
           SELECT s.tem_id, s.created_date AS tg FROM sua s WHERE ${notCancelledQc('s', 'sua')} ${pll}
