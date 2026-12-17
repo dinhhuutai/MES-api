@@ -74,7 +74,7 @@ function dungDotFinish({ pin, dots = [], links = [], tems = [], vai = [], dm = n
     const g = timGoc(cha, String(dotId));
     if (!nhom.has(g)) {
       nhom.set(g, {
-        khoa: g, loai: loaiDot(dotTheoId.get(g)), dots: [], lenh: new Map(), chuyen: new Set(), tho: new Set(),
+        khoa: g, loai: loaiDot(dotTheoId.get(g)), dots: [], lenh: new Map(), chuyen: new Set(), chuyenDs: new Map(), chuyenKh: new Map(), tho: new Set(),
         tg_bd: null, tg_kt: null, ngay_in_xong: null, sl_release: 0,
         ...Object.fromEntries(COT_SO.map((k) => [k, 0])),
       });
@@ -86,6 +86,7 @@ function dungDotFinish({ pin, dots = [], links = [], tems = [], vai = [], dm = n
     if (!dotTheoId.has(String(l.dot_id))) return;
     const g = nhomCua(l.dot_id);
     g.lenh.set(String(l.lenh_id), l.ma_lenh);
+    if (l.ma_chuyen_kh) g.chuyenKh.set(l.ma_chuyen_kh, { ma_chuyen: l.ma_chuyen_kh, ma_loai_chuyen: l.ma_loai_chuyen_kh || null });
     if (!CHET.has(dotTheoId.get(String(l.dot_id)).trang_thai)) g.sl_release += so(l.sl_release);
   });
 
@@ -99,7 +100,7 @@ function dungDotFinish({ pin, dots = [], links = [], tems = [], vai = [], dm = n
   const khac = () => {
     if (!nhom.has('KHAC')) {
       nhom.set('KHAC', {
-        khoa: 'KHAC', loai: 'SL', dots: [], lenh: new Map(), chuyen: new Set(), tho: new Set(), tg_bd: null, tg_kt: null,
+        khoa: 'KHAC', loai: 'SL', dots: [], lenh: new Map(), chuyen: new Set(), chuyenDs: new Map(), chuyenKh: new Map(), tho: new Set(), tg_bd: null, tg_kt: null,
         ngay_in_xong: null, sl_release: 0, ...Object.fromEntries(COT_SO.map((k) => [k, 0])),
       });
     }
@@ -140,7 +141,7 @@ function dungDotFinish({ pin, dots = [], links = [], tems = [], vai = [], dm = n
     v.tong_huy = v.sl_huy_kcs + v.sl_sua_huy;
     phanCua(t).forEach(([g, h]) => {
       Object.entries(v).forEach(([k, x]) => { g[k] += x * h; });
-      if (t.ma_chuyen) g.chuyen.add(t.ma_chuyen);
+      if (t.ma_chuyen) { g.chuyen.add(t.ma_chuyen); g.chuyenDs.set(t.ma_chuyen, { ma_chuyen: t.ma_chuyen, ma_loai_chuyen: t.ma_loai_chuyen || null }); }
       String(t.tho_in || '').split(',').map((s) => s.trim()).filter(Boolean).forEach((x) => g.tho.add(x));
       if (t.tg_bd && (!g.tg_bd || t.tg_bd < g.tg_bd)) g.tg_bd = t.tg_bd;
       if (t.tg_kt && (!g.tg_kt || t.tg_kt > g.tg_kt)) g.tg_kt = t.tg_kt;
@@ -183,6 +184,8 @@ function dungDotFinish({ pin, dots = [], links = [], tems = [], vai = [], dm = n
       sl_release: g.sl_release,
       lenh: [...g.lenh.values()].filter(Boolean).sort(soSanh),
       chuyen: [...g.chuyen].sort(soSanh).join(', '),
+      // Chuyền để lọc theo chip khu (Excel theo đợt): chuyền THẬT của tem (cùng nguồn chip Danh sách finish); chưa in ⇒ chuyền KẾ HOẠCH của lệnh.
+      chuyen_ds: [...(g.chuyenDs.size ? g.chuyenDs : g.chuyenKh).values()],
       tho_in: [...g.tho].sort(soSanh).join(', '),
       tg_bd: g.tg_bd, tg_kt: g.tg_kt, ngay_in_xong: g.ngay_in_xong,
     };

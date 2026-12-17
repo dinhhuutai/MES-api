@@ -25,9 +25,10 @@ const SQL_DOT = mot(`SELECT dv.id, dv.phan_in_id, dv.ma_dot_vai, dv.barcode, dv.
     to_char(dv.han_giao_hang, 'YYYY-MM-DD') AS han_giao_hang, ${dotTinhSlnvSql('dv')} AS tinh_slnv
   FROM dot_vai_ve dv LEFT JOIN loai_dot_vai ld ON ld.id = dv.loai_dot_vai_id WHERE dv.phan_in_id = ANY($1::uuid[])`);
 const SQL_LINK = mot(`SELECT l.lenh_san_xuat_id AS lenh_id, l.dot_vai_ve_id AS dot_id, dv.phan_in_id, COALESCE(l.so_luong, 0)::int AS sl_release,
-    ls.ma_lenh_san_xuat AS ma_lenh, ls.trang_thai
+    ls.ma_lenh_san_xuat AS ma_lenh, ls.trang_thai, csk.ma_chuyen AS ma_chuyen_kh, lck.ma_loai AS ma_loai_chuyen_kh
   FROM lenh_sx_dot_vai l JOIN dot_vai_ve dv ON dv.id = l.dot_vai_ve_id
-  JOIN lenh_san_xuat ls ON ls.id = l.lenh_san_xuat_id AND ls.trang_thai <> 'HUY' WHERE dv.phan_in_id = ANY($1::uuid[])`);
+  JOIN lenh_san_xuat ls ON ls.id = l.lenh_san_xuat_id AND ls.trang_thai <> 'HUY'
+  LEFT JOIN chuyen_san_xuat csk ON csk.id = ls.chuyen_id LEFT JOIN loai_chuyen lck ON lck.id = csk.loai_chuyen_id WHERE dv.phan_in_id = ANY($1::uuid[])`);
 
 // Tem của các lệnh (sống) của các phần in — quy về phần in bằng `PIN_CUA_TEM`; kèm lượt KCS / OQC chưa hủy gộp theo tem.
 async function sqlTem() {
@@ -37,10 +38,10 @@ async function sqlTem() {
     ta AS MATERIALIZED (SELECT z.* FROM (SELECT t.id, COALESCE(t.tem_goc_id, t.id) AS goc, t.tem_goc_id, t.dot_vai_ve_id,
         ${LENH_DOT} AS lenh_id, COALESCE(t.so_luong, 0) AS so_luong, COALESCE(t.cong_doan_dau, false) AS cong_doan_dau,
         t.sl_kcs_sua, t.sl_kcs_huy, t.sl_kcs_dat, t.sl_sua_dat, t.sl_sua_huy, t.sl_oqc_dat, t.da_tich_giao,
-        COALESCE(t.sl_bo_sung_cty, 0) + COALESCE(t.sl_bo_sung_khach, 0) AS bs, cs.ma_chuyen, ps.id AS phieu_id,
+        COALESCE(t.sl_bo_sung_cty, 0) + COALESCE(t.sl_bo_sung_khach, 0) AS bs, cs.ma_chuyen, lc.ma_loai AS ma_loai_chuyen, ps.id AS phieu_id,
         ps.tg_bd, ps.tg_kt, to_char(${ngaySxTemSql('t')}, 'YYYY-MM-DD') AS ngay_sx, ${PIN_CUA_TEM} AS phan_in_id
       FROM tem t JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
-      LEFT JOIN chuyen_san_xuat cs ON cs.id = ${chuyen}
+      LEFT JOIN chuyen_san_xuat cs ON cs.id = ${chuyen} LEFT JOIN loai_chuyen lc ON lc.id = cs.loai_chuyen_id
       WHERE t.trang_thai <> 'HUY' AND ${LENH_DOT} IN (SELECT id FROM lenh) OFFSET 0) z WHERE z.phan_in_id = ANY($1::uuid[])),
     kk AS (SELECT k.tem_id, sum(COALESCE(k.so_luong_dat, 0)) AS dat, sum(COALESCE(k.so_luong_loi, 0)) AS loi,
         sum(COALESCE(k.so_luong_huy, 0)) AS huy, sum(GREATEST(COALESCE(k.so_luong_chenh_lech, 0), 0)) AS du,
