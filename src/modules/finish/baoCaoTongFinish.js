@@ -31,7 +31,7 @@ const { dotStageCase, STAGE_LABEL } = require('../../utils/stage');
 const { thuTuLenhDotSql } = require('../../utils/luongSanXuat');
 const { ghiChuThieu } = require('../../utils/dieuKienFinish');
 const { laNgay } = require('../../utils/khoangNgay');
-const { docFinish } = require('../quality/finishPhanIn');
+const { docFinish, idsUngVien } = require('../quality/finishPhanIn');
 const { PIN_CUA_TEM, LENH_DOT } = require('../quality/danhSachFinish');
 const { conKcsSql, CON_OQC, notCancelledQc } = require('../quality/quality.repository');
 
@@ -234,7 +234,7 @@ function dongBaoCao(f, p) {
 // Báo cáo NẶNG (~5.000 phần in) ⇒ giữ kết quả 90 s, KHÔNG xóa theo mỗi thao tác ghi ở xưởng (`cacheDoc` `boQuaPhienBan`);
 //   lưu điều phối xóa ngay (`xoaNhom`). Dùng chung với Báo cáo tổng DONE.
 const TTL_BAO_CAO = 90000;
-const NHOM_CACHE = ['bao-cao-tong-finish', 'bao-cao-tong-done'];
+const NHOM_CACHE = ['bao-cao-tong-finish', 'bao-cao-tong-done', 'bao-cao-tong-finish-lo', 'bao-cao-tong-done-lo'];
 // 2 tập (11/12/2026, FE chọn xem): CỘNG DỒN = chưa finish có hạn finish ≤ ngày cuối (tồn chuyển tiếp) + đã finish có ngày
 //   finish trong khoảng · THEO NGÀY CHỌN = hạn finish trong khoảng (đã / chưa finish theo tình trạng hiện tại).
 //   Dùng chung Báo cáo điều phối (`dieuphoi/baoCaoDieuPhoi.js` — mục FINISH "mục tiêu hôm nay" = tập cộng dồn của ngày đó).
@@ -252,6 +252,47 @@ function baoCaoTongFinish(tu, den) {
     const items = await dongTuFinish(ds.map((x) => x.f), (f, i) => ds[i].c);
     return { tu_ngay: tu, den_ngay: den, items };
   }, TTL_BAO_CAO, { boQuaPhienBan: true });
+}
+
+// ─── TẢI DẦN THEO LƯỢT (17/12/2026, người dùng: "mới vào xoay lâu — lấy dữ liệu rồi hiện ra từ từ giống Theo dõi PO") ─────
+// Tập ứng viên = DANH SÁCH MÃ phần in đã xếp (khách → đơn → code phần), chụp 1 lần (`stamp`) rồi chia lượt `coLo` phần in;
+//   FE gọi lượt 0, 1, … kèm `stamp` ⇒ mọi lượt cắt trên CÙNG 1 danh sách (không trùng / sót khi tập đổi giữa chừng). Mỗi lượt =
+//   đúng hàm dựng dòng của bản 1 lần (`dung(ids)`) trên phần in của lượt ⇒ cộng các lượt = kết quả bản 1 lần (FE tự gom số).
+//   Danh sách mã + từng lượt giữ `TTL_BAO_CAO` (mở lại trang trong 90 s là có ngay); bản chụp theo `stamp` giữ 10 phút.
+const LO_MAC_DINH = 1500;
+const SONG_TAP = 10 * 60 * 1000;
+const _tap = new Map(); // stamp → { ids, at }
+function chupTap(ids) {
+  const now = Date.now();
+  [..._tap.entries()].forEach(([k, v]) => { if (now - v.at > SONG_TAP) _tap.delete(k); });
+  const stamp = `${now.toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+  _tap.set(stamp, { ids, at: now });
+  return stamp;
+}
+async function theoLo({ nhom, tu, den, lo, coLo, stamp, docIds, dung }) {
+  const tap = stamp && _tap.has(stamp) ? { stamp, ids: _tap.get(stamp).ids }
+    : await nhoDoc(`${nhom}-tap`, { tu, den }, async () => { const ids = await docIds(); return { ids, stamp: chupTap(ids) }; },
+      TTL_BAO_CAO, { boQuaPhienBan: true });
+  const n = Math.min(Math.max(Number(coLo) || LO_MAC_DINH, 200), 5000);
+  const soLo = Math.max(1, Math.ceil(tap.ids.length / n));
+  const i = Math.min(Math.max(0, Number(lo) || 0), soLo - 1);
+  const items = await nhoDoc(`${nhom}-lo`, { stamp: tap.stamp, i, n }, () => dung(tap.ids.slice(i * n, (i + 1) * n)),
+    TTL_BAO_CAO, { boQuaPhienBan: true });
+  return { tu_ngay: tu, den_ngay: den, items, lo: i, so_lo: soLo, stamp: tap.stamp, so_ung_vien: tap.ids.length };
+}
+
+// Báo cáo tổng finish theo lượt — cùng tập + cùng dòng với `baoCaoTongFinish`.
+function baoCaoTongFinishLo(tu, den, { lo, coLo, stamp } = {}) {
+  return theoLo({
+    nhom: 'bao-cao-tong-finish', tu, den, lo, coLo, stamp,
+    docIds: () => idsUngVien('BAO_CAO', tu, den),
+    dung: async (ids) => {
+      if (!ids.length) return [];
+      const ds = (await docFinish({ cheDo: 'IDS', ids })).map((f) => ({ f, c: tapFinish(f, tu, den) }))
+        .filter((x) => x.c.cong_don || x.c.trong_ky);
+      return dongTuFinish(ds.map((x) => x.f), (f, i) => ds[i].c);
+    },
+  });
 }
 
 const sapDong = (a, b) => String(a.ten_khach_hang || '').localeCompare(String(b.ten_khach_hang || ''), 'vi')
@@ -344,4 +385,4 @@ async function dotVaiPhanIn(phanInId) {
   return rows.map((r) => ({ ...r, ten_giai_doan: r.stage ? (STAGE_LABEL[r.stage] || r.stage) : null }));
 }
 
-module.exports = { baoCaoTongFinish, tapFinish, dongTuFinish, TTL_BAO_CAO, luuDieuPhoi, lichSuDieuPhoi, dotVaiPhanIn, AUDIT_DIEU_PHOI };
+module.exports = { baoCaoTongFinish, baoCaoTongFinishLo, theoLo, tapFinish, dongTuFinish, TTL_BAO_CAO, luuDieuPhoi, lichSuDieuPhoi, dotVaiPhanIn, AUDIT_DIEU_PHOI };

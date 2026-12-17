@@ -120,7 +120,10 @@ const env = {
     // Đẩy GN TÍCH TEM (tem vào chờ giao) sang ERP — proc `MES_spr_MES2JQ0` (16/12/2026). Xem `delivery/tichGiaoErp.js`.
     // ⚠ MẶC ĐỊNH TẮT: router `/gui-erp-tich-giao` bên ERP chưa có (soạn sẵn ở docs/erp-router/gui-erp-tich-giao.js).
     guiTichGiaoUrl: process.env.ERP_GUI_TICH_GIAO_URL || `${ERP_GOC}/gui-erp-tich-giao`,
-    guiTichGiaoTimeoutMs: parseInt(process.env.ERP_GUI_TICH_GIAO_TIMEOUT_MS || '10000', 10),
+    // 120 s (17/12/2026, người dùng "JQ0 lỗi rất nhiều, tăng thời gian lên" + "câu này chạy tới 1p30s mới xong"): proc có lượt
+    //   chạy ~90 s ⇒ 10 s cũ timeout hàng loạt (16/12: 538 lượt lỗi timeout / 43 thành công), thử lại khi proc lượt trước còn
+    //   chạy bên ERP ⇒ 2 lượt chồng nhau, ERP báo deadlock. Timeout MES KHÔNG dừng proc bên ERP ⇒ phải chờ đủ lâu.
+    guiTichGiaoTimeoutMs: parseInt(process.env.ERP_GUI_TICH_GIAO_TIMEOUT_MS || '120000', 10),
     guiTichGiaoRetry: parseInt(process.env.ERP_GUI_TICH_GIAO_RETRY || '3', 10),
     guiTichGiaoEnabled: String(process.env.ERP_GUI_TICH_GIAO_ENABLED || 'false').toLowerCase() === 'true',
     // LẤY THÔNG SỐ IN CỦA HSKT (máy được chạy · vòng tháo · vải / mâm) — proc `Mes_Spr_HSKT` (13/12/2026), trang Kế hoạch

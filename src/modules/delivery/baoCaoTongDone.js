@@ -13,8 +13,8 @@
 //   · Điều phối = điều phối CHƯA DONE (`done_dieu_phoi` — cùng ô với Giao hàng › Chưa DONE) + ô Bằng chứng / ghi chú.
 
 const { nhoDoc } = require('../../utils/cacheDoc');
-const { docFinish } = require('../quality/finishPhanIn');
-const { dongTuFinish, TTL_BAO_CAO } = require('../finish/baoCaoTongFinish');
+const { docFinish, idsUngVien, idsSapXep } = require('../quality/finishPhanIn');
+const { dongTuFinish, theoLo, TTL_BAO_CAO } = require('../finish/baoCaoTongFinish');
 const { docGiao, ungVien, danhGiaDone, ghiChuDone } = require('./doneDelivery');
 
 const so = (v) => (v == null || v === '' ? 0 : Number(v) || 0);
@@ -61,18 +61,34 @@ function baoCaoTongDone(tu, den) {
     const co = new Set(fs.map((f) => String(f.phan_in_id)));
     const them = [...new Set(idsDone.map(String))].filter((id) => !co.has(id));
     const tat = them.length ? fs.concat(await docFinish({ cheDo: 'IDS', ids: them })) : fs;
-    if (!tat.length) return { tu_ngay: tu, den_ngay: den, items: [] };
-    const giao = await docGiao(tat.map((f) => f.phan_in_id));
-    const ds = [];
-    tat.forEach((f) => {
-      const g = giao.get(String(f.phan_in_id)) || null;
-      const kq = danhGiaDone(f, g);
-      const c = tapDone(kq, f.han_giao_hang || null, tu, den);
-      if (c.cong_don || c.trong_ky) ds.push({ f, g, kq, c });
-    });
-    const items = await dongTuFinish(ds.map((x) => x.f), (f, i) => truongDone(ds[i]));
-    return { tu_ngay: tu, den_ngay: den, items };
+    return { tu_ngay: tu, den_ngay: den, items: await dongDone(tat, tu, den) };
   }, TTL_BAO_CAO, { boQuaPhienBan: true });
 }
 
-module.exports = { baoCaoTongDone, tapDone };
+// Dòng báo cáo DONE cho 1 tập dòng `docFinish` (dùng chung bản 1 lần và bản theo lượt).
+async function dongDone(tat, tu, den) {
+  if (!tat.length) return [];
+  const giao = await docGiao(tat.map((f) => f.phan_in_id));
+  const ds = [];
+  tat.forEach((f) => {
+    const g = giao.get(String(f.phan_in_id)) || null;
+    const kq = danhGiaDone(f, g);
+    const c = tapDone(kq, f.han_giao_hang || null, tu, den);
+    if (c.cong_don || c.trong_ky) ds.push({ f, g, kq, c });
+  });
+  return dongTuFinish(ds.map((x) => x.f), (f, i) => truongDone(ds[i]));
+}
+
+// Theo lượt (17/12/2026 — tải dần như Theo dõi PO): tập = ứng viên finish ∪ ứng viên DONE, xếp khách → đơn → code phần.
+function baoCaoTongDoneLo(tu, den, { lo, coLo, stamp } = {}) {
+  return theoLo({
+    nhom: 'bao-cao-tong-done', tu, den, lo, coLo, stamp,
+    docIds: async () => {
+      const [a, b] = await Promise.all([idsUngVien('BAO_CAO', tu, den), ungVien(tu, den, 'DONE', false)]);
+      return idsSapXep([...a, ...b]);
+    },
+    dung: async (ids) => (ids.length ? dongDone(await docFinish({ cheDo: 'IDS', ids }), tu, den) : []),
+  });
+}
+
+module.exports = { baoCaoTongDone, baoCaoTongDoneLo, tapDone };

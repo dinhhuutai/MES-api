@@ -221,6 +221,22 @@ function danhSachFinishPhanIn(tuNgay, denNgay, gomHeThong = false, cheDo = 'FINI
   }, 15000);
 }
 
+// ─── TẢI DẦN (17/12/2026): tập ứng viên báo cáo dạng DANH SÁCH MÃ đã xếp (khách → đơn → code phần) để Báo cáo tổng finish /
+//   DONE chia lượt (`finish/baoCaoTongFinish.theoLo`). `idsUngVien` = đúng tập `UNG[cheDo]` của `docFinish`.
+const SQL_SAP_IDS = `SELECT pin.id FROM phan_in pin ${JOIN_PIN} WHERE pin.id = ANY($1::uuid[]) AND pin.dang_hoat_dong
+  ORDER BY kh.ten_khach_hang, dh.ma_don_hang, pin.ma_phan, pin.id`.replace(/\s+/g, ' ');
+async function idsSapXep(ids) {
+  const ds = [...new Set((ids || []).filter(Boolean).map(String))];
+  if (!ds.length) return [];
+  const { rows } = await query(SQL_SAP_IDS, [ds]);
+  return rows.map((r) => String(r.id));
+}
+async function idsUngVien(cheDo, tuNgay, denNgay) {
+  if (cheDo !== 'BAO_CAO') throw new Error('idsUngVien chỉ hỗ trợ BAO_CAO');
+  const { rows } = await query(`SELECT DISTINCT u.phan_in_id FROM (${UNG.BAO_CAO}) u(phan_in_id)`.replace(/\s+/g, ' '), [tuNgay, denNgay]);
+  return idsSapXep(rows.map((r) => r.phan_in_id));
+}
+
 // ─── Trang admin "Mở điều kiện finish": theo khoảng ngày chạy hoàn tất (như chế độ CHUA) hoặc TÌM theo code phần / TDTHĐH
 //   (mọi trạng thái — để thấy cả phần in đã Chuyển finish mà hủy). Tìm ≤ 100 phần in.
 async function danhSachMoDieuKien({ tuNgay, denNgay, q }) {
@@ -318,4 +334,4 @@ async function datMoDieuKien(phanInId, mo, lyDo, actorId) {
   return kq;
 }
 
-module.exports = { lenhXongSql, docFinish, danhSachFinishPhanIn, danhSachMoDieuKien, chuyenFinish, huyChuyenFinish, datMoDieuKien };
+module.exports = { lenhXongSql, docFinish, idsUngVien, idsSapXep, danhSachFinishPhanIn, danhSachMoDieuKien, chuyenFinish, huyChuyenFinish, datMoDieuKien };

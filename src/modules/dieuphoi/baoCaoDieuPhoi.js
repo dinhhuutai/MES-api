@@ -2,21 +2,22 @@
 
 // ─── BÁO CÁO ĐIỀU PHỐI NHÀ MÁY (OPEN – READY – RELEASE) — 16/12/2026, module Kế hoạch (`/ke-hoach/bao-cao-dieu-phoi`) ──
 // Khuôn tờ "PKH-OPEN_READY_RELEASE_REPORT — BÁO CÁO ĐIỀU PHỐI" của Phòng Kế hoạch. Luật chi tiết: docs/luat/06-4-ke-hoach.md.
-//   · PHẠM VI = phần in CHƯA DONE (luật `doneDelivery.danhGiaDone`) có đợt vải sống đã lên READY; "đơn còn mở" = đơn của các
-//     phần in đó. Tổng sản lượng = Σ SL vải các đợt sống của phần in trong phạm vi.
-//   · Đợt vải chia 3 (theo `dotStageCase`, đợt chưa có lệnh hoặc lệnh còn RELEASE_1 chưa phiếu mới phải tính stage):
-//       OPEN    = stage READY_KT / READY_QA (chưa QC — gồm đợt bị Test Run trả về Kỹ thuật);
-//       READY   = QC xong, chưa có lệnh sống;
-//       RELEASE = còn lại (có lệnh sống).
+//   · Báo cáo có 2 loại số:
+//     (1) TỒN TẠI NHÀ MÁY (Snapshot + 2.1 OPEN + 2.2 READY): vải đã về (đợt sống đã lên READY) còn nằm trong nhà máy, của
+//         phần in CHƯA DONE (`doneDelivery.danhGiaDone`). Đợt chia 3 (theo `dotStageCase`, đợt chưa có lệnh hoặc lệnh còn
+//         RELEASE_1 chưa phiếu mới phải tính stage): OPEN = READY_KT / READY_QA · READY = QC xong, chưa có lệnh sống ·
+//         ĐÃ RELEASE = có lệnh sống, tồn TỚI KHI GIAO: theo phần in = max(0, Σ SL vải các đợt đã release − SL đã giao
+//         (`docGiao.sl_giao`)). Số tồn là số HIỆN TẠI — ngày đã qua xem số đã chốt.
+//     (2) PHÁT SINH TRONG NGÀY báo cáo (giờ VN): 2.3 RELEASE 1 = đợt được gắn vào lệnh (`lenh_sx_dot_vai.created_date`, lệnh
+//         ≠ HUY) theo loại chuyền KẾ HOẠCH (Máy · In tay = Bàn · Robot · Ép = Ép + Logo · Gia công), SL = SL của đợt trong
+//         lệnh; đợt ở 2 nhóm đếm cả 2 (TOTAL cộng thẳng, "không trùng" đếm 1 lần) · 2.4 TEST RUN = lệnh có lần test ĐẠT trong
+//         ngày · TEST RUN FAILED = lệnh có lần test CO_LOI / KHONG_DAT_CHO_IN trong ngày · 2.5 RELEASE 2 = lệnh chuyển Release 2
+//         trong ngày (`audit_log` lenh_san_xuat · RELEASE_2) · 2.6 CẤM RELEASE = lần test CO_LOI trong ngày · 2.7 VI PHẠM HỆ =
+//         lần test "In không đạt" mà owner cho IN trong ngày (`test_run.created_date`, owner `OWNER_CHO_IN_SQL`).
 //   · Nhóm OPEN: lý do Kế hoạch gắn cho đợt (Chờ in mẫu / duyệt mẫu / thông tin / khác — `audit_log` `dieu_phoi_ly_do_open`,
 //     dòng MỚI NHẤT thắng, lý do '' = bỏ) THẮNG nhóm tự tính; không gắn ⇒ READY_KT = "Chờ <mục KT còn thiếu>" (mục cần theo
 //     `tech.ktCan` của đợt, đã xác nhận theo `tech.dotMucDatSql`), READY_QA = "Chờ QC". Số ngày tồn = ngày báo cáo − ngày đơn
 //     (`don_hang.ngay_dat_hang`, ERP chưa gửi ⇒ ngày đơn lên MES).
-//   · RELEASE 1 = mọi đợt RELEASE theo loại chuyền KẾ HOẠCH của lệnh (Máy · In tay = Bàn · Robot · Ép = Ép + Logo · Gia công);
-//     đợt có 2 lệnh khác nhóm đếm ở cả 2 (dòng TOTAL cộng thẳng, dòng "không trùng" đếm 1 lần).
-//   · Test Run theo lần test MỚI NHẤT (≠ HUY) của lệnh: ĐẠT = TEST_QA DAT và lần cuối không phải "In không đạt";
-//     CẤM RELEASE = lần cuối CO_LOI và chưa TEST_QA DAT; VI PHẠM HỆ = lần cuối KHONG_DAT_CHO_IN (owner cho IN) mà lệnh chưa
-//     chạy hoàn tất (RELEASE_2 / SAN_XUAT). TEST RUN FAILED = cấm ∪ vi phạm. RELEASE 2 = lệnh RELEASE_2 / SAN_XUAT / HOAN_TAT.
 //   · FINISH / DONE "mục tiêu hôm nay" = tập CỘNG DỒN của ngày báo cáo (`finish.tapFinish` / `delivery.tapDone` — cùng luật
 //     Báo cáo tổng finish / DONE), xét trên MỌI phần in có đợt sống (không chỉ phạm vi). SL = Σ SLĐH.
 //   · Ô nhập tay (người lập, nhận xét, điều phối finish/done, nghẽn, quyết định, top 3…) lưu theo NGÀY ở `audit_log`
@@ -123,7 +124,7 @@ async function docTrangThaiPhanIn() {
       kq.push({
         id: String(f.phan_in_id), don: f.ma_don_hang || '', ma: `${f.ma_don_hang || ''}|${f.ma_hang || ''}`,
         sldh: so(f.so_luong_don_hang), han_giao_hang: f.han_giao_hang || null,
-        finish: !!f.finish, ngay_finish: f.ngay_finish || null, done: !!d.done, ngay_done: d.ngay_done || null, kq_done: d,
+        finish: !!f.finish, ngay_finish: f.ngay_finish || null, sl_giao: so((giao.get(String(f.phan_in_id)) || {}).sl_giao), done: !!d.done, ngay_done: d.ngay_done || null, kq_done: d,
       });
     });
   }
@@ -156,15 +157,31 @@ const SQL_LY_DO = mot(`SELECT DISTINCT ON (a.id_ban_ghi) a.id_ban_ghi, a.gia_tri
   FROM audit_log a LEFT JOIN nguoi_dung nd ON nd.id = a.nguoi_thuc_hien_id
   WHERE a.ten_bang = '${AUDIT_LY_DO}' AND a.id_ban_ghi = ANY($1::text[])
   ORDER BY a.id_ban_ghi, a.thoi_gian DESC, a.created_date DESC`);
-// Lần test MỚI NHẤT (≠ HUY) + TEST_QA đã DAT của từng lệnh.
-const SQL_TEST = mot(`SELECT u.id AS lenh_id,
-    EXISTS (SELECT 1 FROM ket_qua_checkpoint k JOIN checkpoint c ON c.id = k.checkpoint_id
-      WHERE k.lenh_san_xuat_id = u.id AND c.ma_checkpoint = 'TEST_QA' AND k.trang_thai = 'DAT') AS qa_dat,
-    tr.id AS tr_id, tr.ket_qua, tr.ghi_chu
-  FROM unnest($1::uuid[]) u(id)
-  LEFT JOIN LATERAL (SELECT t.id, t.ket_qua, t.ghi_chu FROM test_run t WHERE t.lenh_san_xuat_id = u.id
-    AND t.ket_qua IS DISTINCT FROM 'HUY' ORDER BY t.lan_test DESC, t.created_date DESC LIMIT 1) tr ON true`);
-const sqlOwner = () => mot(`SELECT tr.id, ${OWNER_CHO_IN_SQL('tr')} FROM test_run tr WHERE tr.id = ANY($1::uuid[])`);
+// ── Phát sinh trong NGÀY (giờ VN) — $1 = 'YYYY-MM-DD' ──
+const TRONG_NGAY = (cot) => `${cot} >= ($1::date::timestamp ${VN}) AND ${cot} < (($1::date + 1)::timestamp ${VN})`;
+const COT_DOT = `dv.id AS dot_id, dv.phan_in_id, p.ma_phan, p.mau_vai, p.kich_vai, p.kich_phim, mh.id AS ma_hang_id,
+    COALESCE(NULLIF(mh.ten_ma_hang, ''), mh.ma_hang) AS ma_hang, dh.id AS don_hang_id, dh.ma_don_hang`;
+const TU_DOT = `JOIN dot_vai_ve dv ON dv.id = l.dot_vai_ve_id JOIN phan_in p ON p.id = dv.phan_in_id
+    JOIN ma_hang mh ON mh.id = p.ma_hang_id JOIN don_hang dh ON dh.id = mh.don_hang_id`;
+// Đợt được gắn vào lệnh trong ngày (Release 1 · xác nhận KH tạm · gia công …).
+const SQL_R1_NGAY = mot(`SELECT ${COT_DOT}, l.lenh_san_xuat_id AS lenh_id, COALESCE(l.so_luong, dv.so_luong_vai_ve, 0)::int AS sl,
+    ls.trang_thai, lc.ma_loai
+  FROM lenh_sx_dot_vai l JOIN lenh_san_xuat ls ON ls.id = l.lenh_san_xuat_id AND ls.trang_thai <> 'HUY' ${TU_DOT}
+  LEFT JOIN chuyen_san_xuat cs ON cs.id = ls.chuyen_id LEFT JOIN loai_chuyen lc ON lc.id = cs.loai_chuyen_id
+  WHERE ${TRONG_NGAY('l.created_date')}`);
+// Lần test trong ngày (≠ HUY) + owner cho IN của lần "In không đạt".
+const SQL_TEST_NGAY = mot(`SELECT tr.id AS tr_id, tr.lenh_san_xuat_id AS lenh_id, tr.ket_qua, tr.ghi_chu, ls.ma_lenh_san_xuat,
+    ${OWNER_CHO_IN_SQL('tr')}
+  FROM test_run tr JOIN lenh_san_xuat ls ON ls.id = tr.lenh_san_xuat_id
+  WHERE tr.ket_qua IS DISTINCT FROM 'HUY' AND ${TRONG_NGAY('tr.created_date')}`);
+const SQL_R2_NGAY = mot(`SELECT DISTINCT a.id_ban_ghi AS lenh_id FROM audit_log a
+  WHERE a.ten_bang = 'lenh_san_xuat' AND a.hanh_dong = 'RELEASE_2' AND ${TRONG_NGAY('a.thoi_gian')}`);
+// Đợt của các lệnh (SL = SL của đợt trong lệnh) + lệnh từng "In không đạt cho in".
+const SQL_DOT_CUA_LENH = mot(`SELECT ${COT_DOT}, l.lenh_san_xuat_id AS lenh_id, COALESCE(l.so_luong, dv.so_luong_vai_ve, 0)::int AS sl,
+    ls.trang_thai, ls.ma_lenh_san_xuat,
+    EXISTS (SELECT 1 FROM test_run t WHERE t.lenh_san_xuat_id = ls.id AND t.ket_qua = '${KET_QUA_IN_KHONG_DAT}') AS kd_cho_in
+  FROM lenh_sx_dot_vai l JOIN lenh_san_xuat ls ON ls.id = l.lenh_san_xuat_id ${TU_DOT}
+  WHERE l.lenh_san_xuat_id = ANY($1::uuid[])`);
 
 // Chạy 1 câu `= ANY($1)` theo từng lượt 4.000 mã (mảng tham số quá lớn làm câu chậm / dễ rớt).
 async function docMap(sql, ids) {
@@ -268,51 +285,63 @@ async function tinhSoLieu(ngay) {
     return { khoa: n.ma, ten: n.ten, ten_kr: n.ten_kr, nguyen_nhan: n.nguyen_nhan, bp: n.bp, ...dem(n.dots), theo_ngay: dong };
   });
 
-  // ── RELEASE: theo nhóm chuyền + Test Run ──
-  const dotTheoId = new Map(release.map((d) => [d.id, d]));
-  const theoChuyen = new Map(NHOM_CHUYEN.map((n) => [n.ma, new Map()]));
-  const dotCuaLenh = new Map();
-  const lenhInfo = new Map();
+  // ── ĐÃ RELEASE còn tồn (tới khi giao) — theo phần in ──
+  const giaoCua = new Map(pins.map((p) => [p.id, p.sl_giao]));
+  const releaseTheoPin = new Map();
   release.forEach((d) => {
-    (lenhCuaDot.get(d.id) || []).forEach((l) => {
-      theoChuyen.get(nhomChuyen(l.ma_loai, l.trang_thai)).set(d.id, d);
-      if (!dotCuaLenh.has(l.lenh_id)) dotCuaLenh.set(l.lenh_id, []);
-      dotCuaLenh.get(l.lenh_id).push(d);
-      lenhInfo.set(l.lenh_id, l);
-    });
+    const k = String(d.phan_in_id);
+    if (!releaseTheoPin.has(k)) releaseTheoPin.set(k, { ...d, id: `pin:${k}`, sl: 0 });
+    releaseTheoPin.get(k).sl += so(d.sl);
   });
-  const lenhIds = [...lenhInfo.keys()];
-  const testRows = await docMap(SQL_TEST, lenhIds);
-  const ownerRows = await docMap(sqlOwner(), testRows.filter((t) => t.ket_qua === KET_QUA_IN_KHONG_DAT).map((t) => t.tr_id));
-  const owner = new Map(ownerRows.map((r) => [r.id, r.owner_cho_in]));
-  const camLenh = []; const viPhamLenh = []; const testDat = [];
-  testRows.forEach((t) => {
-    const l = lenhInfo.get(t.lenh_id);
-    if (!l || l.trang_thai === 'GIA_CONG') return;
-    if (t.ket_qua === KET_QUA_IN_KHONG_DAT) {
-      if (['RELEASE_2', 'SAN_XUAT'].includes(l.trang_thai)) viPhamLenh.push({ l, t });
-    } else if (t.ket_qua === 'CO_LOI' && !t.qa_dat) camLenh.push({ l, t });
-    else if (t.qa_dat) testDat.push(t.lenh_id);
+  const releaseTon = [...releaseTheoPin.values()]
+    .map((r) => ({ ...r, sl: Math.max(0, r.sl - so(giaoCua.get(String(r.phan_in_id)))) }))
+    .filter((r) => r.sl > 0);
+
+  // ── PHÁT SINH TRONG NGÀY ──
+  const [r1Rows, testRows, r2Rows] = await Promise.all([
+    query(SQL_R1_NGAY, [ngay]), query(SQL_TEST_NGAY, [ngay]), query(SQL_R2_NGAY, [ngay]),
+  ]).then((kq) => kq.map((r) => r.rows));
+  const lenhR2 = r2Rows.map((r) => r.lenh_id);
+  const lenhTest = [...new Set(testRows.map((t) => t.lenh_id))];
+  const dotLenh = await docMap(SQL_DOT_CUA_LENH, [...new Set([...lenhR2, ...lenhTest])]);
+  const dotCuaLenh = new Map();
+  dotLenh.forEach((r) => {
+    if (!dotCuaLenh.has(r.lenh_id)) dotCuaLenh.set(r.lenh_id, []);
+    dotCuaLenh.get(r.lenh_id).push({ ...r, id: `${r.lenh_id}|${r.dot_id}`, sl: so(r.sl) });
   });
-  const dotCua = (ids) => ids.flatMap((id) => dotCuaLenh.get(id) || []);
-  const camSet = new Set(camLenh.map((x) => x.l.lenh_id));
-  const viPhamSet = new Set(viPhamLenh.map((x) => x.l.lenh_id));
+  const dotCua = (ids) => [...new Set(ids)].flatMap((id) => dotCuaLenh.get(id) || []);
+
+  const camTest = testRows.filter((t) => t.ket_qua === 'CO_LOI');
+  const viPhamTest = testRows.filter((t) => t.ket_qua === KET_QUA_IN_KHONG_DAT);
+  const lenhLoi = new Set([...camTest, ...viPhamTest].map((t) => t.lenh_id));
+  const lenhDat = testRows.filter((t) => t.ket_qua === 'DAT').map((t) => t.lenh_id);
+
+  const r1 = r1Rows.map((r) => ({ ...r, id: `${r.lenh_id}|${r.dot_id}`, sl: so(r.sl) }));
   const nhomRelease = NHOM_CHUYEN.map((n) => {
-    const ds = [...theoChuyen.get(n.ma).values()];
-    const loi = ds.some((d) => (lenhCuaDot.get(d.id) || []).some((l) => camSet.has(l.lenh_id) || viPhamSet.has(l.lenh_id)));
-    return { khoa: n.ma, ten: n.ten, ten_kr: n.ten_kr, ...dem(ds), loi };
+    const ds = r1.filter((r) => nhomChuyen(r.ma_loai, r.trang_thai) === n.ma);
+    return { khoa: n.ma, ten: n.ten, ten_kr: n.ten_kr, ...dem(ds), loi: ds.some((r) => lenhLoi.has(r.lenh_id)) };
   }).filter((n) => n.phan > 0 || ['MAY', 'BAN', 'ROBOT', 'EP'].includes(n.khoa));
   const tongRelease = nhomRelease.reduce((a, n) => ({ don: a.don + n.don, ma: a.ma + n.ma, phan: a.phan + n.phan, sl: a.sl + n.sl }),
     { don: 0, ma: 0, phan: 0, sl: 0 });
-  const lenhR2 = lenhIds.filter((id) => ['RELEASE_2', 'SAN_XUAT', 'HOAN_TAT'].includes(lenhInfo.get(id).trang_thai));
+  // "Không trùng": mỗi đợt 1 lần — cộng các lệnh CÙNG nhóm (1 đợt release theo số lượng ra nhiều lệnh), lấy nhóm lớn nhất
+  // (cùng vải ở 2 nhóm, vd In + Ép, chỉ đếm 1 lần).
+  const theoDotNhom = new Map();
+  r1.forEach((r) => {
+    const k = `${r.dot_id}|${nhomChuyen(r.ma_loai, r.trang_thai)}`;
+    const c = theoDotNhom.get(k);
+    theoDotNhom.set(k, c ? { ...c, sl: c.sl + r.sl } : { ...r, id: r.dot_id });
+  });
+  const khongTrung = new Map();
+  theoDotNhom.forEach((r) => { const c = khongTrung.get(r.dot_id); if (!c || r.sl > c.sl) khongTrung.set(r.dot_id, r); });
 
-  const dongLoi = (ds, ganThem) => ds.flatMap(({ l, t }) => dongTheoPhanIn(dotCuaLenh.get(l.lenh_id) || [])
-    .map((r) => ({ ...r, ma_lenh: l.ma_lenh_san_xuat, ...ganThem(l, t) })));
-  const camRelease = dongLoi(camLenh, (l, t) => ({ nguyen_nhan: `Test run lỗi${t.ghi_chu ? ` — ${t.ghi_chu}` : ''}` }));
-  const viPham = dongLoi(viPhamLenh, (l, t) => ({
-    owner: owner.get(t.tr_id) || '', nguyen_nhan: `Test run failed${t.ghi_chu ? ` — ${t.ghi_chu}` : ''}`, muc_do: 'Vi phạm nghiêm trọng',
+  const dongLoi = (ts, ganThem) => ts.flatMap((t) => dongTheoPhanIn(dotCuaLenh.get(t.lenh_id) || [])
+    .map((r) => ({ ...r, ma_lenh: t.ma_lenh_san_xuat, ...ganThem(t) })));
+  const camRelease = dongLoi(camTest, (t) => ({ nguyen_nhan: `Test run lỗi${t.ghi_chu ? ` — ${t.ghi_chu}` : ''}` }));
+  const viPham = dongLoi(viPhamTest, (t) => ({
+    owner: t.owner_cho_in || '', nguyen_nhan: `Test run failed${t.ghi_chu ? ` — ${t.ghi_chu}` : ''}`, muc_do: 'Vi phạm nghiêm trọng',
   }));
   const soDon = (rows) => new Set(rows.map((r) => r.don_hang_id)).size;
+  const r2Dot = dotCua(lenhR2).filter((r) => r.trang_thai !== 'HUY');
 
   // ── FINISH / DONE của ngày báo cáo (mọi phần in có đợt sống) ──
   const mtFinish = pins.filter((p) => tapFinish(p, ngay, ngay).cong_don);
@@ -321,7 +350,7 @@ async function tinhSoLieu(ngay) {
   const daDone = mtDone.filter((p) => p.done);
   const tru = (a, b) => ({ po: a.po - b.po, ma: a.ma - b.ma, phan: a.phan - b.phan, sl: a.sl - b.sl });
 
-  const tong = dem(dots);
+  const tong = dem([...open, ...ready, ...releaseTon]);
   const pt = (x, y) => (y ? Math.round((x / y) * 10000) / 100 : 0);
   const khoi = (ds) => { const c = dem(ds); return { ...c, pt_sl: pt(c.sl, tong.sl), pt_don: pt(c.don, tong.don) }; };
   const mtF = demPin(mtFinish); const kqF = demPin(kqFinish);
@@ -333,11 +362,11 @@ async function tinhSoLieu(ngay) {
     tong,
     open: { ...khoi(open), nhom: nhomOpenDs },
     ready: khoi(ready),
-    release: khoi(release),
-    release1: { nhom: nhomRelease, tong: tongRelease, khong_trung: khoi(release) },
-    test_run: { ...dem(dotCua(testDat)) },
-    test_fail: { ...dem(dotCua([...camSet, ...viPhamSet])) },
-    release2: { ...dem(dotCua(lenhR2)), loi: lenhR2.some((id) => viPhamSet.has(id)) },
+    release: khoi(releaseTon),
+    release1: { nhom: nhomRelease, tong: tongRelease, khong_trung: khoi([...khongTrung.values()]) },
+    test_run: { ...dem(dotCua(lenhDat)) },
+    test_fail: { ...dem(dotCua([...lenhLoi])) },
+    release2: { ...dem(r2Dot), loi: r2Dot.some((r) => r.kd_cho_in) },
     cam_release: camRelease, cam_don: soDon(camRelease),
     vi_pham: viPham, vi_pham_don: soDon(viPham),
     finish: { muc_tieu: mtF, ket_qua: kqF, chua_dat: tru(mtF, kqF) },
