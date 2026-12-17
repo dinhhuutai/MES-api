@@ -19,7 +19,7 @@ const { nhoDoc } = require('../../utils/cacheDoc');
 // `coOqcPllSql` (02/12/2026): tem OQC trả về Phân loại lỗi chưa phân loại lại ⇒ cũng là "chưa phân loại".
 const { vaoSuaDuocSql, coOqcPllSql } = require('../../utils/choSua');
 const { sqlKhopMa } = require('../../utils/maPhanIn');
-const { AUDIT_FINISH, danhGiaFinish, ghiChuThieu } = require('../../utils/dieuKienFinish');
+const { AUDIT_FINISH, danhGiaFinish, ghiChuThieu, finishTuDongSql } = require('../../utils/dieuKienFinish');
 const { soNgay } = require('../../utils/danhSachFinish');
 const { conKcsSql, CON_OQC, notCancelledQc } = require('./quality.repository');
 const { docMucTieu, PIN_CUA_TEM, LENH_DOT, PIN_INFO, JOIN_PIN, SLNV, coPhanLoaiLoi } = require('./danhSachFinish');
@@ -31,7 +31,8 @@ const NGAY = (x) => `to_char((${x} ${VN})::date, 'YYYY-MM-DD')`;
 
 // Dòng audit MỚI NHẤT của 1 cặp hành động cho mỗi phần in ứng viên (`ung`).
 const moiNhat = (hanhDong) => `SELECT DISTINCT ON (a.id_ban_ghi) a.id_ban_ghi, a.hanh_dong, a.thoi_gian,
-    a.gia_tri_moi->>'ly_do' AS ly_do, nd.ho_ten
+    a.gia_tri_moi->>'ly_do' AS ly_do, a.gia_tri_moi->>'loai_ngoai_le' AS loai_ngoai_le, a.gia_tri_moi->>'sl_dat' AS sl_dat_luc,
+    a.gia_tri_moi->>'sldh' AS sldh_luc, nd.ho_ten
   FROM audit_log a LEFT JOIN nguoi_dung nd ON nd.id = a.nguoi_thuc_hien_id
   WHERE a.ten_bang = '${AUDIT_FINISH}' AND a.hanh_dong IN (${hanhDong.map((h) => `'${h}'`).join(',')})
     AND a.id_ban_ghi IN (SELECT phan_in_id::text FROM ung)
@@ -57,6 +58,12 @@ const UNG = {
       JOIN lenh_sx_dot_vai l ON l.lenh_san_xuat_id = ps.lenh_san_xuat_id JOIN dot_vai_ve dv ON dv.id = l.dot_vai_ve_id
      WHERE (ps.trang_thai = 'HOAN_TAT' AND ps.tg_kt >= ${T0} AND ps.tg_kt < ${T1})
         OR (ps.trang_thai <> 'HUY' AND ps.tg_bd >= ${T0} AND ps.tg_bd < ${T1})
+    ${MO_DANG_MO}`,
+  // CHUA_TAT_CA (17/12/2026, Danh sách chưa finish bấm "Xóa" ngày): MỌI phần in đã xác nhận chạy (lệnh sống, phiếu ≠ HUY) — mọi ngày.
+  CHUA_TAT_CA: `SELECT dv.phan_in_id FROM phieu_san_xuat ps
+      JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id AND ls.trang_thai <> 'HUY'
+      JOIN lenh_sx_dot_vai l ON l.lenh_san_xuat_id = ps.lenh_san_xuat_id JOIN dot_vai_ve dv ON dv.id = l.dot_vai_ve_id
+     WHERE ps.trang_thai <> 'HUY'
     ${MO_DANG_MO}`,
   // Trang admin Mở điều kiện finish: GIỮ tập cũ (chỉ phiếu chạy hoàn tất trong khoảng — chỉ phần in đã chạy hoàn tất mới mở được).
   CHUA_HT: `SELECT dv.phan_in_id FROM phieu_san_xuat ps JOIN lenh_sx_dot_vai l ON l.lenh_san_xuat_id = ps.lenh_san_xuat_id
@@ -92,11 +99,12 @@ async function sqlFinish(ung) {
         JOIN lenh_sx_dot_vai l ON l.dot_vai_ve_id = dv.id JOIN lenh_san_xuat ls ON ls.id = l.lenh_san_xuat_id AND ls.trang_thai <> 'HUY'),
     lx AS (
       SELECT lenh.phan_in_id, count(*)::int AS so_lenh, count(*) FILTER (WHERE NOT ph.xong)::int AS so_lenh_chua_xong,
-             max(ph.tg_kt) AS tg_hoan_tat, max(ph.tg_bd) AS tg_chay
+             max(ph.tg_kt) AS tg_hoan_tat, max(ph.tg_bd) AS tg_chay, min(ph.tg_bd_dau) AS tg_chay_dau
         FROM lenh CROSS JOIN LATERAL (
           SELECT ${lenhXongSql('lenh', 'p')} AS xong,
                  max(p.tg_kt) FILTER (WHERE p.trang_thai = 'HOAN_TAT') AS tg_kt,
-                 max(p.tg_bd) FILTER (WHERE p.trang_thai <> 'HUY') AS tg_bd
+                 max(p.tg_bd) FILTER (WHERE p.trang_thai <> 'HUY') AS tg_bd,
+                 min(p.tg_bd) FILTER (WHERE p.trang_thai <> 'HUY') AS tg_bd_dau
             FROM phieu_san_xuat p WHERE p.lenh_san_xuat_id = lenh.id) ph
        GROUP BY lenh.phan_in_id),
     ta AS MATERIALIZED (
@@ -142,7 +150,7 @@ async function sqlFinish(ung) {
     md AS (${moiNhat(['MO_DIEU_KIEN', 'DONG_DIEU_KIEN'])})
     SELECT ung.phan_in_id, ${PIN_INFO}, pin.luong_sx, ${SLNV('pin.id')} AS slnv,
       COALESCE(lx.so_lenh, 0) AS so_lenh, COALESCE(lx.so_lenh_chua_xong, 0) AS so_lenh_chua_xong,
-      lx.tg_hoan_tat, ${NGAY('lx.tg_hoan_tat')} AS ngay_hoan_tat, ${NGAY('lx.tg_chay')} AS ngay_chay,
+      lx.tg_hoan_tat, lx.tg_chay_dau, ${NGAY('lx.tg_hoan_tat')} AS ngay_hoan_tat, ${NGAY('lx.tg_chay')} AS ngay_chay,
       COALESCE(ag.so_tem, 0) AS so_tem, COALESCE(ag.slin, 0) AS slin,
       COALESCE(vh.vai_thieu, 0) AS vai_thieu, COALESCE(vh.vai_hu, 0) AS vai_hu, COALESCE(ag.con_kcs, 0) AS con_kcs,
       COALESCE(ag.chua_phan_loai, 0) AS chua_phan_loai, COALESCE(ag.con_sua, 0) AS con_sua, COALESCE(ag.con_oqc, 0) AS con_oqc,
@@ -153,7 +161,7 @@ async function sqlFinish(ung) {
         AND hv.trang_thai NOT IN ('DA_GOP', 'DA_HUY')), 'YYYY-MM-DD') AS han_giao_hang,
       ${NGAY('kq.tg')} AS ngay_cap_nhat_ket_qua,
       CASE WHEN tc.hanh_dong = 'CHUYEN_FINISH' THEN jsonb_build_object('tg', tc.thoi_gian, 'ngay', ${NGAY('tc.thoi_gian')},
-        'ly_do', tc.ly_do, 'nguoi', tc.ho_ten) END AS chuyen_finish,
+        'ly_do', tc.ly_do, 'nguoi', tc.ho_ten, 'loai_ngoai_le', tc.loai_ngoai_le, 'sl_dat', tc.sl_dat_luc, 'sldh', tc.sldh_luc) END AS chuyen_finish,
       CASE WHEN md.hanh_dong = 'MO_DIEU_KIEN' THEN jsonb_build_object('tg', md.thoi_gian, 'ly_do', md.ly_do,
         'nguoi', md.ho_ten) END AS mo_dieu_kien
     FROM ung JOIN phan_in pin ON pin.id = ung.phan_in_id ${JOIN_PIN}
@@ -168,8 +176,9 @@ async function sqlFinish(ung) {
 async function docFinish({ cheDo, tuNgay, denNgay, gomHeThong = false, ids = [] }, db = { query }) {
   const ma = UNG[cheDo] ? cheDo : 'FINISH';
   if (ma === 'IDS' && !ids.length) return [];
-  // FINISH: $1 $2 $3 · CHUA / CHUA_HT: $1 $2 · IDS: $1.
-  const thamSo = ma === 'IDS' ? [ids] : ma === 'FINISH' ? [tuNgay, denNgay, !!gomHeThong] : [tuNgay, denNgay];
+  // FINISH: $1 $2 $3 · CHUA / CHUA_HT: $1 $2 · IDS: $1 · CHUA_TAT_CA: không tham số.
+  const thamSo = ma === 'IDS' ? [ids] : ma === 'FINISH' ? [tuNgay, denNgay, !!gomHeThong]
+    : ma === 'CHUA_TAT_CA' ? [] : [tuNgay, denNgay];
   const sql = await sqlFinish(UNG[ma]);
   const { rows } = await db.query(sql.replace(/\s+/g, ' '), thamSo);
   // `mo_dieu_kien` SQL = {tg, ly_do, nguoi} | null ⇒ giữ ở `mo_dieu_kien_info`; `danhGiaFinish` đặt lại thành true/false.
@@ -180,7 +189,7 @@ async function docFinish({ cheDo, tuNgay, denNgay, gomHeThong = false, ids = [] 
 //   tất gần nhất (chế độ CHUA) · Sgiao = SL đạt đã tích giao · SL còn lại = chờ sửa.
 //   Chưa finish (CHUA): đã chạy hoàn tất ⇒ ngày hoàn tất gần nhất · còn lệnh đang chạy ⇒ ngày xác nhận chạy gần nhất.
 function dongHienThi(r, cheDo) {
-  const ngay = cheDo === 'CHUA' ? ((r.dk && r.dk.CHAY) || !r.ngay_chay ? r.ngay_hoan_tat : r.ngay_chay)
+  const ngay = cheDo === 'CHUA' || cheDo === 'CHUA_TAT_CA' ? ((r.dk && r.dk.CHAY) || !r.ngay_chay ? r.ngay_hoan_tat : r.ngay_chay)
     : cheDo === 'CHUA_HT' ? r.ngay_hoan_tat : r.ngay_finish;
   const tay = r.chuyen_finish;
   return {
@@ -204,20 +213,37 @@ const sapXep = (a, b) => {
 };
 
 // Danh sách cho modal (chế độ FINISH | CHUA) + khối MỤC TIÊU của ngày tiêu đề (giữ như bản cũ).
-function danhSachFinishPhanIn(tuNgay, denNgay, gomHeThong = false, cheDo = 'FINISH') {
-  const cd = cheDo === 'CHUA' ? 'CHUA' : 'FINISH';
-  return nhoDoc('danh-sach-finish-7dk', { tuNgay, denNgay, he: gomHeThong ? 1 : 0, cd }, async () => {
+//   `tatCa` (chỉ CHUA): bỏ khoảng ngày — mọi phần in đã xác nhận chạy mà chưa finish; mục tiêu theo `denNgay` (hôm nay).
+function danhSachFinishPhanIn(tuNgay, denNgay, gomHeThong = false, cheDo = 'FINISH', tatCa = false) {
+  const cd = cheDo === 'CHUA' ? (tatCa ? 'CHUA_TAT_CA' : 'CHUA') : 'FINISH';
+  return nhoDoc('danh-sach-finish-7dk', { tuNgay: cd === 'CHUA_TAT_CA' ? '' : tuNgay, denNgay, he: gomHeThong ? 1 : 0, cd }, async () => {
     const [rows, mucTieu] = await Promise.all([docFinish({ cheDo: cd, tuNgay, denNgay, gomHeThong }), docMucTieu(denNgay)]);
-    const giu = cd === 'CHUA'
+    const giu = cd !== 'FINISH'
       ? rows.filter((r) => !r.finish)
       : rows.filter((r) => r.finish && r.ngay_finish && r.ngay_finish >= tuNgay && r.ngay_finish <= denNgay);
     return {
-      meta: { tu_ngay: tuNgay, den_ngay: denNgay, ngay_tieu_de: denNgay, gom_he_thong: !!gomHeThong, che_do: cd },
+      meta: { tu_ngay: cd === 'CHUA_TAT_CA' ? null : tuNgay, den_ngay: denNgay, ngay_tieu_de: denNgay, gom_he_thong: !!gomHeThong,
+        che_do: cd === 'CHUA_TAT_CA' ? 'CHUA' : cd, tat_ca: cd === 'CHUA_TAT_CA' },
       nguon: 'SX',
       items: giu.map((r) => dongHienThi(r, cd)).sort(sapXep),
       muc_tieu: mucTieu.map((r) => ({ ...r, so_luong_don_hang: Number(r.so_luong_don_hang) || 0, slnv: Number(r.slnv) || 0 })),
     };
   }, 15000);
+}
+
+// ─── NGUỒN SĨ SỐ TRẠM FINISH (17/12/2026 — dải "Theo dõi" của Danh sách chưa / đã finish, `utils/siSoTram.js MAN.FINISH`):
+//   1 dòng / phần in đã xác nhận chạy (tập `CHUA_TAT_CA`): VÀO = phiếu xác nhận chạy ĐẦU TIÊN (lệnh sống, phiếu ≠ HUY) · RA = lúc
+//   finish — Chuyển finish tay ⇒ giờ bấm; tự động (gương SQL `finishTuDongSql`) ⇒ giờ tích tem giao muộn nhất; chưa finish ⇒ NULL.
+//   Finish tính theo HIỆN TẠI (như danh sách) ⇒ phần in từng finish rồi có đợt mới (lệnh mới chưa chạy) coi như chưa finish.
+//   Mốc ra sớm hơn mốc vào (dữ liệu lệch) ⇒ kẹp bằng mốc vào. Cột phụ theo khuôn `siSoTram.gomTheo`.
+async function nguonSiSoFinish() {
+  const f = await sqlFinish(UNG.CHUA_TAT_CA);
+  return `SELECT f.phan_in_id, f.tg_chay_dau AS tg_vao,
+      CASE WHEN f.chuyen_finish IS NOT NULL THEN GREATEST((f.chuyen_finish->>'tg')::timestamptz, f.tg_chay_dau)
+           WHEN ${finishTuDongSql('f')} THEN GREATEST(f.tg_tich, f.tg_chay_dau) END AS tg_ra,
+      NULL::text AS ma_lenh_san_xuat, f.chuyen->0->>'ten_chuyen' AS ten_chuyen, NULL::text AS ma_tem, f.ma_chuyen,
+      f.chuyen->0->>'ma_loai_chuyen' AS ma_loai_chuyen, NULL::date AS ngay_ke_hoach, NULL::timestamptz AS ngay_release
+    FROM (${f}) f`;
 }
 
 // ─── TẢI DẦN (17/12/2026): tập ứng viên báo cáo dạng DANH SÁCH MÃ đã xếp (khách → đơn → code phần) để Báo cáo tổng finish /
@@ -298,7 +324,8 @@ async function chuyenFinish(phanInId, lyDo, actorId) {
       throw new AppError(`Chưa đủ điều kiện chuyển finish: ${ghiChuThieu(r, r) || 'chưa chạy hoàn tất'}`,
         { status: 409, errorCode: 'CHUA_DU_DIEU_KIEN', details: r.thieu });
     }
-    await ghiAudit(client, phanInId, 'CHUYEN_FINISH', { ly_do: ly, mo_dieu_kien: !!r.mo_dieu_kien, ...anhChup(r) }, actorId);
+    await ghiAudit(client, phanInId, 'CHUYEN_FINISH',
+      { ly_do: ly, mo_dieu_kien: !!r.mo_dieu_kien, loai_ngoai_le: r.loai_ngoai_le, ...anhChup(r) }, actorId);
     return { phan_in_id: phanInId, ma_phan: r.ma_phan };
   });
   daDoi();
@@ -336,4 +363,4 @@ async function datMoDieuKien(phanInId, mo, lyDo, actorId) {
   return kq;
 }
 
-module.exports = { lenhXongSql, docFinish, idsUngVien, idsSapXep, danhSachFinishPhanIn, danhSachMoDieuKien, chuyenFinish, huyChuyenFinish, datMoDieuKien };
+module.exports = { lenhXongSql, nguonSiSoFinish, docFinish, idsUngVien, idsSapXep, danhSachFinishPhanIn, danhSachMoDieuKien, chuyenFinish, huyChuyenFinish, datMoDieuKien };

@@ -1,7 +1,7 @@
 'use strict';
 
 const repo = require('./siso.repository');
-const { MAN, LOAI_NGAY, O_SI_SO } = require('../../utils/siSoTram');
+const { MAN, LOAI_NGAY, O_SI_SO, napManLuoi } = require('../../utils/siSoTram');
 const { BANG_THEO_DOI, DO_SL } = require('../../utils/bangTheoDoi');
 const AppError = require('../../utils/AppError');
 const { nhoCham } = require('../../utils/cacheCham');
@@ -65,6 +65,7 @@ function danhMuc() {
 async function siSo(maTrang, q) {
   if (!MAN[maTrang]) throw new AppError('Màn hình không có sĩ số', { status: 404, errorCode: 'MAN_LA' });
   const { tu, den, denHienThi } = chuanHoaKy(q);
+  await napManLuoi(maTrang); // màn nạp lười (FINISH)
   const m = MAN[maTrang];
   // ⚠ Đơn vị đếm do FE gửi (`donVi`); lạ / màn không hỗ trợ ⇒ repo tự lùi về mặc định của màn.
   const dv = repo.chonDonVi(m, q.donVi);
@@ -91,6 +92,7 @@ async function siSo(maTrang, q) {
 async function chiTiet(maTrang, o, q) {
   if (!MAN[maTrang]) throw new AppError('Màn hình không có sĩ số', { status: 404, errorCode: 'MAN_LA' });
   if (!O_SI_SO[o]) throw new AppError('Ô sĩ số không hợp lệ', { status: 422, errorCode: 'O_LA' });
+  await napManLuoi(maTrang);
   const { tu, den } = chuanHoaKy(q);
   // `limit=0` = lấy HẾT (xuất Excel). Trần 500 cho lượt phân trang thường.
   const limit = String(q.limit) === '0' ? 0 : Math.min(500, Math.max(1, Number(q.limit) || 20));
@@ -108,6 +110,7 @@ async function chiTiet(maTrang, o, q) {
 async function tomTatNgayGiao(maTrang, o, q) {
   if (!MAN[maTrang]) throw new AppError('Màn hình không có sĩ số', { status: 404, errorCode: 'MAN_LA' });
   if (!O_SI_SO[o]) throw new AppError('Ô sĩ số không hợp lệ', { status: 422, errorCode: 'O_LA' });
+  await napManLuoi(maTrang);
   const { tu, den } = chuanHoaKy(q);
   const dv = repo.chonDonVi(MAN[maTrang], q.donVi);
   const rows = await repo.tomTatTheoNgayGiao(maTrang, o, {

@@ -73,6 +73,10 @@ function vaiNhanCuaDot(d) {
 }
 const COT_VAI_NHAN = ['sl_nhan', 'sl_nhan_sl', 'sl_nhan_bs', 'nbs_kh', 'nbs_cty'];
 
+// Vải dư của 1 phần in (luật ở đầu file) — dùng chung với Excel Danh sách finish (`finish/finishTheoDot.js`).
+const tinhVaiDu = ({ haiCongDoan, chayXong, daRelease, slIn, hu, thieu, dm }) => (haiCongDoan ? null
+  : (chayXong ? Math.max(0, so(daRelease) - so(slIn) - so(hu) - so(thieu) - so(dm)) : 0));
+
 // Gắn mọi trường trên vào `rows` (đã có `dot_vai_list`). Sửa tại chỗ.
 async function ganTheoDoiPo(rows) {
   if (!rows || !rows.length) return rows;
@@ -97,8 +101,8 @@ async function ganTheoDoiPo(rows) {
     const d = f ? danhGiaDone(f, g) : null;
     r.chay_xong = !!(f && f.dk.CHAY);
     const daRelease = r.dot_vai_list.filter((z) => z.moc_release_1).reduce((a, z) => a + z.sl_nhan, 0);
-    r.vai_du = laHaiCongDoan(chuanLuong(x.luong_sx)) ? null
-      : (r.chay_xong ? Math.max(0, daRelease - so(r.sl_in) - r.vai_hu - r.vai_thieu - r.dm) : 0);
+    r.vai_du = tinhVaiDu({ haiCongDoan: laHaiCongDoan(chuanLuong(x.luong_sx)), chayXong: r.chay_xong, daRelease,
+      slIn: r.sl_in, hu: r.vai_hu, thieu: r.vai_thieu, dm: r.dm });
     r.sl_vao_kho = f ? so(f.sl_dat) : 0;
     r.finish = !!(f && f.finish);
     r.ngay_finish = f ? f.ngay_finish : null;
@@ -115,4 +119,4 @@ async function ganTheoDoiPo(rows) {
   return rows;
 }
 
-module.exports = { ganTheoDoiPo };
+module.exports = { ganTheoDoiPo, vaiNhanCuaDot, tinhVaiDu, COT_VAI_NHAN };

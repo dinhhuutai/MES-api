@@ -152,7 +152,9 @@ const oqcFinishList = asyncHandler(async (req, res) => {
   const nguon = String(req.query.nguon || '').toUpperCase() === 'SX' ? 'SX' : 'OQC';
   if (nguon === 'SX') {
     const cheDo = String(req.query.cheDo || '').toUpperCase() === 'CHUA' ? 'CHUA' : 'FINISH';
-    return ok(res, await finishPhanIn.danhSachFinishPhanIn(tu, den, heThong, cheDo));
+    // `tatCa=1` (chỉ Chưa finish — người dùng "Xóa" ô ngày): mọi phần in đã xác nhận chạy mà chưa finish, mọi ngày.
+    const tatCa = cheDo === 'CHUA' && ['1', 'true'].includes(String(req.query.tatCa || '').trim());
+    return ok(res, await finishPhanIn.danhSachFinishPhanIn(tu, den, heThong, cheDo, tatCa));
   }
   return ok(res, await danhSachFinish(tu, den, heThong, nguon));
 });

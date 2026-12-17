@@ -794,7 +794,31 @@ const MAN = {
   CL_OQC: man('OQC', ['OQC'], DV.OQC, { dv: ['tem', 'pin'], macDinh: 'tem' }),
 
   GH_TEM: man('Giao hàng', ['DELIVERY'], DV.GIAO, { dv: ['tem', 'pin'], macDinh: 'tem' }),
+
+  // ⚠ TRẠM FINISH (17/12/2026 — Danh sách chưa finish · Danh sách đã finish): nguồn mốc cần luật 7 điều kiện, mà câu đọc của nó
+  //   dựng BẤT ĐỒNG BỘ (dò cột / bảng) ⇒ khai NẠP LƯỜI: `nguonLuoi` trả chuỗi `trong`, `napManLuoi` dựng lại `donVis` trước mỗi
+  //   lượt đọc (siso.service). Câu nặng (~4 s, mọi phần in đã xác nhận chạy) — FE tải dải này SAU trang (`siSoTre`).
+  FINISH: {
+    ...man('Finish', ['PROD_RUN', 'PROD_MONITOR', 'OQC', 'FINISH_VIEW'],
+      'SELECT NULL::uuid AS phan_in_id, NULL::timestamptz AS tg_vao, NULL::timestamptz AS tg_ra WHERE false',
+      { dv: ['pin', 'sl_dh'], macDinh: 'pin' }),
+    nguonLuoi: () => require('../modules/quality/finishPhanIn').nguonSiSoFinish(),
+    tuyChon: { dv: ['pin', 'sl_dh'], macDinh: 'pin' },
+  },
 };
+
+// Dựng lại SQL của màn nạp lười (chỉ chuỗi; nguồn đổi — vd vừa có cột mới — thì lần sau dựng theo nguồn mới).
+async function napManLuoi(maTrang) {
+  const m = MAN[maTrang];
+  if (!m || !m.nguonLuoi) return;
+  const trong = await m.nguonLuoi();
+  if (m.trongDaNap === trong) return;
+  m.donVis = man(m.ten, m.quyen, trong, m.tuyChon).donVis;
+  // ⚠ Bỏ bản đếm gọn `demGon` (đo prod 17/12/2026: Finish gọn 13 s · đủ cột 3,3 s, số y hệt — Postgres lập kế hoạch tệ khi
+  //   GROUP BY thẳng trên câu đọc finish) ⇒ 4 ô đi đường đủ cột.
+  Object.values(m.donVis).forEach((d) => { d.sqlDem = null; });
+  m.trongDaNap = trong;
+}
 
 // ─── NGUỒN MỐC MỨC PHẦN IN CHO BÁO CÁO ──────────────────────────────────────
 // Metric `CP_*_VAO_HOM_NAY` / `_ROI_HOM_NAY` / `SLDON_XN_*` và dataset `DS_PHAN_IN_VAO_TRAM` đếm
@@ -842,4 +866,4 @@ const O_SI_SO = {
 // gian ở từng trạm bằng ĐÚNG các nguồn mốc vào/ra này, để 2 tính năng không thể lệch luật.
 // ⚠ `NGUON_LENH`/`NGUON_TEM` nay trả thêm `dv.ma_dot_vai` (trang đó cần hiện đợt vải của từng lệnh/tem);
 //   `gomTheo`/`manTheoDonVi` SELECT cột tường minh nên thêm cột KHÔNG ảnh hưởng sĩ số/báo cáo.
-module.exports = { MAN, LOAI_NGAY, O_SI_SO, VN, CP_PHAN_IN, nguonPhanIn, DV, MOC_VAO_TEM, OPEN_PIN_SQL, OPEN_PIN_BANG };
+module.exports = { MAN, napManLuoi, LOAI_NGAY, O_SI_SO, VN, CP_PHAN_IN, nguonPhanIn, DV, MOC_VAO_TEM, OPEN_PIN_SQL, OPEN_PIN_BANG };

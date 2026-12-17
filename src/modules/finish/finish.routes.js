@@ -45,7 +45,23 @@ router.post('/theo-dot', rbac('FINISH_VIEW', 'PROD_RUN', 'PROD_MONITOR', 'OQC'),
   if (ids.length > 6000 || ids.some((x) => !UUID_RE.test(x))) {
     throw new AppError('Danh sách phần in không hợp lệ', { status: 400, errorCode: 'INVALID_IDS' });
   }
-  return ok(res, await require('./finishTheoDot').finishTheoDotNhieu(ids));
+  const ds = await require('./finishTheoDot').finishTheoDotNhieu(ids);
+  // `gon` (Excel Danh sách finish theo phần): bỏ mảng dòng đợt — chỉ cần tổng + số theo phần.
+  return ok(res, req.body?.gon ? ds.map(({ dot, ...r }) => r) : ds);
+}));
+// EXCEL DANH SÁCH FINISH THEO PHẦN (17/12/2026): số theo phần in của CẢ danh sách Đã / Chưa finish (cùng tham số
+//   `/quality/oqc/finish-list`) — GET tham số ngắn thay vì POST cả nghìn mã (mạng xưởng rớt POST thân > ~1.300 byte).
+//   FE lọc lại theo dòng đang xem. Danh sách ít dòng thì FE gọi `POST /theo-dot {ids, gon}`.
+router.get('/theo-phan', rbac('FINISH_VIEW', 'PROD_RUN', 'PROD_MONITOR', 'OQC'), asyncHandler(async (req, res) => {
+  const { tu, den } = khoangNgayTuQuery(req.query, 62);
+  const heThong = ['1', 'true'].includes(String(req.query.heThong || '').trim());
+  const cheDo = String(req.query.cheDo || '').toUpperCase() === 'CHUA' ? 'CHUA' : 'FINISH';
+  const tatCa = cheDo === 'CHUA' && ['1', 'true'].includes(String(req.query.tatCa || '').trim());
+  const ds = await require('../quality/finishPhanIn').danhSachFinishPhanIn(tu, den, heThong, cheDo, tatCa);
+  const ids = (ds.items || []).map((r) => String(r.phan_in_id));
+  const kq = await require('../../utils/cacheDoc').nhoDoc('finish-theo-phan', { tu: tatCa ? '' : tu, den, heThong, cheDo, tatCa },
+    async () => (await require('./finishTheoDot').finishTheoDotNhieu(ids)).map(({ dot, ...r }) => r), 15000);
+  return ok(res, kq);
 }));
 router.get('/phan-in/:phanInId/theo-dot', rbac('FINISH_VIEW', 'PROD_RUN', 'PROD_MONITOR', 'OQC'),
   asyncHandler(async (req, res) => {

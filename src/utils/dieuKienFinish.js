@@ -15,8 +15,13 @@
 //   7. SL        — SL đạt (giao khách) = Σ SL qua OQC (`sl_oqc_dat`) của tem ĐÃ TÍCH ≥ SLĐH (`phan_in.so_luong_don_hang`;
 //                  SLĐH trống / 0 ⇒ không đạt — phải Chuyển finish).
 // Đủ 7 ⇒ FINISH TỰ ĐỘNG, ngày finish = ngày (giờ VN) của lần tích tem giao MUỘN NHẤT.
-// "CHUYỂN FINISH" (bấm tay, lý do bắt buộc) — chỉ khi CHƯA finish và: đủ 1–6 mà SL đạt < SLĐH, HOẶC admin đã "Mở điều kiện"
-//   cho phần in (khi đó chỉ cần điều kiện 1). Ngày finish = ngày bấm. Admin chỉ mở được phần in đã đạt điều kiện 1.
+// "CHUYỂN FINISH" (bấm tay, lý do bắt buộc = DUYỆT NGOẠI LỆ) — chỉ khi CHƯA finish và:
+//   · THIEU_SL  — đủ 1–6 mà SL đạt < SLĐH;
+//   · SUA_DU_SL — (17/12/2026) chạy hoàn tất + kiểm xong + SL đạt ≥ SLĐH mà CHƯA phân loại lỗi / sửa xong (hàng sửa còn dở
+//                 nên OQC / tích giao của nó có thể chưa xong — không chặn);
+//   · hoặc admin đã "Mở điều kiện" cho phần in (khi đó chỉ cần điều kiện 1).
+//   Ngày finish = ngày bấm. Admin chỉ mở được phần in đã đạt điều kiện 1. Loại ngoại lệ lưu ở audit (`loai_ngoai_le`).
+// KIỂU FINISH (cột Ghi chú Excel Danh sách finish): DU_DIEU_KIEN (tự động) · NGOAI_LE_THIEU_SL · NGOAI_LE_SUA_DU_SL.
 // Trạng thái tay lưu ở `audit_log` `ten_bang='phan_in_finish'`, `id_ban_ghi` = phần in (DATABASE.md §8) — dòng MỚI NHẤT thắng:
 //   `CHUYEN_FINISH` / `HUY_CHUYEN_FINISH` · `MO_DIEU_KIEN` / `DONG_DIEU_KIEN`.
 // ⚠ Finish TỰ ĐỘNG tính LẠI mỗi lần đọc (không đóng băng): phần in có đợt vải mới ⇒ lệnh mới chưa chạy ⇒ rời danh sách
@@ -54,6 +59,8 @@ function danhGiaFinish(r) {
   const tay = r.chuyen_finish || null;
   const finish = tuDong || !!tay;
   const moDk = !!r.mo_dieu_kien;
+  const thieuSl = thieu.length === 1 && thieu[0] === 'SL';
+  const suaDuSl = dk.CHAY && dk.KIEM && dk.SL && (!dk.PHAN_LOAI || !dk.SUA);
   return {
     dk,
     thieu,
@@ -62,12 +69,28 @@ function danhGiaFinish(r) {
     loai_finish: tay ? 'CHUYEN_TAY' : (tuDong ? 'TU_DONG' : null),
     ngay_finish: tay ? (tay.ngay || null) : (tuDong ? (r.ngay_tich || null) : null),
     mo_dieu_kien: moDk,
-    // Nút "Chuyển finish": chưa finish + đã chạy hoàn tất + (admin đã mở HOẶC chỉ còn thiếu SL đạt ≥ SLĐH).
-    duoc_chuyen: !finish && dk.CHAY && (moDk || (thieu.length === 1 && thieu[0] === 'SL')),
+    // Nút "Chuyển finish": chưa finish + đã chạy hoàn tất + (admin đã mở · chỉ còn thiếu SL · SL đủ mà sửa chưa xong).
+    duoc_chuyen: !finish && dk.CHAY && (moDk || thieuSl || suaDuSl),
+    // Loại ngoại lệ nếu bấm lúc này (ghi vào audit).
+    loai_ngoai_le: suaDuSl ? 'SUA_DU_SL' : 'THIEU_SL',
+    kieu_finish: !finish ? null : !tay ? 'DU_DIEU_KIEN' : kieuNgoaiLe(tay),
     // Admin chỉ mở điều kiện cho phần in đã chạy hoàn tất mà chưa finish.
     duoc_mo: !finish && dk.CHAY,
   };
 }
+
+// Chuyển tay: loại ngoại lệ lưu lúc bấm; dòng cũ (trước 17/12/2026) suy từ số chụp lúc bấm (SL đạt ≥ SLĐH ⇒ sửa chưa xong).
+function kieuNgoaiLe(tay) {
+  if (tay.loai_ngoai_le === 'SUA_DU_SL' || tay.loai_ngoai_le === 'THIEU_SL') return `NGOAI_LE_${tay.loai_ngoai_le}`;
+  const dat = so(tay.sl_dat); const sldh = so(tay.sldh);
+  return sldh > 0 && dat >= sldh ? 'NGOAI_LE_SUA_DU_SL' : 'NGOAI_LE_THIEU_SL';
+}
+
+// GƯƠNG SQL của "finish TỰ ĐỘNG" trong `danhGiaFinish` (đủ 7 điều kiện) — chỉ dùng cho dải sĩ số trạm Finish
+//   (`quality/finishPhanIn.nguonSiSoFinish`, cần mốc ra trong SQL). `f` = alias 1 dòng `finishPhanIn.sqlFinish`. Sửa luật ⇒ sửa cả hai.
+const finishTuDongSql = (f) => `(${f}.so_lenh > 0 AND ${f}.so_lenh_chua_xong = 0 AND ${f}.con_kcs = 0
+  AND ${f}.chua_phan_loai = 0 AND ${f}.con_sua = 0 AND ${f}.con_oqc = 0 AND ${f}.chua_tich = 0
+  AND COALESCE(${f}.so_luong_don_hang, 0) > 0 AND ${f}.sl_dat >= ${f}.so_luong_don_hang)`;
 
 // Ghi chú dòng: điều kiện còn thiếu kèm số (chưa finish) — đọc nhanh "kẹt ở đâu".
 function ghiChuThieu(r, kq) {
@@ -85,4 +108,4 @@ function ghiChuThieu(r, kq) {
   return p.join(' · ');
 }
 
-module.exports = { AUDIT_FINISH, DK_FINISH, danhGiaFinish, ghiChuThieu };
+module.exports = { AUDIT_FINISH, DK_FINISH, danhGiaFinish, ghiChuThieu, finishTuDongSql };
