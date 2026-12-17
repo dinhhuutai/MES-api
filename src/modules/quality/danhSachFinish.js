@@ -13,6 +13,7 @@ const { chuyenTemSql } = require('../../utils/temChuyen');
 const { nhoDoc } = require('../../utils/cacheDoc');
 const { conKcsSql, CON_OQC, notCancelledQc } = require('./quality.repository');
 const { DAU_HE_THONG, dungDanhSachFinish } = require('../../utils/danhSachFinish');
+const { dotTinhSlnvSql } = require('../../utils/luongSanXuat');
 
 const VN = "AT TIME ZONE 'Asia/Ho_Chi_Minh'";
 const T0 = `(($1::date)::timestamp ${VN})`;
@@ -26,8 +27,9 @@ const PIN_CUA_TEM = `COALESCE((SELECT zd.phan_in_id FROM dot_vai_ve zd WHERE zd.
   (SELECT zv.phan_in_id FROM lenh_sx_dot_vai zl JOIN dot_vai_ve zv ON zv.id = zl.dot_vai_ve_id
      JOIN phan_in zp ON zp.id = zv.phan_in_id WHERE zl.lenh_san_xuat_id = ${LENH_DOT}
     ORDER BY zp.ma_phan, zv.ma_dot_vai LIMIT 1))`;
+// SLNV: kiếng ủi bỏ đợt 4I chỉ In kiếng (`luongSanXuat.dotTinhSlnvSql` — 17/12/2026).
 const SLNV = (pin) => `(SELECT sum(xv.so_luong_vai_ve) FROM dot_vai_ve xv
-  WHERE xv.phan_in_id = ${pin} AND xv.trang_thai NOT IN ('DA_GOP','DA_HUY'))::int`;
+  WHERE xv.phan_in_id = ${pin} AND xv.trang_thai NOT IN ('DA_GOP','DA_HUY') AND ${dotTinhSlnvSql('xv')})::int`;
 const PIN_INFO = `kh.ten_khach_hang, dh.ma_don_hang, COALESCE(NULLIF(mh.ten_ma_hang, ''), mh.ma_hang) AS ma_hang,
   pin.ma_phan, pin.mau_vai, pin.kich_vai, pin.kich_phim, pin.barcode, pin.so_luong_don_hang`;
 const JOIN_PIN = `JOIN ma_hang mh ON mh.id = pin.ma_hang_id JOIN don_hang dh ON dh.id = mh.don_hang_id

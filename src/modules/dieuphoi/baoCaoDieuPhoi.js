@@ -209,7 +209,10 @@ function dongTheoPhanIn(dots) {
   return [...m.values()];
 }
 
-async function tinhSoLieu(ngay) {
+// ⚠ TẢI 2 PHẦN (17/12/2026 — người dùng: "mới vào xoay lâu, lấy dữ liệu rồi hiện ra từ từ"): PHÁT SINH TRONG NGÀY (nhẹ —
+//   `tinhPhatSinh`) trả trước, TỒN NHÀ MÁY + FINISH / DONE (nặng — `tinhTon`, đọc finish + giao của mọi phần in) trả sau; FE gọi
+//   `?phan=nhanh` rồi `?phan=ton`. `ghepSoLieu` = ghép 2 phần thành đúng 1 bộ số như bản 1 lần (`tinhSoLieu`, bản chốt / xuất file).
+async function tinhTon(ngay) {
   const pins = await docTrangThaiPhanIn();
   const phamVi = pins.filter((p) => !p.done).map((p) => p.id);
   const dots = (await docMap(SQL_DOT, phamVi)).map((d) => ({ ...d, sl: so(d.sl) }));
@@ -297,6 +300,35 @@ async function tinhSoLieu(ngay) {
     .map((r) => ({ ...r, sl: Math.max(0, r.sl - so(giaoCua.get(String(r.phan_in_id)))) }))
     .filter((r) => r.sl > 0);
 
+  // ── FINISH / DONE của ngày báo cáo (mọi phần in có đợt sống) ──
+  const mtFinish = pins.filter((p) => tapFinish(p, ngay, ngay).cong_don);
+  const kqFinish = mtFinish.filter((p) => p.finish);
+  const mtDone = pins.filter((p) => tapDone(p.kq_done, p.han_giao_hang, ngay, ngay).cong_don);
+  const daDone = mtDone.filter((p) => p.done);
+  const tru = (a, b) => ({ po: a.po - b.po, ma: a.ma - b.ma, phan: a.phan - b.phan, sl: a.sl - b.sl });
+
+  const tong = dem([...open, ...ready, ...releaseTon]);
+  const khoi = (ds) => { const c = dem(ds); return { ...c, pt_sl: ptCua(c.sl, tong.sl), pt_don: ptCua(c.don, tong.don) }; };
+  const mtF = demPin(mtFinish); const kqF = demPin(kqFinish);
+  const mtD = demPin(mtDone); const daD = demPin(daDone);
+  return {
+    tong,
+    open: { ...khoi(open), nhom: nhomOpenDs },
+    ready: khoi(ready),
+    release: khoi(releaseTon),
+    finish: { muc_tieu: mtF, ket_qua: kqF, chua_dat: tru(mtF, kqF) },
+    done: { muc_tieu: mtD, da_xac_nhan: daD, cho_xac_nhan: tru(mtD, daD) },
+    ds_open: dsOpen,
+    ds_ready: ready.map((d) => ({
+      dot_id: d.id, ma_dot: d.barcode || d.ma_dot_vai, po: d.ma_don_hang, ma_hang: d.ma_hang, ma_phan: d.ma_phan,
+      mau_vai: d.mau_vai, kich_vai: d.kich_vai, kich_phim: d.kich_phim, sl: d.sl, han_giao_hang: d.han_giao_hang, khach: d.ten_khach_hang,
+    })),
+  };
+}
+
+const ptCua = (x, y) => (y ? Math.round((x / y) * 10000) / 100 : 0);
+
+async function tinhPhatSinh(ngay) {
   // ── PHÁT SINH TRONG NGÀY ──
   const [r1Rows, testRows, r2Rows] = await Promise.all([
     query(SQL_R1_NGAY, [ngay]), query(SQL_TEST_NGAY, [ngay]), query(SQL_R2_NGAY, [ngay]),
@@ -343,43 +375,41 @@ async function tinhSoLieu(ngay) {
   const soDon = (rows) => new Set(rows.map((r) => r.don_hang_id)).size;
   const r2Dot = dotCua(lenhR2).filter((r) => r.trang_thai !== 'HUY');
 
-  // ── FINISH / DONE của ngày báo cáo (mọi phần in có đợt sống) ──
-  const mtFinish = pins.filter((p) => tapFinish(p, ngay, ngay).cong_don);
-  const kqFinish = mtFinish.filter((p) => p.finish);
-  const mtDone = pins.filter((p) => tapDone(p.kq_done, p.han_giao_hang, ngay, ngay).cong_don);
-  const daDone = mtDone.filter((p) => p.done);
-  const tru = (a, b) => ({ po: a.po - b.po, ma: a.ma - b.ma, phan: a.phan - b.phan, sl: a.sl - b.sl });
-
-  const tong = dem([...open, ...ready, ...releaseTon]);
-  const pt = (x, y) => (y ? Math.round((x / y) * 10000) / 100 : 0);
-  const khoi = (ds) => { const c = dem(ds); return { ...c, pt_sl: pt(c.sl, tong.sl), pt_don: pt(c.don, tong.don) }; };
-  const mtF = demPin(mtFinish); const kqF = demPin(kqFinish);
-  const mtD = demPin(mtDone); const daD = demPin(daDone);
-
   return {
-    ngay,
-    tinh_luc: new Date().toISOString(),
-    tong,
-    open: { ...khoi(open), nhom: nhomOpenDs },
-    ready: khoi(ready),
-    release: khoi(releaseTon),
-    release1: { nhom: nhomRelease, tong: tongRelease, khong_trung: khoi([...khongTrung.values()]) },
+    // `khong_trung` chưa có % — % tính theo TỔNG tồn (phần nặng) ở `ghepSoLieu`.
+    release1: { nhom: nhomRelease, tong: tongRelease, khong_trung: dem([...khongTrung.values()]) },
     test_run: { ...dem(dotCua(lenhDat)) },
     test_fail: { ...dem(dotCua([...lenhLoi])) },
     release2: { ...dem(r2Dot), loi: r2Dot.some((r) => r.kd_cho_in) },
     cam_release: camRelease, cam_don: soDon(camRelease),
     vi_pham: viPham, vi_pham_don: soDon(viPham),
-    finish: { muc_tieu: mtF, ket_qua: kqF, chua_dat: tru(mtF, kqF) },
-    done: { muc_tieu: mtD, da_xac_nhan: daD, cho_xac_nhan: tru(mtD, daD) },
-    ds_open: dsOpen,
-    ds_ready: ready.map((d) => ({
-      dot_id: d.id, ma_dot: d.barcode || d.ma_dot_vai, po: d.ma_don_hang, ma_hang: d.ma_hang, ma_phan: d.ma_phan,
-      mau_vai: d.mau_vai, kich_vai: d.kich_vai, kich_phim: d.kich_phim, sl: d.sl, han_giao_hang: d.han_giao_hang, khach: d.ten_khach_hang,
-    })),
   };
 }
 
-const soLieu = (ngay) => nhoDoc(NHOM_CACHE, { ngay }, () => tinhSoLieu(ngay), TTL, { boQuaPhienBan: true });
+// `ton` = null ⇒ bộ số CHƯA có phần tồn (`dang_tinh_ton: true` — FE hiện "đang tính" ở các mục tồn, khóa xuất / chốt).
+function ghepSoLieu(ngay, ps, ton) {
+  const kt = ps.release1.khong_trung;
+  return {
+    ngay,
+    tinh_luc: new Date().toISOString(),
+    ...(ton || { dang_tinh_ton: true }),
+    ...ps,
+    release1: {
+      ...ps.release1,
+      khong_trung: ton ? { ...kt, pt_sl: ptCua(kt.sl, ton.tong.sl), pt_don: ptCua(kt.don, ton.tong.don) } : kt,
+    },
+  };
+}
+
+async function tinhSoLieu(ngay) {
+  const [ps, ton] = await Promise.all([tinhPhatSinh(ngay), tinhTon(ngay)]);
+  return ghepSoLieu(ngay, ps, ton);
+}
+
+// 2 phần cache riêng, CÙNG nhóm `NHOM_CACHE` (`xoaNhom` xóa cả hai).
+const phatSinh = (ngay) => nhoDoc(NHOM_CACHE, { ngay, phan: 'ps' }, () => tinhPhatSinh(ngay), TTL, { boQuaPhienBan: true });
+const ton = (ngay) => nhoDoc(NHOM_CACHE, { ngay, phan: 'ton' }, () => tinhTon(ngay), TTL, { boQuaPhienBan: true });
+const soLieu = async (ngay) => { const [ps, t] = await Promise.all([phatSinh(ngay), ton(ngay)]); return ghepSoLieu(ngay, ps, t); };
 
 // ── 3. Ô nhập tay theo ngày ──────────────────────────────────────────────────────────────────────────────────────────
 const SQL_NHAP = mot(`SELECT a.id, a.hanh_dong, a.gia_tri_moi, a.thoi_gian, nd.ho_ten FROM audit_log a
@@ -396,9 +426,13 @@ function kiemNgay(ngay) {
   return String(ngay);
 }
 
-async function xem(ngayVao) {
+// `phan` (17/12/2026): 'nhanh' = chỉ phần phát sinh trong ngày (+ ô tay, bản chốt) · 'ton' = CHỈ bộ số đầy đủ (FE thay `so_lieu`)
+//   · không truyền = đầy đủ 1 lần như cũ.
+async function xem(ngayVao, phan = null) {
   const ngay = kiemNgay(ngayVao);
-  const [sl, nhap, chot] = await Promise.all([soLieu(ngay), docNhap(ngay), docNhap(ngay, 'CHOT')]);
+  if (phan === 'ton') return { ngay, so_lieu: await soLieu(ngay) };
+  const laySo = phan === 'nhanh' ? phatSinh(ngay).then((ps) => ghepSoLieu(ngay, ps, null)) : soLieu(ngay);
+  const [sl, nhap, chot] = await Promise.all([laySo, docNhap(ngay), docNhap(ngay, 'CHOT')]);
   return {
     ngay,
     so_lieu: sl,

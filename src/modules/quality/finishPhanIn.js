@@ -223,18 +223,21 @@ function danhSachFinishPhanIn(tuNgay, denNgay, gomHeThong = false, cheDo = 'FINI
 
 // ─── TẢI DẦN (17/12/2026): tập ứng viên báo cáo dạng DANH SÁCH MÃ đã xếp (khách → đơn → code phần) để Báo cáo tổng finish /
 //   DONE chia lượt (`finish/baoCaoTongFinish.theoLo`). `idsUngVien` = đúng tập `UNG[cheDo]` của `docFinish`.
-const SQL_SAP_IDS = `SELECT pin.id FROM phan_in pin ${JOIN_PIN} WHERE pin.id = ANY($1::uuid[]) AND pin.dang_hoat_dong
-  ORDER BY kh.ten_khach_hang, dh.ma_don_hang, pin.ma_phan, pin.id`.replace(/\s+/g, ' ');
+// Xếp trong CÙNG câu với tập (đo prod 17/12: 1 câu 0,7 s · lấy mã rồi gửi lại 12 nghìn mã để xếp 2 s).
+const SAP_IDS = (nguon) => `SELECT pin.id FROM (${nguon}) u(phan_in_id) JOIN phan_in pin ON pin.id = u.phan_in_id ${JOIN_PIN}
+  WHERE pin.dang_hoat_dong ORDER BY kh.ten_khach_hang, dh.ma_don_hang, pin.ma_phan, pin.id`.replace(/\s+/g, ' ');
 async function idsSapXep(ids) {
   const ds = [...new Set((ids || []).filter(Boolean).map(String))];
   if (!ds.length) return [];
-  const { rows } = await query(SQL_SAP_IDS, [ds]);
+  const { rows } = await query(SAP_IDS('SELECT DISTINCT unnest($1::uuid[])'), [ds]);
   return rows.map((r) => String(r.id));
 }
-async function idsUngVien(cheDo, tuNgay, denNgay) {
+// `them` = mã phần in thêm vào tập (vd ứng viên DONE) — cùng câu, cùng thứ tự xếp.
+async function idsUngVien(cheDo, tuNgay, denNgay, them = []) {
   if (cheDo !== 'BAO_CAO') throw new Error('idsUngVien chỉ hỗ trợ BAO_CAO');
-  const { rows } = await query(`SELECT DISTINCT u.phan_in_id FROM (${UNG.BAO_CAO}) u(phan_in_id)`.replace(/\s+/g, ' '), [tuNgay, denNgay]);
-  return idsSapXep(rows.map((r) => r.phan_in_id));
+  const { rows } = await query(SAP_IDS(`${UNG.BAO_CAO} UNION SELECT unnest($3::uuid[])`),
+    [tuNgay, denNgay, [...new Set((them || []).filter(Boolean).map(String))]]);
+  return rows.map((r) => String(r.id));
 }
 
 // ─── Trang admin "Mở điều kiện finish": theo khoảng ngày chạy hoàn tất (như chế độ CHUA) hoặc TÌM theo code phần / TDTHĐH

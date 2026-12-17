@@ -1,6 +1,6 @@
 'use strict';
 
-const { lenhTinhGiaoSql } = require('./luongSanXuat');
+const { lenhTinhGiaoSql, dotTinhSlnvSql } = require('./luongSanXuat');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // KPI READY — nguồn luật DUY NHẤT cho trang *Dashboard → KPI READY* (mig 093).
@@ -197,12 +197,12 @@ const READY = `rdy AS (
      AND c.ma_checkpoint IN ('FILM','KHUON','MUC','QC_XAC_NHAN')
    GROUP BY k.phan_in_id)`;
 
-// Đợt vải: mốc "có vải trên MES" + SLNV + hạn giao. Loại đợt đã gộp/đã hủy.
+// Đợt vải: mốc "có vải trên MES" + SLNV + hạn giao. Loại đợt đã gộp/đã hủy. SLNV kiếng ủi bỏ đợt 4I chỉ In kiếng (`dotTinhSlnvSql`).
 const DOT_VAI = `dvs AS (
   SELECT dv.phan_in_id,
          min(dv.created_date) AS moc_vai, min(dv.ngay_vai_ve) AS ngay_vai_ve,
          min(dv.han_giao_hang) AS han_giao_hang,
-         COALESCE(sum(dv.so_luong_vai_ve), 0)::int AS so_luong_vai_ve,
+         COALESCE(sum(dv.so_luong_vai_ve) FILTER (WHERE ${dotTinhSlnvSql('dv')}), 0)::int AS so_luong_vai_ve,
          count(*)::int AS so_dot_vai
     FROM dot_vai_ve dv
     JOIN pin_sel ps ON ps.id = dv.phan_in_id

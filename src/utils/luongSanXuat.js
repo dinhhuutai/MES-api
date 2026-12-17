@@ -167,6 +167,18 @@ const dotInKiengSql = (dv = 'dv', luongExpr = null) => {
   const l = luongExpr || `(SELECT zkp.luong_sx FROM phan_in zkp WHERE zkp.id = ${dv}.phan_in_id)`;
   return `(CASE ${l} WHEN 'IN_KIENG' THEN true WHEN 'KIENG_KHONG_EP' THEN true WHEN '${LUONG_3CD}' THEN COALESCE(${dv}.loai_dot_vai_id = (SELECT zkl.id FROM loai_dot_vai zkl WHERE zkl.ma_loai = '${LOAI_DOT_KIENG}' LIMIT 1), false) ELSE false END)`;
 };
+// ⚠⚠ SL NHẬN VẢI (SLNV) CỦA PHẦN IN KIẾNG ỦI (17/12/2026, người dùng chốt): kiếng ủi có công đoạn Ép (IN_KIENG · KIENG_EP_IN)
+//   được ERP gửi 2 lần CÙNG số lượng — đợt 4I (giấy in kiếng) + đợt Ép / In thường (vải thật) — cộng hết thì SLNV gấp đôi SLĐH.
+//   SLNV CHỈ đếm đợt KHÔNG phải "chỉ In kiếng" (`dotGd` = IN và `inKiengDot`); chưa có đợt ép ⇒ SLNV = 0 (vải chưa về).
+//   KIENG_KHONG_EP (chỉ in kiếng) + phần in khác ⇒ mọi đợt. Dùng ở mọi chỗ HIỆN SLNV (danh sách / báo cáo finish, DONE, Theo dõi
+//   PO, Báo cáo thông minh, danh sách phần in). KHÔNG dùng cho sĩ số / READY / Kế hoạch / DS release SX (đợt 4I là việc thật ở
+//   các trạm đó; DS release SX đã tách SLNV theo công đoạn của lệnh).
+const dotTinhSlnv = (luong, maLoaiDot, cdDot = null) => !((luong === 'IN_KIENG' || luong === LUONG_3CD)
+  && dotGd(luong, maLoaiDot, cdDot) === GD_IN && inKiengDot(luong, maLoaiDot));
+const dotTinhSlnvSql = (dv = 'dv', luongExpr = null) => {
+  const l = luongExpr || `(SELECT zsp.luong_sx FROM phan_in zsp WHERE zsp.id = ${dv}.phan_in_id)`;
+  return `(CASE WHEN ${l} IN ('IN_KIENG','${LUONG_3CD}') THEN NOT COALESCE(${dotGdSql(dv, l)} = '${GD_IN}' AND ${dotInKiengSql(dv, l)}, false) ELSE true END)`;
+};
 // SQL boolean: lệnh `ls` là lệnh IN KIẾNG (lệnh In có đợt kiếng — lệnh không trộn kiếng / thường nên EXISTS là đủ).
 const lenhInKiengSql = (ls = 'ls') => `(${ls}.giai_doan IS DISTINCT FROM '${GD_EP}' AND EXISTS (SELECT 1 FROM lenh_sx_dot_vai zkx
   JOIN dot_vai_ve zkd ON zkd.id = zkx.dot_vai_ve_id WHERE zkx.lenh_san_xuat_id = ${ls}.id AND ${dotInKiengSql('zkd')}))`;
@@ -263,7 +275,7 @@ async function luongTheoTinhChat(tinhChatIn) {
   return luongSxTheoPhanLoai((await bangLuongTinhChat()).get(normTcin(tinhChatIn)));
 }
 
-module.exports = { lenhTinhGiaoSql,
+module.exports = { lenhTinhGiaoSql, dotTinhSlnv, dotTinhSlnvSql,
   LUONG_SX, MA_LUONG_SX, HAI_CONG_DOAN, GD_IN, GD_EP, LUONG_3CD, LUONG_KIENG, inKiengDot, dotInKiengSql, lenhInKiengSql, khoaLoaiIn,
   chuanLuong, laHaiCongDoan, laLogo, laKieng, laKiengSql, luongSauKhiBo, luongSauKhiThem, boQuaTestRun, boQuaTestRunLenhSql,
   chuanGd, congDoanDau, laCongDoanDau, canNhapKieng, nhanCongDoan,

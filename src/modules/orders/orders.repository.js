@@ -1,6 +1,7 @@
 'use strict';
 
 const { query } = require('../../config/db');
+const { dotTinhSlnvSql } = require('../../utils/luongSanXuat'); // SL vải kiếng ủi bỏ đợt 4I chỉ In kiếng (17/12/2026)
 // Hiển thị theo PHƯƠNG ÁN IN — cấu hình động (mig 067), mặc định BẬT HẾT = không lọc.
 const { dkTrang } = require('../../utils/phuongAnIn');
 const { chipCondition, dominantStageScalar } = require('../../utils/stage');
@@ -31,7 +32,7 @@ async function list({ search = '', missingProfit = false, offset = 0, limit = 20
            mh.ma_hang, mh.ten_ma_hang,
            dh.ma_don_hang, dh.so_po,
            kh.ma_khach_hang, kh.ten_khach_hang,
-           COALESCE(SUM(dv.so_luong_vai_ve), 0)::int AS tong_vai_ve,
+           COALESCE(SUM(dv.so_luong_vai_ve) FILTER (WHERE ${dotTinhSlnvSql('dv', 'pin.luong_sx')}), 0)::int AS tong_vai_ve,
            MIN(dv.han_giao_hang) AS han_giao_hang,
            MAX(dv.ngay_vai_ve) AS ngay_vai_ve,
            COUNT(dv.id)::int AS so_dot_vai
@@ -117,7 +118,7 @@ async function listVaiVe({ search = '', filters = {}, stage = '', offset = 0, li
   const SAP_THEO_DOT = ['slVai', 'ngayVai', 'hanGiao'].includes(sortKey);
   const LAT_DVJ = `LEFT JOIN LATERAL (
       SELECT count(*)::int AS so_dot,
-             COALESCE(SUM(dv.so_luong_vai_ve),0)::int AS tong_vai,
+             COALESCE(SUM(dv.so_luong_vai_ve) FILTER (WHERE ${dotTinhSlnvSql('dv', 'pin.luong_sx')}),0)::int AS tong_vai,
              min(dv.ngay_vai_ve) AS ngay_vai_min, min(dv.han_giao_hang) AS han_min,
              min(dv.created_date) AS created_min,
              COALESCE(json_agg(json_build_object(

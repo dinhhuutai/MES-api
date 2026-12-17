@@ -13,6 +13,7 @@ const { nhoDoc } = require('../../utils/cacheDoc');
 const { dungDotFinish } = require('../../utils/finishTheoDot');
 const { PIN_CUA_TEM, LENH_DOT, PIN_INFO, JOIN_PIN, SLNV } = require('../quality/danhSachFinish');
 const { notCancelledQc } = require('../quality/quality.repository');
+const { dotTinhSlnvSql } = require('../../utils/luongSanXuat');
 
 const mot = (s) => s.replace(/\s+/g, ' ').trim();
 const TOI_DA = 3000; // số phần in mỗi lượt (Excel theo đợt của cả danh sách)
@@ -21,7 +22,7 @@ const SQL_PIN = mot(`SELECT pin.id AS phan_in_id, ${PIN_INFO}, ${SLNV('pin.id')}
   FROM phan_in pin ${JOIN_PIN} WHERE pin.id = ANY($1::uuid[])`);
 const SQL_DOT = mot(`SELECT dv.id, dv.phan_in_id, dv.ma_dot_vai, dv.barcode, dv.trang_thai, COALESCE(ld.ma_loai, '') AS ma_loai,
     COALESCE(dv.so_luong_vai_ve, 0)::int AS sl_vai, to_char(dv.ngay_vai_ve, 'YYYY-MM-DD') AS ngay_vai_ve,
-    to_char(dv.han_giao_hang, 'YYYY-MM-DD') AS han_giao_hang
+    to_char(dv.han_giao_hang, 'YYYY-MM-DD') AS han_giao_hang, ${dotTinhSlnvSql('dv')} AS tinh_slnv
   FROM dot_vai_ve dv LEFT JOIN loai_dot_vai ld ON ld.id = dv.loai_dot_vai_id WHERE dv.phan_in_id = ANY($1::uuid[])`);
 const SQL_LINK = mot(`SELECT l.lenh_san_xuat_id AS lenh_id, l.dot_vai_ve_id AS dot_id, dv.phan_in_id, COALESCE(l.so_luong, 0)::int AS sl_release,
     ls.ma_lenh_san_xuat AS ma_lenh, ls.trang_thai

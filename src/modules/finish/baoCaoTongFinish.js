@@ -83,7 +83,7 @@ function sqlPhu() {
       LEFT JOIN chuyen_san_xuat cs ON cs.id = COALESCE(ps.chuyen_id, ls.chuyen_id) LEFT JOIN to_in tc ON tc.id = cs.to_in_id
       LEFT JOIN loai_chuyen lc ON lc.id = cs.loai_chuyen_id
       WHERE ps.trang_thai <> 'HUY' AND ${LENH_DOT} IN (SELECT id FROM lenh) OFFSET 0),
-    pm AS MATERIALIZED (SELECT DISTINCT ON (pq.lenh_id) pq.lenh_id, pq.to_k FROM pq ORDER BY pq.lenh_id, pq.tg_bd DESC NULLS LAST),
+    pm AS MATERIALIZED (SELECT DISTINCT ON (pq.lenh_id) pq.lenh_id, pq.to_k FROM pq ORDER BY pq.lenh_id, pq.tg_bd DESC NULLS LAST, pq.id),
     lto AS MATERIALIZED (SELECT x.id, COALESCE(pm.to_k, ${TO_SQL('tc.ma_to', 'lc.ma_loai')}) AS to_k
       FROM (SELECT DISTINCT id, chuyen_id FROM lenh) x LEFT JOIN pm ON pm.lenh_id = x.id
       LEFT JOIN chuyen_san_xuat cs ON cs.id = x.chuyen_id LEFT JOIN to_in tc ON tc.id = cs.to_in_id
@@ -134,10 +134,10 @@ function sqlPhu() {
       LEFT JOIN tk ON tk.phan_in_id = mt.phan_in_id AND tk.to_k = mt.to_k
       GROUP BY mt.phan_in_id),
     tp AS (SELECT DISTINCT ON (lenh.phan_in_id) lenh.phan_in_id, pq.ma_chuyen, pq.ma_loai
-      FROM lenh JOIN pq ON pq.lenh_id = lenh.id ORDER BY lenh.phan_in_id, pq.tg_bd DESC NULLS LAST),
+      FROM lenh JOIN pq ON pq.lenh_id = lenh.id ORDER BY lenh.phan_in_id, pq.tg_bd DESC NULLS LAST, pq.id),
     kh AS (SELECT DISTINCT ON (lenh.phan_in_id) lenh.phan_in_id, cs.ma_chuyen, lc.ma_loai
       FROM lenh JOIN chuyen_san_xuat cs ON cs.id = lenh.chuyen_id LEFT JOIN loai_chuyen lc ON lc.id = cs.loai_chuyen_id
-      ORDER BY lenh.phan_in_id, lenh.ngay_ke_hoach DESC NULLS LAST),
+      ORDER BY lenh.phan_in_id, lenh.ngay_ke_hoach DESC NULLS LAST, lenh.id),
     dp AS (SELECT DISTINCT ON (a.id_ban_ghi) a.id_ban_ghi, a.gia_tri_moi, a.thoi_gian, nd.ho_ten
       FROM audit_log a LEFT JOIN nguoi_dung nd ON nd.id = a.nguoi_thuc_hien_id
       WHERE a.ten_bang = '${AUDIT_DIEU_PHOI}' AND a.id_ban_ghi IN (SELECT phan_in_id::text FROM ung)
@@ -259,7 +259,9 @@ function baoCaoTongFinish(tu, den) {
 //   FE gọi lượt 0, 1, … kèm `stamp` ⇒ mọi lượt cắt trên CÙNG 1 danh sách (không trùng / sót khi tập đổi giữa chừng). Mỗi lượt =
 //   đúng hàm dựng dòng của bản 1 lần (`dung(ids)`) trên phần in của lượt ⇒ cộng các lượt = kết quả bản 1 lần (FE tự gom số).
 //   Danh sách mã + từng lượt giữ `TTL_BAO_CAO` (mở lại trang trong 90 s là có ngay); bản chụp theo `stamp` giữ 10 phút.
-const LO_MAC_DINH = 1500;
+// Lượt ĐẦU nhỏ (hiện nhanh), các lượt sau lớn (mỗi lượt tốn ~0,9 s cố định — đo prod 17/12: 300 phần in 1,1 s · 1.500 phần in 1,9 s).
+const LO_DAU = 400;
+const LO_MAC_DINH = 2500;
 const SONG_TAP = 10 * 60 * 1000;
 const _tap = new Map(); // stamp → { ids, at }
 function chupTap(ids) {
@@ -274,9 +276,12 @@ async function theoLo({ nhom, tu, den, lo, coLo, stamp, docIds, dung }) {
     : await nhoDoc(`${nhom}-tap`, { tu, den }, async () => { const ids = await docIds(); return { ids, stamp: chupTap(ids) }; },
       TTL_BAO_CAO, { boQuaPhienBan: true });
   const n = Math.min(Math.max(Number(coLo) || LO_MAC_DINH, 200), 5000);
-  const soLo = Math.max(1, Math.ceil(tap.ids.length / n));
+  const dau = Math.min(LO_DAU, n);
+  const soLo = tap.ids.length <= dau ? 1 : 1 + Math.ceil((tap.ids.length - dau) / n);
   const i = Math.min(Math.max(0, Number(lo) || 0), soLo - 1);
-  const items = await nhoDoc(`${nhom}-lo`, { stamp: tap.stamp, i, n }, () => dung(tap.ids.slice(i * n, (i + 1) * n)),
+  const tuViTri = i === 0 ? 0 : dau + (i - 1) * n;
+  const denViTri = i === 0 ? dau : tuViTri + n;
+  const items = await nhoDoc(`${nhom}-lo`, { stamp: tap.stamp, i, n }, () => dung(tap.ids.slice(tuViTri, denViTri)),
     TTL_BAO_CAO, { boQuaPhienBan: true });
   return { tu_ngay: tu, den_ngay: den, items, lo: i, so_lo: soLo, stamp: tap.stamp, so_ung_vien: tap.ids.length };
 }

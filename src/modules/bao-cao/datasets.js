@@ -15,6 +15,7 @@
 
 const { query } = require('../../config/db');
 const { slaStatus } = require('../../utils/sla');
+const { dotTinhSlnvSql } = require('../../utils/luongSanXuat'); // SLNV kiếng ủi bỏ đợt 4I chỉ In kiếng (17/12/2026)
 const { flowRowsCached } = require('./flowCache');
 const { KHUON_OPT_SQL_LIST, KHUON_OPTIONAL_KH, nguoiXacNhanSql, khongReadyTuDongSql, conDotChuaReadySql, dotMucDatSql, ktYcSql } = require('../../utils/tech');
 const { mauTim } = require('../../utils/timKiem');
@@ -710,7 +711,7 @@ const READY_INFO_SELECT = `
   pin.ma_phan, pin.mau_vai, pin.kich_vai, pin.kich_phim, pin.tinh_chat_in, pin.so_luong_don_hang,
   mh.ma_hang, dh.ma_don_hang, kh.ten_khach_hang,
   ${loaiDotTheoPin('pin.id')},
-  (SELECT COALESCE(sum(dv5.so_luong_vai_ve),0) FROM dot_vai_ve dv5 WHERE dv5.phan_in_id = pin.id AND dv5.trang_thai NOT IN ('DA_GOP','DA_HUY'))::int AS so_luong_vai_ve,
+  (SELECT COALESCE(sum(dv5.so_luong_vai_ve),0) FROM dot_vai_ve dv5 WHERE dv5.phan_in_id = pin.id AND dv5.trang_thai NOT IN ('DA_GOP','DA_HUY') AND ${dotTinhSlnvSql('dv5', 'pin.luong_sx')})::int AS so_luong_vai_ve,
   to_char((SELECT min(dv4.han_giao_hang) FROM dot_vai_ve dv4 WHERE dv4.phan_in_id = pin.id AND dv4.trang_thai NOT IN ('DA_GOP','DA_HUY')), 'DD/MM/YYYY') AS han_giao_hang,
   (CASE WHEN ${MIEN_KHUON} THEN '—' ELSE ${readyMark('KHUON')} END) AS ready_khuon,
   (CASE WHEN ${MIEN_KHUON} OR pin.luong_sx = 'LOGO' THEN '—' ELSE ${readyMark('FILM')} END) AS ready_film,
@@ -913,7 +914,7 @@ async function runReadyHoanThanh({ loc = {}, gioi_han }) {
            ${nguoiXacNhanSql('nx', 'kq')} AS nguoi_xac_nhan,
            pin.ma_phan, mh.ma_hang, kh.ten_khach_hang, dh.ma_don_hang, pin.mau_vai, pin.kich_vai, pin.kich_phim, pin.so_luong_don_hang,
            ${loaiDotTheoPin('pin.id')},
-           (SELECT COALESCE(sum(dv5.so_luong_vai_ve),0) FROM dot_vai_ve dv5 WHERE dv5.phan_in_id = pin.id AND dv5.trang_thai NOT IN ('DA_GOP','DA_HUY'))::int AS so_luong_vai_ve
+           (SELECT COALESCE(sum(dv5.so_luong_vai_ve),0) FROM dot_vai_ve dv5 WHERE dv5.phan_in_id = pin.id AND dv5.trang_thai NOT IN ('DA_GOP','DA_HUY') AND ${dotTinhSlnvSql('dv5', 'pin.luong_sx')})::int AS so_luong_vai_ve
     FROM ket_qua_checkpoint kq
     JOIN checkpoint cp ON cp.id = kq.checkpoint_id
     JOIN phan_in pin ON pin.id = kq.phan_in_id

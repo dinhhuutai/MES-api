@@ -39,7 +39,7 @@ const soSanh = (a, b) => String(a || '').localeCompare(String(b || ''), 'vi', { 
 /**
  * @param {object} p
  * @param {object} p.pin    thông tin phần in (so_luong_don_hang …)
- * @param {Array}  p.dots   đợt của phần in { id, ma_dot_vai, barcode, trang_thai, ma_loai, ten_loai, sl_vai, ngay_vai_ve, han_giao_hang }
+ * @param {Array}  p.dots   đợt của phần in { id, ma_dot_vai, barcode, trang_thai, ma_loai, ten_loai, sl_vai, ngay_vai_ve, han_giao_hang, tinh_slnv }
  * @param {Array}  p.links  { lenh_id, dot_id, sl_release, ma_lenh, trang_thai, chuyen_kh }
  * @param {Array}  p.tems   tem của phần in { id, goc, tem_goc_id, dot_vai_ve_id, lenh_id, so_luong, cong_doan_dau, sl_kcs_sua,
  *                          sl_kcs_huy, sl_kcs_dat, sl_sua_dat, sl_sua_huy, sl_oqc_dat, da_tich_giao, bs, ma_chuyen, phieu_id,
@@ -178,7 +178,8 @@ function dungDotFinish({ pin, dots = [], links = [], tems = [], vai = [], dm = n
       ngay_vai_ve: ds.map((d) => d.ngay_vai_ve).filter(Boolean).sort()[0] || null,
       han_giao_hang: ds.map((d) => d.han_giao_hang).filter(Boolean).sort()[0] || null,
       sldh,
-      slnv: song.reduce((a, d) => a + so(d.sl_vai), 0),
+      // Kiếng ủi: đợt 4I chỉ In kiếng không tính SLNV (`tinh_slnv` = `luongSanXuat.dotTinhSlnvSql`).
+      slnv: song.reduce((a, d) => a + (d.tinh_slnv === false ? 0 : so(d.sl_vai)), 0),
       sl_release: g.sl_release,
       lenh: [...g.lenh.values()].filter(Boolean).sort(soSanh),
       chuyen: [...g.chuyen].sort(soSanh).join(', '),

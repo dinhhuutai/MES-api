@@ -62,9 +62,9 @@ async function docSanXuat(donIds) {
   return new Map(rows.map((r) => [r.phan_in_id, r]));
 }
 
-// 5 cột SL VẢI NHẬN của 1 đợt vải.
+// 5 cột SL VẢI NHẬN của 1 đợt vải. Kiếng ủi: đợt 4I chỉ In kiếng không tính vải nhận (`tinh_slnv` — `luongSanXuat.dotTinhSlnvSql`).
 function vaiNhanCuaDot(d) {
-  const sl = so(d.so_luong_vai_ve);
+  const sl = d.tinh_slnv === false ? 0 : so(d.so_luong_vai_ve);
   const bs = d.ma_loai_dot === 'BO_SUNG';
   return {
     sl_nhan: sl, sl_nhan_sl: bs ? 0 : sl, sl_nhan_bs: bs ? sl : 0,

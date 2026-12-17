@@ -13,7 +13,7 @@
 //   · Điều phối = điều phối CHƯA DONE (`done_dieu_phoi` — cùng ô với Giao hàng › Chưa DONE) + ô Bằng chứng / ghi chú.
 
 const { nhoDoc } = require('../../utils/cacheDoc');
-const { docFinish, idsUngVien, idsSapXep } = require('../quality/finishPhanIn');
+const { docFinish, idsUngVien } = require('../quality/finishPhanIn');
 const { dongTuFinish, theoLo, TTL_BAO_CAO } = require('../finish/baoCaoTongFinish');
 const { docGiao, ungVien, danhGiaDone, ghiChuDone } = require('./doneDelivery');
 
@@ -83,10 +83,7 @@ async function dongDone(tat, tu, den) {
 function baoCaoTongDoneLo(tu, den, { lo, coLo, stamp } = {}) {
   return theoLo({
     nhom: 'bao-cao-tong-done', tu, den, lo, coLo, stamp,
-    docIds: async () => {
-      const [a, b] = await Promise.all([idsUngVien('BAO_CAO', tu, den), ungVien(tu, den, 'DONE', false)]);
-      return idsSapXep([...a, ...b]);
-    },
+    docIds: async () => idsUngVien('BAO_CAO', tu, den, await ungVien(tu, den, 'DONE', false)),
     dung: async (ids) => (ids.length ? dongDone(await docFinish({ cheDo: 'IDS', ids }), tu, den) : []),
   });
 }
