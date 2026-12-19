@@ -18,6 +18,8 @@ docker compose build api web
 
 echo "== Khởi động lại =="
 docker compose up -d db api web
+# nginx chỉ tra địa chỉ container `api` lúc khởi động; api vừa thay container có thể đổi địa chỉ ⇒ nạp lại, không thì 502.
+sleep 2; docker compose exec -T web nginx -s reload 2>/dev/null || true
 # Cloudflare Tunnel chỉ chạy khi đã điền TUNNEL_TOKEN.
 if grep -qE '^TUNNEL_TOKEN=.+' .env 2>/dev/null; then docker compose --profile tunnel up -d cloudflared; fi
 

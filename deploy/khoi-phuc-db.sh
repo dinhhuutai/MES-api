@@ -45,12 +45,25 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO mes_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO mes_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO mes_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO mes_app;
+-- Migration cũ có câu GRANT cho claude_agent_mes ⇒ phải có user này (NOLOGIN: chưa ai đăng nhập được bằng nó).
+DO \$\$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'claude_agent_mes') THEN CREATE ROLE claude_agent_mes NOLOGIN; END IF;
+END \$\$;
+GRANT CONNECT ON DATABASE "THLA" TO claude_agent_mes;
+GRANT USAGE ON SCHEMA public TO claude_agent_mes;
+GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO claude_agent_mes;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO claude_agent_mes;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT SELECT, INSERT, UPDATE ON TABLES TO claude_agent_mes;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO claude_agent_mes;
 SQL
 
 if [ "$CHE_DO" = "thu" ]; then
   echo "== Chế độ THỬ: tắt hết công tắc API ERP =="
   "${PSQL[@]}" -d THLA -c "UPDATE cai_dat_api SET bat = false, ghi_chu = 'Tắt khi chạy thử trên máy ảo';"
 fi
+
+echo "== Cập nhật thống kê (pg_restore không làm, thiếu thì câu truy vấn chạy chậm) =="
+"${PSQL[@]}" -d THLA -c "VACUUM ANALYZE;"
 
 echo "== Kiểm nhanh =="
 "${PSQL[@]}" -d THLA -c "SELECT (SELECT count(*) FROM phan_in) phan_in, (SELECT count(*) FROM tem) tem, (SELECT max(created_date) FROM tem) tem_moi_nhat, pg_size_pretty(pg_database_size('THLA')) kich_thuoc;"

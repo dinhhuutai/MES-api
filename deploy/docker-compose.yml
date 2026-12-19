@@ -28,8 +28,10 @@ services:
       TZ: Asia/Ho_Chi_Minh
       PGTZ: Asia/Ho_Chi_Minh
     # Máy ảo 16 GB RAM, DB ~400 MB: 2 GB đệm là dư; phần RAM còn lại để OS cache.
+    # jit=off: bản Windows cũ không có JIT; bản Docker có, câu nặng phải biên dịch trước khi chạy ⇒ dễ chậm hơn.
     command: >
       postgres
+      -c jit=off
       -c shared_buffers=2GB
       -c effective_cache_size=10GB
       -c work_mem=16MB
@@ -99,6 +101,7 @@ services:
 
 # Mạng công ty chỉ cho gói ≤ ~1492 byte và không báo lại (MTU black hole) ⇒ gói 1500 ra internet rớt im lặng
 # (HTTPS / TLS treo: Docker Hub, web push, Cloudflare Tunnel…). Máy ảo + Docker đặt MTU 1400 (HUONG-DAN 5.3).
+# ⚠ ĐỪNG BỎ trên VPS thuê: đo 18/12/2026, gọi ERP với gói 1500 bị reset khi dữ liệu trả về lớn, gói 1400 thì chạy.
 networks:
   default:
     driver_opts:
