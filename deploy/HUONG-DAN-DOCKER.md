@@ -606,13 +606,13 @@ Sửa xong và push bản đúng ⇒ đưa về nhánh chính: `git -C /opt/mes/
 (Giao diện thì làm tương tự với `/opt/mes/frontend`.)
 
 ### 8.3 Chạy migration SQL
-Từ máy dev chép file lên máy ảo rồi chạy bằng user `postgres`:
+Từ máy dev chép file vào thư mục `sao-luu/` của VPS (container `db` thấy thư mục này ở `/sao-luu`) rồi chạy bằng user `postgres`:
 ```powershell
-scp D:\THLA\MES\database\migrations\150_xxx.sql mesadmin@10.84.40.250:/tmp/
+scp D:\THLA\MES\database\migrations\150_xxx.sql root@14.225.210.166:/opt/mes/backend/deploy/sao-luu/150.sql
 ```
 ```bash
 ./sao-luu.sh                                                                 # sao lưu trước khi đổi schema
-docker compose exec -T db psql -U postgres -d THLA -v ON_ERROR_STOP=1 < /tmp/150_xxx.sql
+docker compose exec -T db psql -U postgres -d THLA -v ON_ERROR_STOP=1 -f /sao-luu/150.sql
 ```
 Bảng / hàm mới tự cấp quyền cho `mes_app` (đã đặt sẵn quyền mặc định).
 
