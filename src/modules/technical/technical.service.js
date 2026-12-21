@@ -13,7 +13,7 @@ const sockets = require('../../sockets');
 const tracking = require('../workflow/tracking.service');
 const { ktCan, chuanKtYc, hienFilm } = require('../../utils/tech');
 const { phimCuMoi } = require('../../utils/phimCuMoi');
-const { slaQcReady, slaReadyHan, giaHanTraVeKt } = require('../../utils/slaTheoGio');
+const { slaQcReady, slaReadyHan, giaHanTraVeKt, slaReadyMuc } = require('../../utils/slaTheoGio');
 const hsktRepo = require('../hskt/hskt.repository');
 const { ganThongTinPhanIn } = require('../../utils/thongTinLichSu');
 // ⚠⚠ READY THEO CÔNG ĐOẠN (14/11/2026, người dùng chốt — `utils/readyCongDoan.js`): mọi hàm nhận `gd` = BỘ checklist
@@ -418,6 +418,8 @@ async function listCandidates({ search, page, limit, offset, onlyQcReady = false
   const qcCp = byMa[QC_CP] || {};
   const qcSla = qcCp.thoi_gian_quy_dinh_phut != null ? qcCp.thoi_gian_quy_dinh_phut : 60;
   const qcCanhBao = qcCp.canh_bao_truoc_phut != null ? qcCp.canh_bao_truoc_phut : 15;
+  // SLA checklist Khuôn / HSKT cho hạn từng mục (Lead time V.1).
+  const slaMucKt = { khuon: byMa.KHUON?.thoi_gian_quy_dinh_phut, hskt: byMa[HSKT_CP]?.thoi_gian_quy_dinh_phut };
   const { rows, total } = await repo.listCandidates({
     search, inputIds, qcId: byMa[QC_CP]?.id,
     khuonId: byMa.KHUON?.id, filmId: byMa.FILM?.id, mucId: byMa.MUC?.id,
@@ -581,11 +583,21 @@ async function listCandidates({ search, page, limit, offset, onlyQcReady = false
         //   còn 2 ngày ⇒ vàng. Đợt thiếu hạn ⇒ lùi về luật giờ lên MES (07:30–15:00 ⇒ 8h, 15:00–20:30 ⇒ 21h).
         // ⚠ Bị trạm khác TRẢ VỀ KỸ THUẬT (`kt_tra_ve_tg`, 07/10/2026) ⇒ gia hạn tới ít nhất lúc trả về + 1 giờ
         //   (`slaTheoGio.giaHanTraVeKt`) — KT kịp xác nhận lại mà không bị bắt nhập lý do nghẽn.
+        // ⚠ + HẠN TỪNG MỤC KT (Lead time V.1, 21/12/2026 — `slaTheoGio.slaReadyMuc`): Khuôn / HSKT theo SLA checklist, Film mới 24h,
+        //   Mực theo PA in (Máy 8h · Bàn/RB 4h). Người dùng chốt GIỮ CẢ 2 luật ⇒ lấy hạn SỚM HƠN. Gương SQL `hanReadyMucSql`
+        //   (bảng theo dõi Dashboard + bản đồ nghẽn).
         ...(() => {
           if (techDone) return { sla_phut: null };
           const moc = vao.length ? new Date(Math.min(...vao)) : r.tg_vao;
           const k = slaReadyHan(moc, han[0] || r.han_giao_hang, moc, readySla, readyCanhBao);
-          return { sla_phut: giaHanTraVeKt(k.sla, moc, r.kt_tra_ve_tg), canh_bao_truoc_phut: k.canhBao };
+          const y = ycNhom(g, r);
+          const can = ktCan(r.ten_khach_hang, y.yc, y.hskt, y.ep || !!r.kt_ep);
+          const mucXn = (ma, c) => ({ can: c, tg: it[ma]?.done ? it[ma].tg : null });
+          const sm = slaReadyMuc(moc, {
+            khuon: mucXn('KHUON', can.khuon), film: mucXn('FILM', can.film), muc: mucXn('MUC', can.muc), hskt: mucXn('HSKT', can.hskt),
+          }, slaMucKt, r.phuong_an_in);
+          const theoMuc = sm != null && (k.sla == null || sm < k.sla);
+          return { sla_phut: giaHanTraVeKt(theoMuc ? sm : k.sla, moc, r.kt_tra_ve_tg), canh_bao_truoc_phut: theoMuc ? readyCanhBao : k.canhBao };
         })(),
         film_nguoi: it.FILM?.nguoi || null, film_tg: it.FILM?.tg || null,
         khuon_nguoi: it.KHUON?.nguoi || null, khuon_tg: it.KHUON?.tg || null,

@@ -885,7 +885,6 @@ async function ghiPhanCongPhieu(phieu, { caTruongId, chuyenTruong, thoIn, toInId
 // ─── NGỪNG CHUYỀN: mốc NGÀY + GIỜ nhập tay ──────────────────────────────────
 // 'YYYY-MM-DD' + 'HH:MM' giờ VN ⇒ Date (offset +07:00 cố định, không phụ thuộc múi giờ máy chủ).
 // Thiếu ngày hoặc thiếu giờ ⇒ null: thiếu giờ = "bây giờ"; thiếu ngày = bản FE cũ, SQL tự đoán ngày như trước.
-const LECH_DONG_HO_MS = 2 * 60 * 1000; // đồng hồ máy xưởng lệch máy chủ vài chục giây — đừng chặn oan
 function mocNgungVn(ngay, gio, ten) {
   const n = String(ngay || '').trim();
   const g = String(gio || '').trim().slice(0, 5);
@@ -898,20 +897,13 @@ const hienMocVn = (d) => new Date(d).toLocaleString('vi-VN', {
   timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric', hour12: false,
 });
 // `bdBayGio` = ô giờ bắt đầu để trống (= lúc bấm). `tsBd` null mà không phải "bây giờ" (FE cũ) ⇒ không so được, bỏ qua.
+// NGỪNG CHUYỀN CHỈ LÀ GHI NHẬN (21/12/2026, người dùng): mốc nào cũng lưu được (kể cả giờ chưa tới / ngày đã qua) — CHỈ chặn khi
+//   kết thúc TRƯỚC bắt đầu (bằng nhau = 0 phút, vẫn cho lưu). Bỏ chặn "chưa tới" cũ (`MOC_NGUNG_TUONG_LAI`).
 function kiemMocNgung({ tsBd, tsKt, bdBayGio, bd = null }) {
-  const bayGio = Date.now();
-  if (tsBd && tsBd.getTime() > bayGio + LECH_DONG_HO_MS) {
-    throw new AppError(`Ngày giờ bắt đầu ngừng (${hienMocVn(tsBd)}) chưa tới — kiểm lại ngày bắt đầu`,
-      { status: 422, errorCode: 'MOC_NGUNG_TUONG_LAI' });
-  }
   if (!tsKt) return;
-  if (tsKt.getTime() > bayGio + LECH_DONG_HO_MS) {
-    throw new AppError(`Ngày giờ kết thúc (${hienMocVn(tsKt)}) chưa tới — chuyền chưa chạy lại thì để trống giờ kết thúc`,
-      { status: 422, errorCode: 'MOC_NGUNG_TUONG_LAI' });
-  }
-  const mocBd = bd || tsBd || (bdBayGio ? new Date(bayGio) : null);
-  if (mocBd && tsKt.getTime() <= new Date(mocBd).getTime()) {
-    throw new AppError(`Ngày giờ kết thúc (${hienMocVn(tsKt)}) phải SAU ngày giờ bắt đầu (${hienMocVn(mocBd)}${!bd && !tsBd ? ' — để trống = bây giờ' : ''})`,
+  const mocBd = bd || tsBd || (bdBayGio ? new Date() : null);
+  if (mocBd && tsKt.getTime() < new Date(mocBd).getTime()) {
+    throw new AppError(`Ngày giờ kết thúc (${hienMocVn(tsKt)}) không được trước ngày giờ bắt đầu (${hienMocVn(mocBd)}${!bd && !tsBd ? ' — để trống = bây giờ' : ''})`,
       { status: 422, errorCode: 'MOC_NGUNG_NGUOC' });
   }
 }
@@ -945,8 +937,9 @@ async function stopLine(phieuId, lyDo, actorId, gioBd = null, lyDoId = null, gio
   const noiDung = dm ? [dm.ten_ly_do, ghiChu].filter(Boolean).join(' — ') : ghiChu;
   if (!noiDung) throw new AppError('Chọn lý do ngừng chuyền', { status: 422, errorCode: 'NO_LY_DO' });
 
+  // Ghi nhận 1 lần ngừng ĐÃ XONG (có giờ kết thúc) thì không đụng lần đang ngừng ⇒ cho ghi; chỉ mở lần ngừng MỚI mới phải chờ lần cũ xong.
   const active = await repo.getActiveNgung(phieuId);
-  if (active) throw new AppError('Chuyền đang ngừng — hãy cho hoạt động lại trước', { status: 409, errorCode: 'ALREADY_STOPPED' });
+  if (active && !gioKt && !tsKt) throw new AppError('Chuyền đang ngừng — hãy cho hoạt động lại trước', { status: 409, errorCode: 'ALREADY_STOPPED' });
   const lenh = await repo.getLenhBasic(phieu.lenh_san_xuat_id);
   await repo.startNgung({
     phieuId, lenhId: phieu.lenh_san_xuat_id, chuyenId: lenh?.chuyen_id,

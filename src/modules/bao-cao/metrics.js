@@ -1,4 +1,5 @@
 'use strict';
+const { slaPhutTheoMaSql } = require('../../utils/slaTheoGio'); // giờ hành chánh (Lead time V.1)
 
 // =====================================================================
 // Catalog dữ liệu có sẵn cho báo cáo tự thiết kế (metric registry).
@@ -309,8 +310,8 @@ const DEFS = [
   { ma: 'DANG_NGHEN', ten: 'Đang nghẽn (quá SLA)', nhom: 'READY / dòng chảy (hiện tại)', don_vi: 'đợt',
     mo_ta: 'Số đợt vải đang ở 1 trạm quá thời gian SLA (now - tg_vao > SLA trạm). Cần migration 029 + SLA.',
     run: () => scalar(`SELECT count(*)::numeric AS v FROM ton_tram tt JOIN tram tr ON tr.id = tt.tram_id
-      WHERE tt.dot_vai_ve_id IS NOT NULL AND tr.thoi_gian_quy_dinh_phut IS NOT NULL
-        AND EXTRACT(EPOCH FROM (now() - tt.tg_vao))/60 > tr.thoi_gian_quy_dinh_phut`) },
+      WHERE tt.dot_vai_ve_id IS NOT NULL AND tr.thoi_gian_quy_dinh_phut > 0
+        AND EXTRACT(EPOCH FROM (now() - tt.tg_vao))/60 > ${slaPhutTheoMaSql('tr.ma_tram', 'tt.tg_vao', 'tr.thoi_gian_quy_dinh_phut')}`) },
 
   // ---------- SẢN XUẤT (hôm nay) ----------
   { ma: 'SL_IN_HOM_NAY', ten: 'Tổng SL in hôm nay', nhom: 'Sản xuất (hôm nay)', don_vi: 'pcs',

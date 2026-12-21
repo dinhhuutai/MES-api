@@ -9,6 +9,7 @@ const { lenhPhanInMatch } = require('../../utils/search');
 const { timTem } = require('../../utils/temPrefix');
 const { mauTim } = require('../../utils/timKiem');
 const { MOC_VAO_TEM } = require('../../utils/siSoTram');
+const { apSlaHc } = require('../../utils/slaTheoGio');
 const LS = require('../../utils/lichSuTim');
 const { kcsTachIdSql, laTemSuaSql, slKcsTachSql } = require('../../utils/temCon');
 const { vaoSuaDuocSql, xuLySql, daNhanSql, dangSuaSql, choNhanSql, coNhanSua } = require('../../utils/choSua');
@@ -136,6 +137,7 @@ async function listCandByCon(condExpr, { search = '', filters = {} } = {}, maTra
   addFilter(f.mauVai, 'info.mau_vai');
   addFilter(f.kichVai, 'info.kich_vai');
   addFilter(f.kichPhim, 'info.kich_phim');
+  if (f.ngc) { params.push(mauTim(f.ngc)); conds.push(require('../../utils/nhaGiaCong').lenhCoNgcSql('ls.id', `$${params.length}`)); }
   // Lọc CHUYỀN THỰC TẾ của tem (02/12/2026, OQC — `cs` của TEM_CTX = `chuyenTemSql`: chuyền lúc in / sửa tem → phiếu → lệnh).
   //   `maChuyen` = 1 hoặc nhiều mã cách dấu phẩy, so MÃ CHUẨN (`utils/maChuyen`) như dải "Theo dõi" — khớp BẰNG, không "chứa"
   //   (M1 không ăn M10A).
@@ -160,7 +162,8 @@ async function listCandByCon(condExpr, { search = '', filters = {} } = {}, maTra
   // Gửi SQL 1 dòng (IPS-safe). TEM_CTX không có comment '--' nên gộp an toàn.
   const sql = `${temCtx(maTrang, await chuyenTemSql())} WHERE ${conds.join(' AND ')} ORDER BY t.created_date`;
   const { rows } = await query(sql.replace(/\s+/g, ' '), params);
-  return rows;
+  // Sửa / OQC đếm giờ HÀNH CHÁNH (Lead time V.1 — `slaTheoGio.apSlaHc`, gương `hanSql` của bảng theo dõi Dashboard).
+  return apSlaHc(rows, TRAM_THEO_TRANG[maTrang] || 'KIEM');
 }
 // KCS: tem đã khô, còn phần chưa kiểm. Sửa: còn phần chờ sửa. OQC: còn phần chờ kiểm cuối.
 // (con_sua/con_oqc > 0 ⟹ đã qua KCS ⟹ đã khô — không cần lọc thêm da_qua_phoi.)

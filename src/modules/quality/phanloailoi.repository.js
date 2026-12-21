@@ -15,6 +15,9 @@ const { chuyenTemSql } = require('../../utils/temChuyen');
 const { mauTim } = require('../../utils/timKiem');
 const { timTem } = require('../../utils/temPrefix');
 const { dkTrang } = require('../../utils/phuongAnIn');
+const { leadTime, slaPhut } = require('../../utils/slaTheoGio');
+// Cảnh báo trước hạn PLL (phút) — như các màn chất lượng (30′).
+const PLL_CANH_BAO_PHUT = 30;
 // Dùng CHUNG biểu thức `con_kcs` với quality.repository (kẹp về 0 cho TEM CON — mig 091).
 const { conKcsSql } = require('./quality.repository');
 const { coOqcPllSql, huChoPhanLoaiSql } = require('../../utils/choSua');
@@ -123,6 +126,14 @@ async function listTheoNgay({ ngay = '', search = '', tinhTrang = '', page = 1, 
   ]);
   const dem = c.rows[0];
   const total = tinhTrang === 'CHUA' ? dem.chua : tinhTrang === 'DA' ? dem.da : dem.tat_ca;
+  // SLA PLL (Lead time V.1 — 8 giờ HÀNH CHÁNH từ lượt KCS cuối, `slaTheoGio` mốc PLL): chỉ tem CHƯA phân loại.
+  const slaPll = leadTime('pll_phut');
+  d.rows.forEach((r) => {
+    const tinh = !r.da_phan_loai && slaPll && r.tg_kcs;
+    r.tg_vao = tinh ? r.tg_kcs : null;
+    r.sla_phut = tinh ? slaPhut('PLL', r.tg_kcs, slaPll) : null;
+    r.canh_bao_truoc_phut = tinh ? PLL_CANH_BAO_PHUT : null;
+  });
   return { rows: d.rows, total, dem: { '': dem.tat_ca, CHUA: dem.chua, DA: dem.da } };
 }
 

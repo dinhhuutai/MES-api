@@ -6,7 +6,7 @@
 //   đổi tab không gọi lại API và không bao giờ ra 2 con số đá nhau.
 
 const repo = require('./thoigiantram.repository');
-const { slaReadyHan, slaQcReady, slaTestRun, giaHanTestRunLai } = require('../../utils/slaTheoGio');
+const { slaReadyHan, slaQcReady, slaTestRun, giaHanTestRunLai, slaPhut } = require('../../utils/slaTheoGio');
 
 const LOC_KEYS = ['timKiem', 'khach', 'don', 'maHang', 'codePhan', 'mauVai', 'chuyen',
   'loaiMoc', 'tuNgay', 'denNgay', 'trangThai'];
@@ -49,8 +49,11 @@ async function ganSlaDong(maTram, ds, slaMacDinh) {
       return { ...r, sla_phut: giaHanTestRunLai(slaTestRun(r.tg_vao, l.bd, slaMacDinh), r.tg_vao, l.xn_lai) };
     });
   }
+  // Giờ HÀNH CHÁNH (Lead time V.1): Release 1 · Sửa · OQC · Chờ giao (trạm FINISH) — gương `slaTheoGio.hanSql` của bảng theo dõi.
+  if (TRAM_HC[maTram]) return ds.map((r) => ({ ...r, sla_phut: slaPhut(TRAM_HC[maTram], r.tg_vao, slaMacDinh) }));
   return ds;
 }
+const TRAM_HC = { RELEASE_1: 'RELEASE_1', SUA: 'SUA', OQC: 'OQC', GIAO: 'FINISH' };
 
 async function duLieu(q = {}) {
   const loc = layLoc(q);
@@ -79,7 +82,7 @@ async function duLieu(q = {}) {
     ds.forEach((r) => rows.push({ ...r, ma_tram: t.ma }));
   });
   // Gắn SLA từng dòng cho 2 trạm có luật riêng (song song, không chặn nhau).
-  await Promise.all(['READY_KT', 'READY_QC', 'TEST_RUN'].map(async (ma) => {
+  await Promise.all(['READY_KT', 'READY_QC', 'TEST_RUN', ...Object.keys(TRAM_HC)].map(async (ma) => {
     const idx = rows.map((r, i) => (r.ma_tram === ma ? i : -1)).filter((i) => i >= 0);
     if (!idx.length) return;
     const moi = await ganSlaDong(ma, idx.map((i) => rows[i]), tram.find((x) => x.ma === ma).sla_phut);

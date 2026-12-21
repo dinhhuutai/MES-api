@@ -14,4 +14,8 @@ const khoaNgcLenhSql = (lenhCol) => `COALESCE((SELECT string_agg(DISTINCT ${khoa
 
 const tenNgc = (k) => (k ? k : '(trống)');
 
-module.exports = { khoaNgc, khoaNgcSql, khoaNgcLenhSql, tenNgc };
+// LỌC "NHÀ GIA CÔNG" CỦA LỆNH (21/12/2026 — ô lọc NGC ở KCS · Sửa · OQC · Giao hàng): lệnh có đợt mà NGC khớp mẫu `thamSo`
+//   (`~*`, tham số đã qua `mauTim`). Cùng cột "Nhà gia công" của dòng (= các NGC của đợt trong lệnh).
+const lenhCoNgcSql = (lenhCol, thamSo) => `EXISTS (SELECT 1 FROM lenh_sx_dot_vai lngc JOIN dot_vai_ve dngc ON dngc.id = lngc.dot_vai_ve_id WHERE lngc.lenh_san_xuat_id = ${lenhCol} AND dngc.nha_gia_cong ~* ${thamSo})`;
+
+module.exports = { khoaNgc, khoaNgcSql, khoaNgcLenhSql, tenNgc, lenhCoNgcSql };

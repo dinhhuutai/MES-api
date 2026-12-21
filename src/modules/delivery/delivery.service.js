@@ -19,12 +19,12 @@ const { maTemNhan } = require('../../utils/temPrefix');
 
 // Dùng chung 2 màn (xem `repo.listTemGiao`): `SAN_SANG` = Giao hàng · `CHO_TICH` = Tích tem giao hàng.
 async function dsTemGiao(q = {}, cheDo) {
-  const { search, ngayTu, ngayDen, hanTu, hanDen, tichTu, tichDen, tem, khach, don, maHang, mauVai, kichVai, kichPhim } = q;
+  const { search, ngayTu, ngayDen, hanTu, hanDen, tichTu, tichDen, tem, khach, don, maHang, mauVai, kichVai, kichPhim, ngc } = q;
   const nap = cheDo === 'CHO_TICH' ? repo.listTemChoTich : repo.listTemSanSang;
   const ngay = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : '');
   const rows = await nap({
     search: search || '',
-    filters: { tem, khach, don, maHang, mauVai, kichVai, kichPhim },
+    filters: { tem, khach, don, maHang, mauVai, kichVai, kichPhim, ngc },
     ngayTu: ngayTu || '', ngayDen: ngayDen || '',
     // "Ngày giao" (= hạn giao) — 14/10/2026. Chỉ nhận đúng 'YYYY-MM-DD' (chuỗi lạ ⇒ bỏ lọc, không lỗi 500).
     hanTu: ngay(hanTu), hanDen: ngay(hanDen),

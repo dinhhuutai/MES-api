@@ -11,6 +11,8 @@ if [[ "$CHE_DO" != "thu" && "$CHE_DO" != "that" ]] || [ ! -f "$FILE" ]; then
   echo "Cách dùng: $0 thu|that sao-luu/<file>.dump"; exit 1
 fi
 TEN=$(basename "$FILE")
+# File rỗng / hỏng (vd pg_dump sai mật khẩu) ⇒ dừng TRƯỚC khi xóa DB.
+docker compose exec -T db pg_restore -l "/sao-luu/$TEN" </dev/null >/dev/null 2>&1 || { echo "File $TEN rỗng hoặc hỏng — dừng, chưa đụng DB."; exit 1; }
 
 read -r -p "Sẽ XÓA DB THLA trên máy ảo này và nạp lại từ $TEN (chế độ $CHE_DO). Gõ CO để tiếp tục: " XN
 [ "$XN" = "CO" ] || { echo "Đã hủy."; exit 1; }

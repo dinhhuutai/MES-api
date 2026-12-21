@@ -26,6 +26,7 @@ const SO_NGAY = 14;
 const SO_CHUYEN = [5, 8]; // số chuyền chạy cùng lúc cho chọn
 const MAC_DINH = {
   nghi_phan_in: 120, // phút dọn máy giữa 2 phần in không nối tiếp được (cùng kích vải + kích phim / cùng màu mực ⇒ 0, ở FE `xepLich.js`)
+  nghi_phan_in_may: {}, // 21/12/2026: phút dọn máy RIÊNG từng máy { M1: 90 } — máy không ghi ⇒ `nghi_phan_in` (FE `xepLich caiDatMay`)
   so_chuyen: 5, // số chuyền chạy CÙNG LÚC (số tổ thợ) — chọn 5..8
   nghi_ca: 60, // phút nghỉ trong 1 ca (file định mức: kíp 12 giờ tính 11 giờ)
   toc_do: 'DINH_MUC', // 'DINH_MUC' | 'THUC_TE' (nhân tỉ lệ tốc độ thật 21 ngày của từng máy)
@@ -37,6 +38,7 @@ const MAC_DINH = {
 const gopCaiDat = (luu) => ({
   ...MAC_DINH, ...(luu || {}),
   phut_vong: { ...PHUT_VONG, ...((luu && luu.phut_vong) || {}) },
+  nghi_phan_in_may: { ...((luu && luu.nghi_phan_in_may) || {}) },
   ca_doi: { ...((luu && luu.ca_doi) || {}) },
 });
 
@@ -163,6 +165,15 @@ async function luuCaiDat(body = {}, actorId) {
       out.toc_do = body.toc_do;
     }
     if (body.nghi_chu_nhat !== undefined) out.nghi_chu_nhat = !!body.nghi_chu_nhat;
+    // Ô trống / null ⇒ bỏ số riêng, máy đó về số chung.
+    if (body.nghi_phan_in_may && typeof body.nghi_phan_in_may === 'object') {
+      out.nghi_phan_in_may = { ...cu.nghi_phan_in_may };
+      Object.entries(body.nghi_phan_in_may).forEach(([ma, v]) => {
+        if (!may.includes(ma)) return;
+        if (v === null || v === '') delete out.nghi_phan_in_may[ma];
+        else out.nghi_phan_in_may[ma] = soTrong(v, 0, 720, `Dọn máy giữa 2 phần in của ${ma} (phút)`);
+      });
+    }
     if (body.phut_vong && typeof body.phut_vong === 'object') {
       out.phut_vong = { ...cu.phut_vong };
       Object.entries(body.phut_vong).forEach(([ma, v]) => { if (may.includes(ma)) out.phut_vong[ma] = soTrong(v, 1, 120, `Phút / vòng của ${ma}`); });

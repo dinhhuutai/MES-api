@@ -30,6 +30,7 @@ const { docFinish } = require('../quality/finishPhanIn');
 const { PIN_CUA_TEM, LENH_DOT } = require('../quality/danhSachFinish');
 const { lenhTinhGiaoSql } = require('../../utils/luongSanXuat');
 const dieuPhoi = require('../finish/baoCaoTongFinish');
+const { leadTime, hanMs, slaPhut } = require('../../utils/slaTheoGio');
 
 const AUDIT_DONE = 'phan_in_done_delivery';
 const AUDIT_DIEU_PHOI_DONE = 'done_dieu_phoi';
@@ -70,6 +71,7 @@ async function docGiao(ids, db = { query }) {
         FROM ta GROUP BY phan_in_id),
     ph AS (SELECT ta.phan_in_id, count(DISTINCT gh.id)::int AS so_phieu,
              string_agg(DISTINCT gh.ma_phieu_giao, ', ') AS ma_phieu, to_char(max(${NGAY_GIAO}), 'YYYY-MM-DD') AS ngay_giao_cuoi,
+             max(COALESCE(gh.updated_date, gh.created_date)) AS tg_giao_cuoi,
              array_agg(DISTINCT gh.id::text) AS phieu_ids
         FROM ta JOIN giao_hang_tem gt ON gt.tem_id = ta.id JOIN giao_hang gh ON gh.id = gt.giao_hang_id AND gh.trang_thai = 'DA_GIAO'
        GROUP BY ta.phan_in_id),
@@ -89,7 +91,7 @@ async function docGiao(ids, db = { query }) {
        WHERE a.ten_bang = '${AUDIT_DIEU_PHOI_DONE}' AND a.id_ban_ghi IN (SELECT u::text FROM ung)
        ORDER BY a.id_ban_ghi, a.thoi_gian DESC, a.id DESC)
     SELECT ung.u AS phan_in_id, COALESCE(ag.sl_qua_oqc, 0) AS sl_qua_oqc, COALESCE(ag.sl_giao, 0) AS sl_giao,
-      COALESCE(ag.con_giao, 0) AS con_giao, COALESCE(ph.so_phieu, 0) AS so_phieu, ph.ma_phieu, ph.ngay_giao_cuoi, ph.phieu_ids,
+      COALESCE(ag.con_giao, 0) AS con_giao, COALESCE(ph.so_phieu, 0) AS so_phieu, ph.ma_phieu, ph.ngay_giao_cuoi, ph.tg_giao_cuoi, ph.phieu_ids,
       CASE WHEN xn.hanh_dong = 'XAC_NHAN_DONE' THEN jsonb_build_object('tg', xn.thoi_gian, 'ngay', ${NGAY('xn.thoi_gian')},
         'ghi_chu', xn.ghi_chu, 'nguoi', xn.ho_ten) END AS xac_nhan_done,
       CASE WHEN kn.hanh_dong = 'KY_NHAN_KH' THEN jsonb_build_object('tg', kn.thoi_gian, 'ngay', ${NGAY('kn.thoi_gian')},
@@ -207,6 +209,39 @@ function danhSachDone(tuNgay, denNgay, cheDo, gomHeThong = false) {
       }).sort(sapXep),
     };
   }, 15000);
+}
+
+// ─── CHỐT FINISH (Lead time V.1 DC-41, 21/12/2026): từ lúc FINISH tới lúc DONE ≤ `chot_finish_phut` giờ HÀNH CHÁNH ─────────
+//   Mốc finish = giờ Chuyển finish tay, không thì giờ tích tem giao muộn nhất (như `nguonSiSoFinish`). Mốc DONE = giờ điều kiện
+//   đạt SAU CÙNG (phiếu giao cuối · ký nhận · TP BH xác nhận — giờ của `ngay_done`). Gắn vào dòng Danh sách ĐÃ finish:
+//   `tg_finish` · `han_chot_finish` · `tg_done` · `chot_finish_tre` + cặp `tg_vao`/`sla_phut` (dòng chưa DONE) cho `evalSla` FE.
+const CHOT_FINISH_CANH_BAO_PHUT = 60;
+const tgFinish = (f) => (f.finish ? ((f.chuyen_finish && f.chuyen_finish.tg) || f.tg_tich || null) : null);
+const msTg = (v) => (v ? new Date(v).getTime() : NaN);
+function tgDone(g) {
+  const ds = [g && g.tg_giao_cuoi, g && g.ky_nhan && g.ky_nhan.tg, g && g.xac_nhan_done && g.xac_nhan_done.tg]
+    .map(msTg).filter((x) => !Number.isNaN(x));
+  return ds.length ? new Date(Math.max(...ds)).toISOString() : null;
+}
+async function ganChotFinish(rows) {
+  const n = leadTime('chot_finish_phut');
+  const ds = n ? rows.filter((r) => tgFinish(r)) : [];
+  if (!ds.length) return rows;
+  const giao = await docGiao(ds.map((r) => r.phan_in_id));
+  const bayGio = Date.now();
+  ds.forEach((r) => {
+    const tf = tgFinish(r);
+    const g = giao.get(String(r.phan_in_id)) || null;
+    const daDone = danhGiaDone(r, g).done;
+    const han = hanMs('CHOT_FINISH', tf, n);
+    const td = daDone ? tgDone(g) : null;
+    Object.assign(r, {
+      tg_finish: tf, han_chot_finish: han != null ? new Date(han).toISOString() : null, da_done: daDone, tg_done: td,
+      chot_finish_tre: han != null && (td ? msTg(td) : bayGio) > han,
+      tg_vao: tf, sla_phut: daDone ? null : slaPhut('CHOT_FINISH', tf, n), canh_bao_truoc_phut: daDone ? null : CHOT_FINISH_CANH_BAO_PHUT,
+    });
+  });
+  return rows;
 }
 
 // ─── GHI ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -357,5 +392,5 @@ const lichSuDieuPhoiDone = (phanInId) => dieuPhoi.lichSuDieuPhoi(phanInId, AUDIT
 
 module.exports = {
   AUDIT_DONE, AUDIT_DIEU_PHOI_DONE, danhSachDone, docDone, docGiao, ungVien, danhGiaDone, ghiChuDone, xacNhanDone, huyXacNhanDone,
-  kyNhanNhieu, huyKyNhan, traCuuKyNhan, luuDieuPhoiDone, lichSuDieuPhoiDone,
+  kyNhanNhieu, huyKyNhan, traCuuKyNhan, luuDieuPhoiDone, lichSuDieuPhoiDone, ganChotFinish,
 };

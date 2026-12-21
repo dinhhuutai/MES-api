@@ -159,6 +159,8 @@ async function sqlFinish(ung) {
       COALESCE(ch.chuyen, '[]') AS chuyen, ch.ma_chuyen,
       to_char((SELECT min(hv.han_giao_hang) FROM dot_vai_ve hv WHERE hv.phan_in_id = ung.phan_in_id
         AND hv.trang_thai NOT IN ('DA_GOP', 'DA_HUY')), 'YYYY-MM-DD') AS han_giao_hang,
+      (SELECT string_agg(DISTINCT nv.nha_gia_cong, ', ') FROM dot_vai_ve nv WHERE nv.phan_in_id = ung.phan_in_id
+        AND nv.trang_thai NOT IN ('DA_GOP', 'DA_HUY') AND nv.nha_gia_cong IS NOT NULL) AS nha_gia_cong,
       ${NGAY('kq.tg')} AS ngay_cap_nhat_ket_qua,
       CASE WHEN tc.hanh_dong = 'CHUYEN_FINISH' THEN jsonb_build_object('tg', tc.thoi_gian, 'ngay', ${NGAY('tc.thoi_gian')},
         'ly_do', tc.ly_do, 'nguoi', tc.ho_ten, 'loai_ngoai_le', tc.loai_ngoai_le, 'sl_dat', tc.sl_dat_luc, 'sldh', tc.sldh_luc) END AS chuyen_finish,
@@ -221,6 +223,8 @@ function danhSachFinishPhanIn(tuNgay, denNgay, gomHeThong = false, cheDo = 'FINI
     const giu = cd !== 'FINISH'
       ? rows.filter((r) => !r.finish)
       : rows.filter((r) => r.finish && r.ngay_finish && r.ngay_finish >= tuNgay && r.ngay_finish <= denNgay);
+    // Chốt Finish (Lead time V.1 — finish → DONE ≤ 8 giờ HC): chỉ danh sách ĐÃ finish. require muộn: doneDelivery cần module này.
+    if (cd === 'FINISH') await require('../delivery/doneDelivery').ganChotFinish(giu);
     return {
       meta: { tu_ngay: cd === 'CHUA_TAT_CA' ? null : tuNgay, den_ngay: denNgay, ngay_tieu_de: denNgay, gom_he_thong: !!gomHeThong,
         che_do: cd === 'CHUA_TAT_CA' ? 'CHUA' : cd, tat_ca: cd === 'CHUA_TAT_CA' },
@@ -228,6 +232,51 @@ function danhSachFinishPhanIn(tuNgay, denNgay, gomHeThong = false, cheDo = 'FINI
       items: giu.map((r) => dongHienThi(r, cd)).sort(sapXep),
       muc_tieu: mucTieu.map((r) => ({ ...r, so_luong_don_hang: Number(r.so_luong_don_hang) || 0, slnv: Number(r.slnv) || 0 })),
     };
+  }, 15000);
+}
+
+// MỤC TIÊU FINISH CỦA 1 NGÀY — đủ cột như danh sách (21/12/2026, sheet "Mục tiêu finish" trong Excel Danh sách đã / chưa finish):
+//   tập = khối MỤC TIÊU của màn (`docMucTieu`: phần in có đợt sống hạn giao đúng `ngay`), mỗi phần in chấm 7 điều kiện như danh
+//   sách (`docFinish` IDS) ⇒ dòng hiển thị (finish ⇒ ngày finish, chưa ⇒ điều kiện thiếu ở Ghi chú). Sắp như danh sách.
+function mucTieuFinish(ngay) {
+  return nhoDoc('muc-tieu-finish', { ngay }, async () => {
+    const ids = (await docMucTieu(ngay)).map((r) => String(r.phan_in_id));
+    if (!ids.length) return [];
+    const rows = await docFinish({ cheDo: 'IDS', ids });
+    return rows.map((r) => dongHienThi(r, r.finish ? 'FINISH' : 'CHUA')).sort(sapXep);
+  }, 15000);
+}
+
+// SỬA TRỄ HẠN (21/12/2026 — nút "Sửa trễ hạn (N)" của Danh sách chưa finish, để hối sửa cho kịp finish):
+//   tem đang ở trạm Sửa (đúng danh sách màn Sửa — `quality.service.listSuaCandidates`, cùng mốc vào + SLA giờ hành chánh)
+//   mà ĐÃ QUÁ SLA (`utils/sla.slaStatus` = NGHEN — dòng đỏ ở màn Sửa), thuộc phần in CHƯA finish (chấm 7 điều kiện `docFinish`).
+//   Phần in của tem = `PIN_CUA_TEM` (như mọi số của danh sách finish). Trễ nhất trước.
+function suaTreHan() {
+  return nhoDoc('sua-tre-han', {}, async () => {
+    const { slaStatus } = require('../../utils/sla');
+    const now = Date.now();
+    const tre = (await require('./quality.service').listSuaCandidates({}))
+      .map((r) => ({ ...r, phut_o: r.tg_vao ? Math.floor((now - new Date(r.tg_vao).getTime()) / 60000) : 0 }))
+      .filter((r) => slaStatus(r.phut_o, r.sla_phut, r.canh_bao_truoc_phut) === 'NGHEN');
+    if (!tre.length) return [];
+    const { rows: pins } = await query(`SELECT t.id AS tem_id, ${PIN_CUA_TEM} AS phan_in_id FROM tem t
+      JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
+      WHERE t.id = ANY($1::uuid[])`.replace(/\s+/g, ' '), [tre.map((r) => r.tem_id)]);
+    const pinCuaTem = new Map(pins.map((x) => [String(x.tem_id), x.phan_in_id && String(x.phan_in_id)]));
+    const ids = [...new Set(pins.map((x) => x.phan_in_id && String(x.phan_in_id)).filter(Boolean))];
+    if (!ids.length) return [];
+    const chua = new Map((await docFinish({ cheDo: 'IDS', ids })).filter((f) => !f.finish).map((f) => [String(f.phan_in_id), f]));
+    return tre.map((r) => {
+      const f = chua.get(pinCuaTem.get(String(r.tem_id)));
+      if (!f) return null;
+      return {
+        tem_id: r.tem_id, ma_tem: r.ma_tem, dang_sua: Number(r.con_sua) || 0, con_sua_tong: Number(r.con_sua_tong ?? r.con_sua) || 0,
+        tg_vao: r.tg_vao, sla_phut: Number(r.sla_phut) || 0, phut_o: r.phut_o, phut_tre: r.phut_o - (Number(r.sla_phut) || 0),
+        nha_gia_cong: r.nha_gia_cong || null, ca: r.ca || null,
+        phan_in_id: f.phan_in_id, ten_khach_hang: f.ten_khach_hang, ma_don_hang: f.ma_don_hang, ma_hang: f.ma_hang,
+        ma_phan: f.ma_phan, mau_vai: f.mau_vai, so_luong_don_hang: f.so_luong_don_hang, han_giao_hang: f.han_giao_hang,
+      };
+    }).filter(Boolean).sort((a, b) => b.phut_tre - a.phut_tre);
   }, 15000);
 }
 
@@ -363,4 +412,4 @@ async function datMoDieuKien(phanInId, mo, lyDo, actorId) {
   return kq;
 }
 
-module.exports = { lenhXongSql, nguonSiSoFinish, docFinish, idsUngVien, idsSapXep, danhSachFinishPhanIn, danhSachMoDieuKien, chuyenFinish, huyChuyenFinish, datMoDieuKien };
+module.exports = { lenhXongSql, nguonSiSoFinish, docFinish, idsUngVien, idsSapXep, danhSachFinishPhanIn, mucTieuFinish, suaTreHan, danhSachMoDieuKien, chuyenFinish, huyChuyenFinish, datMoDieuKien };

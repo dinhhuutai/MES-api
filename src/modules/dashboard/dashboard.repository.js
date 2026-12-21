@@ -5,8 +5,9 @@ const { chuyenTemSql } = require('../../utils/temChuyen');
 const ordersRepo = require('../orders/orders.repository');
 const { dotStageCase, readyFallback, ORDER_SQL_ARRAY } = require('../../utils/stage');
 const { thuTuLenhDotSql } = require('../../utils/luongSanXuat');
-const { techDoneSql, mocDotMucSql, qcDotSql, ktTraVeSql } = require('../../utils/tech');
-const { slaReadyHanSql, canhBaoReadyHanSql, slaQcReadySql, slaTestRunSql, canhBaoTestRunSql, gioSxKhSql, giaHanTraVeKtSql, giaHanTestRunLaiSql } = require('../../utils/slaTheoGio');
+const { techDoneSql, mocDotMucSql, qcDotSql, ktTraVeSql, hsktMocPinSql } = require('../../utils/tech');
+const { slaReadyHanSql, canhBaoReadyHanSql, slaQcReadySql, slaTestRunSql, canhBaoTestRunSql, gioSxKhSql, giaHanTraVeKtSql, giaHanTestRunLaiSql,
+  slaPhutTheoMaSql, hanSxDangChaySql, hanReadyMucSql, paPinSql } = require('../../utils/slaTheoGio');
 const { LENH_CHO_KH_SQL, MOC_TRA_VE_KH_SQL, LOAI_TRA_VE_KH } = require('../../utils/traVeKeHoach');
 // Hiển thị theo PHƯƠNG ÁN IN — cấu hình động từng trang (mig 067), mặc định BẬT HẾT = không lọc.
 const { dkTrang } = require('../../utils/phuongAnIn');
@@ -20,6 +21,9 @@ const { kcsTachIdSql, slKcsTachSql } = require('../../utils/temCon');
 const KT_DONE_FLOW = techDoneSql('b.ten_khach_hang', 'COALESCE(kt.hk,false)', 'COALESCE(kt.hf,false)', 'COALESCE(kt.hm,false)', 'b.phan_in_id');
 
 // Đợt vải gắn lệnh trên chuyền loại GIA_CONG (gia công) — ở OQC KHÔNG tính SLA (sla_phut=0 ⇒ luôn OK).
+// Lệnh GIA CÔNG (chuyền loại GIA_CONG hoặc lệnh đang ở nhà gia công): tem của nó (13 · HT) có `sl_kcs_dat` = SL hàng về
+//   mà KHÔNG qua KCS ⇒ mọi số "KCS" của Dashboard BỎ HẲN tem gia công (21/12/2026, người dùng chốt).
+const LENH_GIA_CONG = (ls) => `(${ls}.trang_thai='GIA_CONG' OR EXISTS (SELECT 1 FROM chuyen_san_xuat gcs JOIN loai_chuyen glc ON glc.id=gcs.loai_chuyen_id WHERE gcs.id=${ls}.chuyen_id AND glc.ma_loai='GIA_CONG'))`;
 const GIA_CONG_DOT = (dv) => `EXISTS (SELECT 1 FROM lenh_sx_dot_vai lsd JOIN lenh_san_xuat ls ON ls.id=lsd.lenh_san_xuat_id AND ls.trang_thai<>'HUY' JOIN chuyen_san_xuat cs ON cs.id=ls.chuyen_id JOIN loai_chuyen lc ON lc.id=cs.loai_chuyen_id WHERE lsd.dot_vai_ve_id=${dv} AND lc.ma_loai='GIA_CONG')`;
 
 const groupMap = (rows, keyCol, valCol = 'n') =>
@@ -349,6 +353,7 @@ function stageCountsCached() {
 async function chartDetail() {
   const dkPain = await dkTrang('DB_TONG_QUAN', 'pin', 'pin.id');
   // OQC: chờ = tem đã tới OQC chưa kiểm (con_oqc); đã xác nhận = đã qua OQC (sổ cái sl_oqc_dat) — tách nguồn KCS(15-)/Sửa(17-).
+  //   BỎ tem gia công (`LENH_GIA_CONG` — không qua KCS, 21/12/2026).
   const oqcSql = `SELECT
       COALESCE(SUM(GREATEST(COALESCE(t.sl_kcs_dat,0) - ${slKcsTachSql('t')} - (COALESCE(t.sl_oqc_dat,0) - COALESCE(t.sl_oqc_dat_sua,0)),0)),0)::int AS kcs_cho,
       COALESCE(SUM(GREATEST(COALESCE(t.sl_oqc_dat,0) - COALESCE(t.sl_oqc_dat_sua,0),0)),0)::int AS kcs_dat,
@@ -357,7 +362,7 @@ async function chartDetail() {
       COALESCE(SUM(COALESCE(t.sl_oqc_dat,0)),0)::int AS tong_dat
     FROM tem t JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id
     JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id AND ls.trang_thai <> 'HUY'
-    WHERE t.trang_thai <> 'HUY'`;
+    WHERE t.trang_thai <> 'HUY' AND NOT ${LENH_GIA_CONG('ls')}`;
   let oqc;
   try {
     const { rows } = await query(oqcSql.replace(/\s+/g, ' '));
@@ -370,7 +375,7 @@ async function chartDetail() {
         COALESCE(SUM(GREATEST((COALESCE(t.sl_kcs_dat,0)+COALESCE(t.sl_sua_dat,0)-COALESCE(t.sl_sua_tach,0)) - COALESCE(t.sl_oqc_dat,0),0)),0)::int AS tong_cho,
         COALESCE(SUM(COALESCE(t.sl_oqc_dat,0)),0)::int AS tong_dat
       FROM tem t JOIN phieu_san_xuat ps ON ps.id=t.phieu_san_xuat_id
-      JOIN lenh_san_xuat ls ON ls.id=ps.lenh_san_xuat_id AND ls.trang_thai<>'HUY' WHERE t.trang_thai<>'HUY'`;
+      JOIN lenh_san_xuat ls ON ls.id=ps.lenh_san_xuat_id AND ls.trang_thai<>'HUY' WHERE t.trang_thai<>'HUY' AND NOT ${LENH_GIA_CONG('ls')}`;
     const { rows } = await query(fb.replace(/\s+/g, ' '));
     const r = rows[0] || {};
     oqc = { kcs_cho: r.tong_cho || 0, kcs_dat: r.tong_dat || 0, sua_cho: 0, sua_dat: 0, tong_cho: r.tong_cho || 0, tong_dat: r.tong_dat || 0 };
@@ -454,7 +459,7 @@ async function tinhTrangActiveRows() {
     `SELECT dv.phan_in_id, tr.ma_tram, tr.ten_tram,
             CASE WHEN tr.ma_tram='OQC' AND ${GIA_CONG_DOT('dv.id')} THEN 0
                  WHEN tr.ma_tram='CHO_KHO' THEN tr.thoi_gian_quy_dinh_phut + COALESCE(pi.thoi_gian_cho_kho_phut, 60)
-                 ELSE tr.thoi_gian_quy_dinh_phut END AS sla_phut, tr.canh_bao_truoc_phut,
+                 ELSE ${slaPhutTheoMaSql('tr.ma_tram', 'tt.tg_vao', 'tr.thoi_gian_quy_dinh_phut')} END AS sla_phut, tr.canh_bao_truoc_phut,
             floor(EXTRACT(EPOCH FROM (now() - tt.tg_vao)) / 60)::int AS phut_da_o,
             pi.ma_phan, pi.mau_vai, pi.kich_vai, pi.kich_phim,
             mh.ma_hang, dh.ma_don_hang, kh.ten_khach_hang
@@ -707,6 +712,7 @@ async function flowRows(tramMa = '') {
       SELECT lk.dot_vai_ve_id,
              COALESCE(SUM(t.so_luong) FILTER (WHERE t.trang_thai<>'HUY'),0)::int AS pcs,
              min(t.created_date) AS tem_tg,
+             max(t.created_date) FILTER (WHERE t.trang_thai<>'HUY' AND t.tem_goc_id IS NULL) AS tem_cuoi,
              bool_or(t.trang_thai='DA_GIAO') AS has_giao,
              bool_or(t.trang_thai='OQC_DAT') AS has_oqcdat,
              bool_or(t.trang_thai='CHO_OQC') AS has_choqc,
@@ -740,7 +746,10 @@ async function flowRows(tramMa = '') {
              bool_or(c.ma_checkpoint='KHUON' AND kq.trang_thai='DAT') AS hk,
              bool_or(c.ma_checkpoint='FILM' AND kq.trang_thai='DAT') AS hf,
              bool_or(c.ma_checkpoint='MUC' AND kq.trang_thai='DAT') AS hm,
-             max(COALESCE(kq.tg_xac_nhan, kq.created_date)) FILTER (WHERE kq.trang_thai = 'DAT') AS kt_tg
+             max(COALESCE(kq.tg_xac_nhan, kq.created_date)) FILTER (WHERE kq.trang_thai = 'DAT') AS kt_tg,
+             max(COALESCE(kq.tg_xac_nhan, kq.created_date)) FILTER (WHERE kq.trang_thai = 'DAT' AND c.ma_checkpoint='KHUON') AS khuon_tg,
+             max(COALESCE(kq.tg_xac_nhan, kq.created_date)) FILTER (WHERE kq.trang_thai = 'DAT' AND c.ma_checkpoint='FILM') AS film_tg,
+             max(COALESCE(kq.tg_xac_nhan, kq.created_date)) FILTER (WHERE kq.trang_thai = 'DAT' AND c.ma_checkpoint='MUC') AS muc_tg
       FROM ket_qua_checkpoint kq JOIN checkpoint c ON c.id = kq.checkpoint_id
       WHERE c.ma_checkpoint IN ('KHUON','FILM','MUC')
       GROUP BY kq.phan_in_id
@@ -775,10 +784,15 @@ async function flowRows(tramMa = '') {
            cur.ma_tram, tr.ten_tram, tr.thu_tu,
            CASE WHEN cur.ma_tram='OQC' AND COALESCE(gc.is_gia_cong,false) THEN 0
                 WHEN cur.ma_tram='READY' AND ${KT_DONE_FLOW} THEN ${slaQcReadySql('kt.kt_tg', 'qcp.sla')}
-                WHEN cur.ma_tram='READY' THEN ${giaHanTraVeKtSql(slaReadyHanSql('tv.tg_vao', 'b.han_giao_hang', 'b.dv_tg', 'tr.thoi_gian_quy_dinh_phut'), 'tv.tg_vao', ktTraVeSql('b.phan_in_id'))}
+                WHEN cur.ma_tram='READY' THEN ${giaHanTraVeKtSql(`LEAST(${slaReadyHanSql('tv.tg_vao', 'b.han_giao_hang', 'b.dv_tg', 'tr.thoi_gian_quy_dinh_phut')},
+                  GREATEST(1, ceil(EXTRACT(EPOCH FROM (${hanReadyMucSql('tv.tg_vao', { khach: 'b.ten_khach_hang', pin: 'b.phan_in_id',
+                    khuon: 'kt.khuon_tg', film: 'kt.film_tg', muc: 'kt.muc_tg', hskt: hsktMocPinSql('b.phan_in_id'), pa: paPinSql('b.phan_in_id') })} - tv.tg_vao)) / 60))::int)`,
+                  'tv.tg_vao', ktTraVeSql('b.phan_in_id'))}
                 WHEN cur.ma_tram='TEST_RUN' THEN ${giaHanTestRunLaiSql(slaTestRunSql('tv.tg_vao', 'lk.lenh_bd_kh', 'tr.thoi_gian_quy_dinh_phut'), 'tv.tg_vao', 'xkh.xn_lai')}
                 WHEN cur.ma_tram='CHO_KHO' THEN tr.thoi_gian_quy_dinh_phut + COALESCE(b.cho_kho_phut, 60)
-                ELSE tr.thoi_gian_quy_dinh_phut END AS sla_phut,
+                WHEN cur.ma_tram='SAN_XUAT' AND COALESCE(ph.co_chay, false) AND ${hanSxDangChaySql('ph.phieu_tg', 'ta.tem_cuoi')} IS NOT NULL
+                  THEN GREATEST(1, ceil(EXTRACT(EPOCH FROM (${hanSxDangChaySql('ph.phieu_tg', 'ta.tem_cuoi')} - tv.tg_vao)) / 60))::int
+                ELSE ${slaPhutTheoMaSql('cur.ma_tram', 'tv.tg_vao', 'tr.thoi_gian_quy_dinh_phut')} END AS sla_phut,
            CASE WHEN cur.ma_tram='READY' AND ${KT_DONE_FLOW} THEN qcp.cb
                 WHEN cur.ma_tram='READY' THEN ${canhBaoReadyHanSql('b.han_giao_hang', 'tr.canh_bao_truoc_phut')}
                 WHEN cur.ma_tram='TEST_RUN' THEN ${canhBaoTestRunSql('lk.lenh_bd_kh', 'tr.canh_bao_truoc_phut')}
@@ -858,7 +872,7 @@ async function flowTimeline(dotVaiId) {
       [dotVaiId]
     ),
     query(
-      `SELECT tr.ma_tram, tr.ten_tram, tt.tg_vao, tr.thoi_gian_quy_dinh_phut AS sla_phut,
+      `SELECT tr.ma_tram, tr.ten_tram, tt.tg_vao, ${slaPhutTheoMaSql('tr.ma_tram', 'tt.tg_vao', 'tr.thoi_gian_quy_dinh_phut')} AS sla_phut,
               tr.canh_bao_truoc_phut,
               floor(EXTRACT(EPOCH FROM (now() - tt.tg_vao)) / 60)::int AS phut_da_o
        FROM ton_tram tt JOIN tram tr ON tr.id = tt.tram_id
@@ -1706,7 +1720,7 @@ async function nghenTramEpisodes({ from, to, tram = '' }) {
             tr.ma_tram, tr.ten_tram, tr.thu_tu,
             CASE WHEN tr.ma_tram='OQC' AND ${GIA_CONG_DOT('dv.id')} THEN 0
                  WHEN tr.ma_tram='CHO_KHO' THEN tr.thoi_gian_quy_dinh_phut + COALESCE(pi.thoi_gian_cho_kho_phut, 60)
-                 ELSE tr.thoi_gian_quy_dinh_phut END AS sla_phut, tr.canh_bao_truoc_phut,
+                 ELSE ${slaPhutTheoMaSql('tr.ma_tram', 'ls.tg_bd', 'tr.thoi_gian_quy_dinh_phut')} END AS sla_phut, tr.canh_bao_truoc_phut,
             ls.tg_bd AS tg_vao, ls.tg_kt AS tg_ra,
             GREATEST(0, floor(EXTRACT(EPOCH FROM (ls.tg_kt - ls.tg_bd)) / 60))::int AS dwell_phut,
             pi.ma_phan, pi.mau_vai, pi.kich_vai, pi.kich_phim,
@@ -1718,7 +1732,7 @@ async function nghenTramEpisodes({ from, to, tram = '' }) {
      JOIN ma_hang mh ON mh.id = pi.ma_hang_id
      JOIN don_hang dh ON dh.id = mh.don_hang_id
      JOIN khach_hang kh ON kh.id = dh.khach_hang_id
-     WHERE ls.tg_bd IS NOT NULL AND ls.tg_kt IS NOT NULL AND tr.thoi_gian_quy_dinh_phut > 0
+     WHERE ls.tg_bd IS NOT NULL AND ls.tg_kt IS NOT NULL AND (tr.thoi_gian_quy_dinh_phut > 0 OR tr.ma_tram = 'CHO_KHO')
        AND (ls.tg_kt AT TIME ZONE 'Asia/Ho_Chi_Minh')::date BETWEEN $1::date AND $2::date
        AND ($3 = '' OR tr.ma_tram = $3)
      ORDER BY ls.tg_kt DESC`.replace(/\s+/g, ' '),

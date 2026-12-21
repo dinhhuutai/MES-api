@@ -7,10 +7,11 @@ const { query } = require('../../config/db');
 const { mauTim } = require('../../utils/timKiem');
 const { MAN, LOAI_NGAY, O_SI_SO, VN, DV, OPEN_PIN_SQL, OPEN_PIN_BANG } = require('../../utils/siSoTram');
 const { DO_SL } = require('../../utils/bangTheoDoi');
-const { slaReadySql, slaQcReadySql, slaTestRunSql, mocDoReadySql, hanBat, gioSxKhSql, TRA_VE_KT_GIA_HAN_PHUT, giaHanTestRunLaiSql } = require('../../utils/slaTheoGio');
+const { slaReadySql, slaQcReadySql, slaTestRunSql, mocDoReadySql, hanBat, gioSxKhSql, TRA_VE_KT_GIA_HAN_PHUT, giaHanTestRunLaiSql,
+  hanSql, hanSxDangChaySql, hanReadyMucSql, paPinSql } = require('../../utils/slaTheoGio');
 const { MOC_XAC_NHAN_LAI_KH_SQL } = require('../../utils/traVeKeHoach');
 const {
-  hanGiaoReadySql, mocDotMucSql, mocKtXongDotSql, relRoiReadyDotSql, dotEpSql, qcMoLaiSql, khongReadyTuDongSql, ktTraVeSql,
+  hanGiaoReadySql, mocDotMucSql, mocKtXongDotSql, relRoiReadyDotSql, dotEpSql, qcMoLaiSql, khongReadyTuDongSql, ktTraVeSql, hsktMocPinSql,
 } = require('../../utils/tech');
 const { CHO_GN_SQL } = require('../../utils/traVeGn');
 const { chuanMaChuyen, chuanMaChuyenSql } = require('../../utils/maChuyen');
@@ -277,7 +278,8 @@ const phut = (bieuThuc) => `((${bieuThuc}) * interval '1 minute')`;
 //   `tech.mocKtXongDotSql` / `tech.relRoiReadyDotSql` — sửa luật ở đó, đừng chép ra đây.
 const READY_DOT = `SELECT d.phan_in_id, d.tg_chuyen_ready AS vao_ready, d.han_giao_hang AS han_dot,
     ${mocKtXongDotSql('kh.ten_khach_hang', 'm.khuon', 'm.muc', 'd.phan_in_id', 'd.tg_chuyen_ready', null, dotEpSql('d'), 'm.film')} AS kt_xong,
-    m.qc AS qc_xong, ${relRoiReadyDotSql('d')} AS moc_rel, ${CHO_GN_SQL('pin.id')} AS chan
+    m.qc AS qc_xong, ${relRoiReadyDotSql('d')} AS moc_rel, ${CHO_GN_SQL('pin.id')} AS chan,
+    kh.ten_khach_hang AS khach, m.khuon AS khuon_tg, m.film AS film_tg, m.muc AS muc_tg, ${dotEpSql('d')} AS ep_dot
   FROM dot_vai_ve d
   JOIN phan_in pin ON pin.id = d.phan_in_id AND pin.dang_hoat_dong
   JOIN ma_hang mh ON mh.id = pin.ma_hang_id JOIN don_hang dh ON dh.id = mh.don_hang_id
@@ -300,15 +302,19 @@ const READY_DOT = `SELECT d.phan_in_id, d.tg_chuyen_ready AS vao_ready, d.han_gi
 function nghenReadyKt(s) {
   const vao = 'r.vao_ready';
   const theoGio = `(${vao} + ${phut(slaReadySql(vao, s))})`;
-  const bd0 = hanBat()
+  const bdCu = hanBat()
     ? `(CASE WHEN r.han IS NULL THEN ${theoGio} ELSE GREATEST(${vao} + interval '1 minute', ${mocDoReadySql('r.han')}) END)`
     : theoGio;
+  // + hạn từng mục KT (Lead time V.1 — `slaTheoGio.hanReadyMucSql`, gương `slaReadyMuc` của màn READY): lấy hạn SỚM HƠN.
+  const bd0 = `LEAST(${bdCu}, ${hanReadyMucSql(vao, { khach: 'r.khach', pin: 'r.phan_in_id', ep: 'r.ep_dot',
+    khuon: 'r.khuon_tg', film: 'r.film_tg', muc: 'r.muc_tg', hskt: 'r.hskt_tg', pa: 'r.pa' })})`;
   const bd = `(CASE WHEN r.kt_tv IS NOT NULL AND r.kt_tv >= ${vao} AND (r.ra0 IS NULL OR r.kt_tv <= r.ra0)
       THEN GREATEST(${bd0}, r.kt_tv + interval '${TRA_VE_KT_GIA_HAN_PHUT} minutes') ELSE ${bd0} END)`;
   return `SELECT r.phan_in_id, r.vao_ready AS tg_vao,
       CASE WHEN r.ra0 IS NULL THEN NULL ELSE GREATEST(r.vao_ready, r.ra0) END AS tg_ra, ${bd} AS bd, r.chan, NULL::text AS ly_do
     FROM (SELECT x.*, LEAST(x.kt_xong, x.qc_xong, x.moc_rel) AS ra0,
-            COALESCE(x.han_dot, ${hanGiaoReadySql('x.phan_in_id')}) AS han, ${ktTraVeSql('x.phan_in_id')} AS kt_tv
+            COALESCE(x.han_dot, ${hanGiaoReadySql('x.phan_in_id')}) AS han, ${ktTraVeSql('x.phan_in_id')} AS kt_tv,
+            ${hsktMocPinSql('x.phan_in_id')} AS hskt_tg, ${paPinSql('x.phan_in_id')} AS pa
           FROM (${READY_DOT}) x OFFSET 0) r`;
 }
 
@@ -355,8 +361,9 @@ const NGHEN_CON = {
   READY_QA: nghenReadyQa,
   // Release 1 — gương bản đồ nghẽn (`flowRows` trạm RELEASE_1): đồng hồ chạy từ lúc QC xác nhận CHÍNH đợt đó
   //   (đợt chưa QC thì chưa vào Release 1 theo nghĩa nghẽn — đang là việc của READY).
-  RELEASE_1: (s) => tuDv(DV.RELEASE_1, `((SELECT ${mocDotMucSql('zr', 'zr.phan_in_id', 'QC_XAC_NHAN')}
-      FROM dot_vai_ve zr WHERE zr.ma_dot_vai = x.ma_dot_vai) + ${phut(s)})`),
+  //   Giờ HÀNH CHÁNH (Lead time V.1 — "4 giờ + 1 đêm" ngoài giờ HC): hạn = `slaTheoGio.hanSql`.
+  RELEASE_1: (s) => tuDv(DV.RELEASE_1, `(SELECT ${hanSql('RELEASE_1', mocDotMucSql('zr', 'zr.phan_in_id', 'QC_XAC_NHAN'), s)}
+      FROM dot_vai_ve zr WHERE zr.ma_dot_vai = x.ma_dot_vai)`),
   // Test Run — theo giờ SX kế hoạch của CHÍNH lệnh (`slaTestRunSql`, luật tắt ⇒ SLA trạm); lệnh đang chờ kỹ
   //   thuật làm lại (`planning.CHO_KY_THUAT_SQL`, QA không test được) không tính "chưa xác nhận".
   //   Lệnh bị trả về Kế hoạch rồi xác nhận lại ⇒ tối thiểu tính lại từ lúc xác nhận lại (luật (6), 09/10/2026) —
@@ -367,14 +374,19 @@ const NGHEN_CON = {
     `COALESCE((SELECT zl.trang_thai = 'RELEASE_1' AND NOT EXISTS (SELECT 1 FROM phieu_san_xuat zp WHERE zp.lenh_san_xuat_id = zl.id)
       AND ${CHO_KY_THUAT_SQL('zl.id')} FROM lenh_san_xuat zl WHERE ${LENH_X}), false)`),
   RELEASE_2: (s) => tuDv(DV.RELEASE_2, `(x.tg_vao + ${phut(s)})`),
-  // IN (chờ chạy + đang chạy): đang chạy ⇒ đồng hồ từ lúc bắt đầu chạy phiếu đầu; chờ chạy ⇒ từ lúc duyệt Release 2.
-  IN: (s) => tuDv(DV.SAN_XUAT, `(COALESCE((SELECT min(zp.tg_bd) FROM phieu_san_xuat zp JOIN lenh_san_xuat zl ON zl.id = zp.lenh_san_xuat_id
-      WHERE ${LENH_X} AND zp.trang_thai <> 'HUY'), x.tg_vao) + ${phut(s)})`),
+  // IN: chờ chạy ⇒ SLA trạm từ lúc duyệt Release 2. Đang chạy ⇒ Lead time V.1 (`slaTheoGio.hanSxDangChaySql`, gương màn Xác nhận
+  //   chạy): chưa in tem ⇒ Xác nhận chạy (phiếu đầu) + 2h · đã in ⇒ tem in muộn nhất của lệnh + 4h; luật tắt ⇒ phiếu đầu + SLA trạm.
+  IN: (s) => tuDv(DV.SAN_XUAT, `COALESCE((SELECT COALESCE(${hanSxDangChaySql('zp.tg_bd', 'zp.tem_cuoi')}, zp.tg_bd + ${phut(s)})
+      FROM (SELECT min(zp0.tg_bd) AS tg_bd, max(zt0.created_date) AS tem_cuoi FROM phieu_san_xuat zp0
+              JOIN lenh_san_xuat zl ON zl.id = zp0.lenh_san_xuat_id
+              LEFT JOIN tem zt0 ON zt0.phieu_san_xuat_id = zp0.id AND zt0.trang_thai <> 'HUY' AND zt0.tem_goc_id IS NULL
+             WHERE ${LENH_X} AND zp0.trang_thai <> 'HUY') zp WHERE zp.tg_bd IS NOT NULL), x.tg_vao + ${phut(s)})`),
   KIEM: (s) => tuDv(DV.KIEM, `(x.tg_vao + ${phut(s)})`),
-  SUA: (s) => tuDv(DV.SUA, `(x.tg_vao + ${phut(s)})`),
+  // Sửa · OQC · Giao (trạm FINISH) — giờ HÀNH CHÁNH (Lead time V.1, gương `apSlaHc` của các màn).
+  SUA: (s) => tuDv(DV.SUA, hanSql('SUA', 'x.tg_vao', s)),
   // Hàng GIA CÔNG ở OQC không tính SLA (màn OQC cũng đặt SLA 0 cho chuyền gia công).
-  OQC: (s) => tuDv(DV.OQC, `(CASE WHEN x.ma_loai_chuyen = 'GIA_CONG' THEN NULL ELSE x.tg_vao + ${phut(s)} END)`),
-  GIAO: (s) => tuDv(DV.GIAO, `(x.tg_vao + ${phut(s)})`),
+  OQC: (s) => tuDv(DV.OQC, `(CASE WHEN x.ma_loai_chuyen = 'GIA_CONG' THEN NULL ELSE ${hanSql('OQC', 'x.tg_vao', s)} END)`),
+  GIAO: (s) => tuDv(DV.GIAO, hanSql('FINISH', 'x.tg_vao', s)),
 };
 
 // Điều kiện trên 1 ĐƠN VỊ CON `n`:

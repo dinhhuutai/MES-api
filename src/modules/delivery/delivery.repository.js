@@ -11,6 +11,8 @@ const LS = require('../../utils/lichSuTim');
 // Đồng hồ SLA màn Giao đo theo CHÍNH tem (mốc OQC cho qua giao) + SLA trạm FINISH — cùng nguồn dải Theo dõi /
 // bảng theo dõi Dashboard (02/10/2026; bản cũ lấy `ton_tram` của cả lệnh — xem `quality.repository temCtx`).
 const { MOC_VAO_TEM } = require('../../utils/siSoTram');
+const { apSlaHc, leadTime, slaPhut } = require('../../utils/slaTheoGio');
+const TICH_GIAO_CANH_BAO_PHUT = 30;
 // Đơn giá phần in (mig 113) — dò cột, thiếu ⇒ NULL (Excel "BÁO CÁO GIAO HÀNG" để trống cột Giá trị).
 const { coCotGia } = require('../../utils/giaPhanIn');
 // Sổ cái tem là NGUỒN LUẬT DUY NHẤT ở `quality.repository` — không chép biểu thức sang đây.
@@ -43,7 +45,7 @@ async function coCotTichGiao() {
 }
 
 // Tem còn phần CHỜ GIAO (con_giao = sl_oqc_dat − sl_da_giao > 0) — cho giao TỪNG PHẦN nhiều lần.
-// filters: { tem, khach, don, maHang, mauVai, kichVai, kichPhim }; ngayTu/ngayDen lọc KHOẢNG ngày in tem (VN).
+// filters: { tem, khach, don, maHang, mauVai, kichVai, kichPhim, ngc }; ngayTu/ngayDen lọc KHOẢNG ngày in tem (VN).
 //
 // ⚠⚠ MỘT CÂU SELECT CHO CẢ 2 MÀN (`cheDo`): **`SAN_SANG`** = màn *Giao hàng* (đã được bán hàng tích)
 //   · **`CHO_TICH`** = màn *Tích tem giao hàng* ở Hệ thống (OQC đạt nhưng bán hàng CHƯA tích).
@@ -77,6 +79,7 @@ async function listTemGiao({ cheDo = 'SAN_SANG', search = '', filters = {}, ngay
   add(f.mauVai, 'info.mau_vai');
   add(f.kichVai, 'info.kich_vai');
   add(f.kichPhim, 'info.kich_phim');
+  if (f.ngc) { params.push(mauTim(f.ngc)); conds.push(require('../../utils/nhaGiaCong').lenhCoNgcSql('ls.id', `$${params.length}`)); }
   if (ngayTu) { params.push(ngayTu); conds.push(`(t.created_date AT TIME ZONE 'Asia/Ho_Chi_Minh')::date >= $${params.length}::date`); }
   if (ngayDen) { params.push(ngayDen); conds.push(`(t.created_date AT TIME ZONE 'Asia/Ho_Chi_Minh')::date <= $${params.length}::date`); }
   if (hanTu) { params.push(hanTu); conds.push(`hg.han_giao_hang::date >= $${params.length}::date`); }
@@ -136,7 +139,17 @@ async function listTemGiao({ cheDo = 'SAN_SANG', search = '', filters = {}, ngay
      WHERE ${conds.join(' AND ')}
      ORDER BY t.created_date`;
   const { rows } = await query(sql.replace(/\s+/g, ' '), params);
-  return rows;
+  // SLA giờ HÀNH CHÁNH (Lead time V.1): đã tích ⇒ Giao hàng (trạm FINISH, từ lúc tích); chờ tích ⇒ "Hàng vào kho"
+  //   (mốc TICH_GIAO, từ lần OQC cho qua giao đầu — cùng `MOC_VAO_TEM.GIAO` khi chưa tích).
+  if (cheDo === 'CHO_TICH') {
+    const n = leadTime('tich_giao_phut');
+    rows.forEach((r) => {
+      r.sla_phut = n ? slaPhut('TICH_GIAO', r.tg_vao, n) : null;
+      r.canh_bao_truoc_phut = n ? TICH_GIAO_CANH_BAO_PHUT : null;
+    });
+    return rows;
+  }
+  return apSlaHc(rows, 'FINISH');
 }
 
 // ─── TEM TỒN TỪ KCS (14/10/2026, người dùng yêu cầu) — modal ở màn Giao hàng ─────────────────────────────────────

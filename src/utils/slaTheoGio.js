@@ -58,7 +58,36 @@ const MAC_DINH = {
   // ⚠⚠ GIỜ SX KẾ HOẠCH = `tg_bd_kh`; THIẾU (đo prod 24/09: 117/163 lệnh chờ test chỉ có NGÀY) ⇒ lấy
   //   `ngay_ke_hoach` lúc `gio_sx_mac_dinh` (giờ mặc định của form Release 1).
   TEST_RUN_THEO_GIO_SX: { bat: true, gia_tri: { truoc_sx_phut: 60, canh_bao_phut: 60, gio_sx_mac_dinh: '07:30', toi_thieu_phut: 120 } },
+  // (7) GIỜ HÀNH CHÁNH (Lead time V.1, 21/12/2026): các mốc trong `tram` đếm SLA theo giờ HC — hạn = `han_hc(vào, SLA)`
+  //   (mig 144, gương JS `gioHanhChinh.hanHc`). Mã: mã trạm thật (RELEASE_1 · SUA · OQC · FINISH = màn Giao) + 3 mốc
+  //   không phải trạm: PLL (Phân loại lỗi) · TICH_GIAO (Hàng vào kho = chờ tích tem ở Giao hàng) · CHOT_FINISH.
+  //   ⚠ Chỉ có hiệu lực khi hàm SQL `han_hc` đã có (`coHamHc`) — chưa chạy mig 144 ⇒ mọi nơi đếm giờ đồng hồ như cũ
+  //   (màn tính JS cũng theo cờ này để 2 nơi không lệch nhau).
+  GIO_HANH_CHANH: {
+    bat: true,
+    gia_tri: {
+      bd: '07:30', kt: '16:30', nghi_tu: '11:20', nghi_den: '12:30', thu_nghi: [0], ngay_le: [],
+      tram: ['RELEASE_1', 'PLL', 'SUA', 'OQC', 'TICH_GIAO', 'FINISH', 'CHOT_FINISH'],
+    },
+  },
+  // (8) CÁC MỐC LEAD TIME V.1 KHÔNG CÓ SỐ Ở TRẠM/CHECKLIST (21/12/2026) — phút:
+  //   READY: Film mới (Film cũ = xác nhận trong 60′ ⇒ không thể quá 4h, xem `utils/phimCuMoi.js`) · Mực theo PA in
+  //   (Bàn/RB ⇒ muc_ban, Máy ⇒ muc_may). Khuôn / HSKT / QC dùng SLA checklist (KHUON · HSKT · QC_XAC_NHAN).
+  //   Sản xuất (đang chạy): in tem đầu ≤ cap_nhat_sx sau Xác nhận chạy · Chạy hoàn tất ≤ dong_dot_sx sau tem cuối.
+  //   PLL · Hàng vào kho (tích tem) · Chốt Finish (finish → DONE) — 3 mốc giờ HC.
+  //   `bat=false` ⇒ READY / Sản xuất về luật cũ, 3 mốc cuối không đo.
+  SLA_LEAD_TIME: {
+    bat: true,
+    gia_tri: {
+      film_moi_phut: 1440, muc_ban_phut: 240, muc_may_phut: 480,
+      cap_nhat_sx_phut: 120, dong_dot_sx_phut: 240,
+      pll_phut: 480, tich_giao_phut: 240, chot_finish_phut: 480,
+    },
+  },
 };
+const KHOA_LEAD_TIME = Object.keys(MAC_DINH.SLA_LEAD_TIME.gia_tri);
+// Chỉ các mốc ĐÃ nối luật giờ HC ở mọi nơi đo (màn + bảng theo dõi + bản đồ nghẽn + Thời gian trạm). Thêm mốc ⇒ nối đủ trước.
+const MA_HC_HOP_LE = ['RELEASE_1', 'PLL', 'SUA', 'OQC', 'TICH_GIAO', 'FINISH', 'CHOT_FINISH'];
 const MA_SLA = Object.keys(MAC_DINH);
 
 const hhmm = (s) => { const [h, m] = String(s).split(':').map(Number); return h * 60 + m; };
@@ -100,11 +129,48 @@ function chuanHoa(ma, g) {
     if (!RE_GIO.test(gio) || gio === '24:00') throw new Error('Giờ SX mặc định phải dạng HH:MM');
     return { truoc_sx_phut: truoc, canh_bao_phut: cb, gio_sx_mac_dinh: gio, toi_thieu_phut: toiThieu };
   }
+  if (ma === 'GIO_HANH_CHANH') {
+    const gio = (k, ten, batBuoc) => {
+      const s = String(v[k] == null ? '' : v[k]).trim();
+      if (!s && !batBuoc) return null;
+      if (!RE_GIO.test(s) || s === '24:00') throw new Error(`${ten} phải dạng HH:MM`);
+      return s;
+    };
+    const bd = gio('bd', 'Giờ vào', true); const kt = gio('kt', 'Giờ ra', true);
+    if (hhmm(bd) >= hhmm(kt)) throw new Error('Giờ vào phải trước giờ ra');
+    const nghiTu = gio('nghi_tu', 'Nghỉ trưa từ', false); const nghiDen = gio('nghi_den', 'Nghỉ trưa đến', false);
+    if (!!nghiTu !== !!nghiDen) throw new Error('Nghỉ trưa phải nhập đủ "từ" và "đến" (hoặc bỏ trống cả hai)');
+    if (nghiTu && !(hhmm(bd) < hhmm(nghiTu) && hhmm(nghiTu) < hhmm(nghiDen) && hhmm(nghiDen) < hhmm(kt))) {
+      throw new Error('Nghỉ trưa phải nằm trong giờ làm và "từ" trước "đến"');
+    }
+    const thu = [...new Set((Array.isArray(v.thu_nghi) ? v.thu_nghi : []).map(Number))].sort();
+    if (thu.some((x) => !Number.isInteger(x) || x < 0 || x > 6)) throw new Error('Thứ nghỉ không hợp lệ');
+    if (thu.length >= 7) throw new Error('Phải còn ít nhất 1 ngày làm việc trong tuần');
+    const le = [...new Set((Array.isArray(v.ngay_le) ? v.ngay_le : []).map((x) => String(x).trim()).filter(Boolean))].sort();
+    if (le.length > 200) throw new Error('Tối đa 200 ngày lễ');
+    le.forEach((x) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(x) || Number.isNaN(Date.parse(`${x}T00:00:00Z`))) throw new Error(`Ngày lễ "${x}" phải dạng YYYY-MM-DD`); });
+    const tram = [...new Set((Array.isArray(v.tram) ? v.tram : []).map((x) => String(x).trim()))];
+    tram.forEach((x) => { if (!MA_HC_HOP_LE.includes(x)) throw new Error(`Mốc "${x}" không hợp lệ`); });
+    return { bd, kt, nghi_tu: nghiTu, nghi_den: nghiDen, thu_nghi: thu, ngay_le: le, tram };
+  }
+  if (ma === 'SLA_LEAD_TIME') {
+    const ra = {};
+    KHOA_LEAD_TIME.forEach((k) => {
+      const thieu = v[k] == null || v[k] === '';
+      const n = thieu ? MAC_DINH.SLA_LEAD_TIME.gia_tri[k] : soNguyen(v[k], 1, 43200);
+      if (n == null) throw new Error('Số phút phải là số nguyên 1–43200');
+      ra[k] = n;
+    });
+    return ra;
+  }
   throw new Error(`Luật SLA lạ: ${ma}`);
 }
 
 // Cấu hình ĐANG CHẠY (RAM). Mọi hàm bên dưới đọc từ đây.
 let cfg = JSON.parse(JSON.stringify(MAC_DINH));
+// Hàm SQL `han_hc` (mig 144) đã có trên DB chưa — dò ở `napCauHinh`.
+const CHU_KY_HAM_HC = 'han_hc(timestamptz,integer,time,time,time,time,integer[],date[])';
+let coHamHcDb = false;
 
 // Áp các dòng đọc từ DB; dòng hỏng ⇒ giữ mặc định của luật đó (log 1 dòng, không ném).
 function apDung(rows) {
@@ -126,6 +192,12 @@ async function napCauHinh() {
   } catch (e) {
     if (!/cai_dat_sla_gio/.test(e.message || '')) console.warn('[sla] không nạp được cấu hình SLA theo giờ:', e.message);
   }
+  // Dò hàm `han_hc` (mig 144). Lỗi mạng ⇒ giữ trạng thái đang có.
+  try {
+    const { query } = require('../config/db');
+    const { rows } = await query(`SELECT to_regprocedure('${CHU_KY_HAM_HC}') IS NOT NULL AS co`);
+    coHamHcDb = !!(rows[0] && rows[0].co);
+  } catch (e) { /* giữ */ }
   return cfg;
 }
 let hen = null;
@@ -291,7 +363,125 @@ function giaHanTestRunLaiSql(slaSql, tgVaoCol, xnLaiCol) {
     ELSE ${slaSql} END)`;
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// (7) GIỜ HÀNH CHÁNH — helper. Mọi nơi đo SLA của mốc trong `GIO_HANH_CHANH.tram` gọi qua đây:
+//   · SQL `hanSql(ma, moc, phut)`       ⇒ thời điểm hết hạn (thay cho `moc + phut phút`).
+//   · SQL `slaPhutSql(ma, moc, phut)`   ⇒ số phút ĐỒNG HỒ từ mốc tới hạn — thay thẳng cho `sla_phut` ⇒ cách tô
+//     đỏ/vàng (`utils/sla.js` · FE `evalSla`) và "cảnh báo trước N phút" giữ nguyên.
+//   · SQL `slaPhutTheoMaSql(cộtMã, …)` ⇒ như trên khi mã trạm là CỘT (bản đồ nghẽn, Thời gian trạm…).
+//   · JS `hanMs` / `slaPhut` ⇒ cùng luật cho chỗ tính ở service (`gioHanhChinh.hanHc`).
+//   Luật tắt / mốc không thuộc danh sách / chưa có hàm SQL ⇒ y như cũ (giờ đồng hồ liên tục).
+// ─────────────────────────────────────────────────────────────────────────────
+const { hanHc } = require('./gioHanhChinh');
+
+const hcCfg = () => cfg.GIO_HANH_CHANH.gia_tri;
+const hcBat = () => !!cfg.GIO_HANH_CHANH.bat && coHamHcDb;
+const laMocHc = (ma) => hcBat() && hcCfg().tram.includes(ma);
+const coHamHc = () => coHamHcDb;
+// Giá trị đã qua `chuanHoa` (HH:MM, số, YYYY-MM-DD) ⇒ chèn thẳng an toàn.
+function thamSoHcSql() {
+  const g = hcCfg();
+  const gio = (s) => (s ? `'${s}'::time` : 'NULL::time');
+  return `${gio(g.bd)}, ${gio(g.kt)}, ${gio(g.nghi_tu)}, ${gio(g.nghi_den)}, '{${g.thu_nghi.join(',')}}'::int[], '{${g.ngay_le.join(',')}}'::date[]`;
+}
+const hanHcSql = (mocSql, phutSql) => `han_hc(${mocSql}, (${phutSql})::int, ${thamSoHcSql()})`;
+const phutDongHoSql = (mocSql, phutSql) => `(CASE WHEN ${mocSql} IS NULL OR COALESCE(${phutSql}, 0) <= 0 THEN ${phutSql}
+    ELSE ceil(EXTRACT(EPOCH FROM (${hanHcSql(mocSql, phutSql)} - ${mocSql})) / 60)::int END)`;
+
+function hanSql(ma, mocSql, phutSql) {
+  return laMocHc(ma) ? hanHcSql(mocSql, phutSql) : `(${mocSql} + (${phutSql}) * interval '1 minute')`;
+}
+const slaPhutSql = (ma, mocSql, phutSql) => (laMocHc(ma) ? phutDongHoSql(mocSql, phutSql) : `(${phutSql})`);
+function slaPhutTheoMaSql(maCol, mocSql, phutSql) {
+  if (!hcBat() || !hcCfg().tram.length) return `(${phutSql})`;
+  const ds = hcCfg().tram.map((m) => `'${m}'`).join(',');
+  return `(CASE WHEN ${maCol} IN (${ds}) THEN ${phutDongHoSql(mocSql, phutSql)} ELSE ${phutSql} END)`;
+}
+// JS — `moc` Date/ISO/ms. ⇒ ms hết hạn (null khi thiếu).
+function hanMs(ma, moc, phut) {
+  const t = msOf(moc); const n = Number(phut);
+  if (Number.isNaN(t) || !Number.isFinite(n)) return null;
+  if (laMocHc(ma)) return hanHc(t, n, hcCfg());
+  return t + n * 60000;
+}
+// JS — số phút đồng hồ từ mốc tới hạn (thay cho `sla_phut` của dòng). Giữ nguyên null/0.
+function slaPhut(ma, moc, phut) {
+  const n = Number(phut);
+  if (!laMocHc(ma) || moc == null || !(n > 0)) return phut;
+  const t = msOf(moc); const h = hanMs(ma, moc, n);
+  if (Number.isNaN(t) || h == null) return phut;
+  return Math.ceil((h - t) / 60000);
+}
+// Gắn lại `sla_phut` cho các dòng màn hình (`tg_vao` + `sla_phut` từ SLA trạm) của 1 mốc giờ HC.
+function apSlaHc(rows, ma, cotVao = 'tg_vao', cotSla = 'sla_phut') {
+  if (!laMocHc(ma) || !Array.isArray(rows)) return rows;
+  rows.forEach((r) => { if (r) r[cotSla] = slaPhut(ma, r[cotVao], r[cotSla]); });
+  return rows;
+}
+
+// (8) Mốc Lead time V.1 — số phút (null khi luật tắt).
+const leadTimeBat = () => !!cfg.SLA_LEAD_TIME.bat;
+const leadTime = (k) => (leadTimeBat() ? Number(cfg.SLA_LEAD_TIME.gia_tri[k]) : null);
+
+// (8b) SẢN XUẤT ĐANG CHẠY (DC-36, người dùng chốt 21/12/2026: "giờ bắt đầu in trên tem đầu" = lúc bấm Xác nhận chạy):
+//   chưa in tem nào ⇒ hạn = Xác nhận chạy + cap_nhat_sx (cập nhật kết quả SX vào MES);
+//   đã in tem ⇒ hạn = tem in MUỘN NHẤT + dong_dot_sx (đóng đợt = Chạy hoàn tất sau đợt in cuối).
+//   Giờ đồng hồ (bảng không ghi giờ HC). Luật Lead time tắt ⇒ null (về SLA trạm SAN_XUAT như cũ).
+function hanSxDangChay(tgBd, tgInCuoi) {
+  if (!leadTimeBat()) return null;
+  const coTem = !Number.isNaN(msOf(tgInCuoi));
+  const moc = coTem ? tgInCuoi : tgBd;
+  if (Number.isNaN(msOf(moc))) return null;
+  const phut = coTem ? leadTime('dong_dot_sx_phut') : leadTime('cap_nhat_sx_phut');
+  return { loai: coTem ? 'DONG_DOT' : 'CAP_NHAT', moc: new Date(msOf(moc)).toISOString(), phut, han: msOf(moc) + phut * 60000 };
+}
+// (8c) READY TÁCH MỤC (Lead time V.1 DC-27/28/29/30, 21/12/2026): mỗi mục KT CẦN có hạn riêng tính từ mốc vào READY (giờ đồng hồ):
+//   Khuôn · HSKT = SLA checklist KHUON · HSKT · Film = film_moi_phut (Film cũ = xác nhận ≤ 60′ ⇒ không thể quá 4h) ·
+//   Mực = muc_may_phut (PA 2 Máy / chưa có PA) hoặc muc_ban_phut (Bàn · Robot · Ép · Logo).
+//   Mục TRỄ = chưa xác nhận hoặc xác nhận SAU hạn của nó ⇒ hạn đỏ của dòng = hạn SỚM NHẤT trong các mục trễ (không mục nào trễ
+//   ⇒ null). Người dùng chốt GIỮ CẢ luật cũ (hạn giao / giờ lên MES): người gọi lấy hạn SỚM HƠN của 2 luật.
+const laPaMay = (pa) => pa == null || [0, 2].includes(Number(pa));
+const phutMucTheoPa = (pa) => (laPaMay(pa) ? leadTime('muc_may_phut') : leadTime('muc_ban_phut'));
+// JS — `muc` = { khuon, film, muc, hskt }: mỗi mục { can, tg }; `sla` = { khuon, hskt } (SLA checklist, phút).
+//   ⇒ số phút từ `vao` tới hạn sớm nhất của mục trễ (null khi không có / luật tắt).
+function slaReadyMuc(vao, muc, sla, pa) {
+  const v = msOf(vao);
+  if (!leadTimeBat() || Number.isNaN(v) || !muc) return null;
+  const phut = { khuon: Number(sla && sla.khuon) || null, hskt: Number(sla && sla.hskt) || null,
+    film: leadTime('film_moi_phut'), muc: phutMucTheoPa(pa) };
+  const han = Object.keys(phut).filter((k) => muc[k] && muc[k].can && phut[k] > 0).map((k) => {
+    const h = v + phut[k] * 60000; const xn = msOf(muc[k].tg);
+    return Number.isNaN(xn) || xn > h ? phut[k] : null;
+  }).filter((x) => x != null);
+  return han.length ? Math.min(...han) : null;
+}
+// SQL gương — timestamptz hạn sớm nhất của mục trễ (NULL khi không có / luật tắt). `o` = { khach, pin, ep, khuon, film, muc,
+//   hskt (mốc xác nhận, NULL = chưa), pa }. SLA checklist đọc 1 lần (subquery không tương quan ⇒ InitPlan).
+const slaCpSql = (ma) => `(SELECT zsc.thoi_gian_quy_dinh_phut FROM checkpoint zsc JOIN tram zst ON zst.id = zsc.tram_id
+    JOIN workflow_version zsv ON zsv.id = zst.workflow_version_id AND zsv.la_hien_hanh WHERE zsc.ma_checkpoint = '${ma}' AND zsc.dang_hoat_dong LIMIT 1)`;
+function hanReadyMucSql(vaoSql, o) {
+  if (!leadTimeBat()) return 'NULL::timestamptz';
+  const can = require('./tech').ktCanSql(o.khach, o.pin, o.ep === undefined ? false : o.ep);
+  const muc = (canSql, tgSql, phutSql) => `(CASE WHEN ${canSql} AND COALESCE(${phutSql}, 0) > 0
+      AND (${tgSql} IS NULL OR ${tgSql} > ${vaoSql} + (${phutSql}) * interval '1 minute') THEN ${vaoSql} + (${phutSql}) * interval '1 minute' END)`;
+  const pa = `COALESCE(${o.pa}, 0)`;
+  const phutMuc = `(CASE WHEN ${pa} IN (0, 2) THEN ${Number(leadTime('muc_may_phut'))} ELSE ${Number(leadTime('muc_ban_phut'))} END)`;
+  return `LEAST(${muc(can.khuon, o.khuon, slaCpSql('KHUON'))}, ${muc(can.film, o.film, Number(leadTime('film_moi_phut')))},
+    ${muc(can.muc, o.muc, phutMuc)}, ${muc(can.hskt, o.hskt, slaCpSql('HSKT'))})`;
+}
+// PA in (HSKT) của phần in — cùng nguồn `technical.repository` (cột phuong_an_in của màn READY).
+const paPinSql = (pinIdExpr) => `(SELECT zph.phuong_an_in FROM hskt_phan_in zpp JOIN ho_so_ky_thuat zph ON zph.id = zpp.hskt_id
+    WHERE zpp.phan_in_id = ${pinIdExpr} AND zpp.dang_hoat_dong AND zph.dang_hoat_dong LIMIT 1)`;
+
+// SQL gương — biểu thức timestamptz (NULL khi luật tắt). `tgInCuoiSql` NULL ⇔ chưa in tem.
+const hanSxDangChaySql = (tgBdSql, tgInCuoiSql) => (!leadTimeBat() ? 'NULL::timestamptz'
+  : `(CASE WHEN ${tgInCuoiSql} IS NULL THEN ${tgBdSql} + interval '${Number(leadTime('cap_nhat_sx_phut'))} minutes'
+      ELSE ${tgInCuoiSql} + interval '${Number(leadTime('dong_dot_sx_phut'))} minutes' END)`);
+
 module.exports = {
+  // giờ hành chánh + Lead time V.1 (21/12/2026)
+  hcBat, laMocHc, coHamHc, hanSql, slaPhutSql, slaPhutTheoMaSql, hanMs, slaPhut, apSlaHc, leadTime, leadTimeBat,
+  hanSxDangChay, hanSxDangChaySql, slaReadyMuc, hanReadyMucSql, paPinSql,
   TRA_VE_KT_GIA_HAN_PHUT, giaHanTraVeKt, giaHanTraVeKtSql, giaHanTestRunLai, giaHanTestRunLaiSql,
   // cấu hình (mig 109)
   MAC_DINH, MA_SLA, chuanHoa, apDung, napCauHinh, batDauNapDinhKy, layCauHinh,

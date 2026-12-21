@@ -104,6 +104,12 @@ const ktYcSql = (pinIdExpr, ep = false) => `COALESCE((SELECT to_jsonb(zyt)->>'kt
 // SQL: dòng READY này là công đoạn Ép/Logo (ẩn Film, cấu hình theo tính chất).
 const ktEpSql = (pinIdExpr, ep = false) => (ep === true ? 'true'
   : `EXISTS (SELECT 1 FROM phan_in zep WHERE zep.id = ${pinIdExpr}${dkEpSql('zep', ep)})`);
+// SQL GƯƠNG `ktCan` (21/12/2026 — SLA READY tách mục): mục KT CẦN của phần in / công đoạn ⇒ 4 biểu thức boolean.
+const ktCanSql = (khachExpr, pinIdExpr, ep = false) => {
+  const yc = ktYcSql(pinIdExpr, ep);
+  const khuon = `(COALESCE((${khachExpr}) NOT IN (${KHUON_OPT_SQL_LIST}), true) AND (${yc}) IN ('KHUON_MUC','KHUON'))`;
+  return { khuon, film: `(${khuon} AND NOT ${ktEpSql(pinIdExpr, ep)})`, muc: `((${yc}) IN ('KHUON_MUC','MUC'))`, hskt: ktHsktSql(pinIdExpr, ep) };
+};
 
 // Boolean "đủ KT" từ các biểu thức đã xác nhận Khuôn / Mực (+ Film). Có `pinIdExpr` ⇒ theo yêu cầu của công đoạn (1 lần đọc
 //   tính chất) + mục HSKT khi công đoạn cần (`hsktExpr` = đã xác nhận HSKT; bỏ trống ⇒ dòng tổng mức phần in `hsktDatPinSql`);
@@ -404,7 +410,7 @@ module.exports = {
   MA_TN_HSKT_EP, MA_HSKT, ktHsktSql, hsktDatPinSql, hsktMocPinSql, dotEpSql,
   NHAN_HE_THONG, nguoiXacNhanSql,
   readyTuDongSql, khongReadyTuDongSql,
-  dotMucDatSql, mocDotMucSql, mocKtXongDotSql, relRoiReadyDotSql,
+  dotMucDatSql, mocDotMucSql, mocKtXongDotSql, relRoiReadyDotSql, ktCanSql,
   qcDotSql, ktDotXongSql, conDotChuaReadySql, conDotChoQcSql, conDotChuaKtSql,
   dotChuaKtDk, hanGiaoReadySql, hanGiaoReadyTaiMocSql, gioLenMesTaiMocSql,
 };

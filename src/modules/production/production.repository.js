@@ -6,6 +6,8 @@ const env = require('../../config/env');
 const { lenhPhanInMatch } = require('../../utils/search');
 // Hiển thị theo PHƯƠNG ÁN IN — cấu hình động từng trang (mig 067), mặc định BẬT HẾT = không lọc.
 const { dkTrang } = require('../../utils/phuongAnIn');
+const { hanSxDangChay } = require('../../utils/slaTheoGio');
+const SX_CANH_BAO_PHUT = 30; // cảnh báo trước hạn Lead time V.1 của lệnh đang chạy
 const { mauTim } = require('../../utils/timKiem');
 const { maToInTuToCsx } = require('../../utils/toIn');
 // Gõ mã trên nhãn (`16…`/`17…`) phải tra ra tem gốc (`15…`) — xem `utils/temPrefix.js`.
@@ -1104,6 +1106,8 @@ async function listTemDaIn({
     : 'NULL::uuid AS loai_kieng_id, NULL::text AS ma_kieng, NULL::text AS ten_kieng, NULL::float AS he_so_kieng, NULL::int AS so_luong_kieng';
   const JOIN_KIENG = coKieng ? 'LEFT JOIN loai_kieng lkt ON lkt.id = t.loai_kieng_id' : '';
   // Chọn trang TRƯỚC (chỉ khóa + cột sắp xếp), rồi mới tính nhãn phần in · sự kiện hủy · số ERP cho đúng các tem của trang.
+  // `ngay_ct` = ngày CT đã gửi ERP (chỉ tem có dòng ERP — ô Sửa tem dựa vào nó) · `ngay_ct_hien` (21/12/2026, cột "Ngày chứng từ"
+  //   của bảng + Excel) = ngày CT ghi LÚC IN (`NGAY_CT_TEM`) / sửa / gửi ERP, tem 17 lấy của tem gốc — tem chưa kịp gửi ERP vẫn có.
   const dataSql = `
     WITH trang AS MATERIALIZED (
       SELECT t.id, row_number() OVER (ORDER BY t.created_date DESC, t.id) AS stt ${FROM}
@@ -1137,7 +1141,8 @@ async function listTemDaIn({
            (SELECT replace(left(${NGAY_CT_COT}, 10), '/', '-')
               FROM audit_log a WHERE a.ten_bang = 'tem' AND a.id_ban_ghi = t.id::text
                AND a.hanh_dong IN ('SUA_TEM', 'ERP_GHI_IN_TEM', 'ERP_GHI_IN_TEM_LOI') AND ${NGAY_CT_COT} IS NOT NULL
-             ORDER BY a.thoi_gian DESC LIMIT 1) AS ngay_ct
+             ORDER BY a.thoi_gian DESC LIMIT 1) AS ngay_ct,
+           left(${NGAY_CT_TEM_SQL}, 10) AS ngay_ct_hien
     ${JOIN_GOC.replace('FROM tem t', 'FROM trang JOIN tem t ON t.id = trang.id')}
     ${JOIN_KIENG}
     ${SU_KIEN_CUOI_LATERAL}
@@ -2460,6 +2465,16 @@ async function monitorRunning() {
      WHERE ps.trang_thai='DANG_CHAY' AND ${dkPain}
      ORDER BY cs.ma_chuyen`
   );
+  // Hạn Lead time V.1 (DC-36): chưa in tem ⇒ Xác nhận chạy + 2h; đã in ⇒ tem cuối + 4h (`slaTheoGio.hanSxDangChay`).
+  //   `tg_vao`/`sla_phut` cho `evalSla` FE; `loai_han_sx` CAP_NHAT | DONG_DOT.
+  rows.forEach((r) => {
+    const h = hanSxDangChay(r.tg_bd, r.so_tem > 0 ? r.tg_in_cuoi : null);
+    r.loai_han_sx = h ? h.loai : null;
+    r.han_sx = h ? new Date(h.han).toISOString() : null;
+    r.tg_vao = h ? h.moc : null;
+    r.sla_phut = h ? h.phut : null;
+    r.canh_bao_truoc_phut = h ? SX_CANH_BAO_PHUT : null;
+  });
   return rows;
 }
 

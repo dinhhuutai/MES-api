@@ -38,6 +38,7 @@ async function listSlaGio() {
   const theoMa = new Map((luu || []).map((r) => [r.ma, r]));
   return {
     co_bang: luu !== null,
+    co_ham_hc: sla.coHamHc(), // hàm SQL han_hc (mig 144) — chưa có ⇒ luật giờ hành chánh chưa chạy
     du_phong: duPhong,
     items: sla.MA_SLA.map((ma) => {
       const r = theoMa.get(ma) || {};

@@ -63,6 +63,19 @@ router.get('/theo-phan', rbac('FINISH_VIEW', 'PROD_RUN', 'PROD_MONITOR', 'OQC'),
     async () => (await require('./finishTheoDot').finishTheoDotNhieu(ids)).map(({ dot, ...r }) => r), 15000);
   return ok(res, kq);
 }));
+// MỤC TIÊU FINISH của ngày (21/12/2026 — sheet "Mục tiêu finish" của Excel Danh sách đã / chưa finish): dòng như danh sách +
+//   số theo phần (`theo_phan`, cùng khuôn `/theo-phan`). `ngay` = ngày tiêu đề của màn (thiếu ⇒ hôm nay).
+router.get('/muc-tieu', rbac('FINISH_VIEW', 'PROD_RUN', 'PROD_MONITOR', 'OQC'), asyncHandler(async (req, res) => {
+  const { den } = khoangNgayTuQuery({ tuNgay: req.query.ngay, denNgay: req.query.ngay }, 1);
+  const items = await require('../quality/finishPhanIn').mucTieuFinish(den);
+  const ids = items.map((r) => String(r.phan_in_id));
+  const theoPhan = ids.length ? (await require('./finishTheoDot').finishTheoDotNhieu(ids)).map(({ dot, ...r }) => r) : [];
+  return ok(res, { ngay: den, items, theo_phan: theoPhan });
+}));
+// SỬA TRỄ HẠN (21/12/2026): tem đang sửa quá SLA trạm Sửa của phần in chưa finish — nút "Sửa trễ hạn (N)" ở Danh sách chưa finish.
+router.get('/sua-tre-han', rbac('FINISH_VIEW', 'PROD_RUN', 'PROD_MONITOR', 'OQC'), asyncHandler(async (req, res) => (
+  ok(res, { items: await require('../quality/finishPhanIn').suaTreHan() })
+)));
 router.get('/phan-in/:phanInId/theo-dot', rbac('FINISH_VIEW', 'PROD_RUN', 'PROD_MONITOR', 'OQC'),
   asyncHandler(async (req, res) => {
     const r = await require('./finishTheoDot').finishTheoDotPhanIn(idPhanIn(req));
