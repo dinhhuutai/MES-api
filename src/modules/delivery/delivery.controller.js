@@ -82,10 +82,18 @@ const kiemPhanIn = (id) => {
 };
 const dsDoneDelivery = asyncHandler(async (req, res) => {
   const { tuNgay, denNgay, cheDo, heThong } = req.query;
-  if (!NGAY_RE.test(String(tuNgay || '')) || !NGAY_RE.test(String(denNgay || ''))) {
+  const he = ['1', 'true'].includes(String(heThong));
+  // `tatCa=1` (chỉ CHUA — Danh sách chưa DONE mới vào, 22/12/2026): mọi ngày giao. `lo` = tải theo lượt (kèm `stamp`).
+  const tatCa = String(cheDo || '').toUpperCase() === 'CHUA' && ['1', 'true'].includes(String(req.query.tatCa || ''));
+  if (!tatCa && (!NGAY_RE.test(String(tuNgay || '')) || !NGAY_RE.test(String(denNgay || '')))) {
     throw new AppError('Chọn khoảng ngày', { status: 422, errorCode: 'NO_NGAY' });
   }
-  return ok(res, await doneDelivery.danhSachDone(tuNgay, denNgay, cheDo, ['1', 'true'].includes(String(heThong))));
+  if (req.query.lo !== undefined || tatCa) {
+    return ok(res, await doneDelivery.danhSachDoneLo({
+      tuNgay, denNgay, cheDo, gomHeThong: he, tatCa, lo: req.query.lo, stamp: req.query.stamp,
+    }));
+  }
+  return ok(res, await doneDelivery.danhSachDone(tuNgay, denNgay, cheDo, he));
 });
 const xacNhanDone = asyncHandler(async (req, res) => ok(res,
   await doneDelivery.xacNhanDone(kiemPhanIn(req.params.phanInId), req.body && req.body.ghiChu, req.user.id),

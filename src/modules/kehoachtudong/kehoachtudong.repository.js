@@ -242,7 +242,17 @@ async function ghiLichSuHskt(hsktId, phienBan, chiTiet, actorId) {
     [hsktId, chiTiet, phienBan || 1, actorId || null]);
 }
 
+// Phần in (+ HSKT) của các đợt vải — gợi ý giờ Release 1 (22/12/2026, `goiYGioRelease1.js`).
+async function phanInCuaDot(dotIds) {
+  const ids = [...new Set((dotIds || []).filter(Boolean).map(String))];
+  if (!ids.length) return [];
+  const { rows } = await query(gon(`SELECT DISTINCT ON (pin.id) ${PHAN_IN_COLS}
+      FROM dot_vai_ve dv JOIN phan_in pin ON pin.id = dv.phan_in_id ${PHAN_IN_JOIN} WHERE dv.id = ANY($1::uuid[])`), [ids]);
+  return rows;
+}
+
 module.exports = {
+  phanInCuaDot,
   bayGio, listMay, listLenh, listKeHoachTam, listSlNgay, ghiSlNgay, idTheoMa, thongTinPhanIn, dotTheoCongDoan, keHoachCuaPhanIn, thongSoHskt, dinhMucLichSu, tocDoThat,
   docCaiDat, luuCaiDat, getHskt, ghiThongSo, ghiLichSuHskt,
 };

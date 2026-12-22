@@ -111,7 +111,7 @@ async function ganTheoDoiPo(rows) {
     r.thieu_finish = f && !f.finish ? f.thieu : [];
     // Đã finish mà chưa DONE: còn thiếu gì (giao thiếu đã được TP Bán hàng xác nhận ⇒ không tính thiếu SL giao).
     r.thieu_done = f && f.finish && !d.done
-      ? ['HET_GIAO', 'KY_NHAN', 'SL_GIAO'].filter((k) => !d.dk[k] && !(k === 'SL_GIAO' && g && g.xac_nhan_done)) : [];
+      ? ['HET_GIAO', 'SL_GIAO'].filter((k) => !d.dk[k] && !(k === 'SL_GIAO' && g && g.xac_nhan_done)) : [];
     r.ghi_chu_po = !f ? '' : (!f.finish ? ghiChuThieu(f, f)
       : (d.done ? '' : ghiChuDone({ ...f, sl_giao: so(g && g.sl_giao), con_giao: so(g && g.con_giao),
         xac_nhan_done: (g && g.xac_nhan_done) || null, ky_nhan: (g && g.ky_nhan) || null, ...d })));

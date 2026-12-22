@@ -519,6 +519,7 @@ async function ghiVaiTem({ tem, temId, cu, dot, ly, moiHuy, moiThieu, dHuy, dThi
 // in của phiếu không vượt 110% SL release (cùng luật In tem). Giờ / ca sửa được cả khi đã kiểm (không đụng sổ cái).
 // Lưu xong gửi lại phiếu in tem sang ERP (SF0) CÙNG IDMES — proc ghi đè theo IDMES ⇒ ERP nhận số mới, không thêm phiếu.
 const GIO_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const LOAI_BTP = ['THUONG', 'TRUOC', 'CUOI']; // loại BTP của tem khi Sửa tem (22/12/2026)
 // Sửa tem khi lượt SF0 lúc in chưa ghi kết quả (xem cuối `suaTem`): dò lại sau 30 s · 2 phút · 5 phút.
 const CHO_DO_SF0_MS = [30000, 120000, 300000];
 function henGuiLaiSf0SauIn(temId, maTem, actorId, opts = {}, lan = 0) {
@@ -639,6 +640,15 @@ async function suaTem(temId, body = {}, actorId, { boQuaKhoa = false } = {}) {
   //   khóa = không sửa; trống = xóa). Σ ≤ SL in của tem (SL mới nếu đang sửa SL). Đi ERP ở SF0 của CHÍNH tem ⇒ gửi lại như sửa
   //   trường khác. Sửa được cả khi tem đã kiểm.
   const coBsVao = body.slBsCty !== undefined || body.slBsKhach !== undefined;
+  // LOẠI BTP CỦA TEM (22/12/2026, người dùng: "khi sửa cho thêm chức năng sửa nó là BTP hay BTP cuối"): `body.btp` =
+  //   'THUONG' | 'TRUOC' | 'CUOI' (gương ô tích BTP trước / BTP cuối lúc in). Đổi VÀO / RA BTP trước chỉ khi tem CHƯA kiểm (BTP trước
+  //   không đi KCS ⇒ ẩn / nhả tem ở KCS — `anKcsCongDoan.doiBtpTruocTx`) + kiểm lại trần in 110% (BTP trước có trần riêng).
+  //   Thường ↔ BTP cuối chỉ đổi cờ (sửa được cả khi đã kiểm). Gửi lại SF0 (`Labtp` / `LabtpCuoi`) như mọi lần sửa tem.
+  let btpMoi = null;
+  if (body.btp !== undefined && body.btp !== null && body.btp !== '') {
+    btpMoi = String(body.btp).trim().toUpperCase();
+    if (!LOAI_BTP.includes(btpMoi)) throw new AppError('Loại BTP chỉ nhận THUONG / TRUOC / CUOI', { status: 422, errorCode: 'BTP_SAI' });
+  }
 
   const kq = await withTransaction(async (client) => {
     const t = await repo.docTemSuaTx(client, temId);
@@ -669,6 +679,13 @@ async function suaTem(temId, body = {}, actorId, { boQuaKhoa = false } = {}) {
       throw new AppError(`SL in mới (${moi.soLuong}) nhỏ hơn SL bổ sung của tem (${slBsCu}) — sửa SL bổ sung trước`,
         { status: 422, errorCode: 'BO_SUNG_VUOT_SL' });
     }
+    const btpCu = t.btp_truoc ? 'TRUOC' : t.btp_cuoi ? 'CUOI' : 'THUONG';
+    if (btpMoi && btpMoi !== btpCu) { doi.btpTruoc = btpMoi === 'TRUOC'; doi.btpCuoi = btpMoi === 'CUOI'; }
+    const doiBtpTruoc = 'btpTruoc' in doi && doi.btpTruoc !== !!t.btp_truoc;
+    if (doiBtpTruoc && (t.da_kiem || t.co_kcs)) {
+      throw new AppError('Tem đã kiểm (KCS) — không đổi vào / ra BTP trước được; hủy xác nhận KCS trước',
+        { status: 409, errorCode: 'DA_KIEM_BTP' });
+    }
     const doiChuyen = chuyenMoi && String(chuyenMoi.id) !== String(t.chuyen_id);
     if (doiChuyen) {
       if (!(await coCotChuyenTem())) {
@@ -686,19 +703,27 @@ async function suaTem(temId, body = {}, actorId, { boQuaKhoa = false } = {}) {
         throw new AppError('Tem đã kiểm (KCS) — không sửa số lượng được; hủy xác nhận KCS trước', { status: 409, errorCode: 'DA_KIEM' });
       }
       const them = doi.soLuong - Number(t.so_luong);
-      if (them > 0) {
+      if (them > 0 && !(doiBtpTruoc && !doi.btpTruoc)) {
         const lenh = await repo.getLenhBasic(t.lenh_san_xuat_id);
-        await kiemTran110Tx(client, t.phieu_san_xuat_id, Number(lenh?.so_luong_release) || 0,
-          t.btp_truoc ? { btp: them } : them);
+        const laBtp = doiBtpTruoc ? doi.btpTruoc : t.btp_truoc;
+        await kiemTran110Tx(client, t.phieu_san_xuat_id, Number(lenh?.so_luong_release) || 0, laBtp ? { btp: them } : them);
       }
+    }
+    // Bỏ BTP trước ⇒ cả SL (mới) của tem chuyển sang phần in THƯỜNG ⇒ kiểm trần như in thêm chừng đó (tem đang tính ở phần BTP).
+    if (doiBtpTruoc && !doi.btpTruoc) {
+      const lenh = await repo.getLenhBasic(t.lenh_san_xuat_id);
+      await kiemTran110Tx(client, t.phieu_san_xuat_id, Number(lenh?.so_luong_release) || 0,
+        'soLuong' in doi ? doi.soLuong : Number(t.so_luong));
     }
     if (Object.keys(doi).length) await repo.capNhatTemSuaTx(client, temId, doi, actorId);
     // Mã lô đi theo mã ngày ca (28/10/2026 — trước đó Sửa tem đổi ca mà mã lô giữ ca lúc in).
     const lo = 'maNgayCa' in doi ? await repo.doiMaLoTheoNgayCaTx(client, t, doi.maNgayCa) : null;
     if (pcMoi) await repo.ghiPhanCongTemTx(client, temId, pcMoi, pcCu, actorId);
+    const kcsBtp = doiBtpTruoc ? await require('../quality/anKcsCongDoan').doiBtpTruocTx(client, temId, doi.btpTruoc, { lyDo: ly, actorId }) : null;
     const cu = { so_luong: t.so_luong, gio_sx_bd: t.gio_sx_bd, gio_sx_kt: t.gio_sx_kt, ma_ngay_ca: t.ma_ngay_ca, ngay_ca: t.ngay_ca,
       ...('slBsCty' in doi ? { sl_bo_sung_cty: t.sl_bo_sung_cty ?? null, sl_bo_sung_khach: t.sl_bo_sung_khach ?? null } : {}),
       ...('gcMauVai' in doi ? { gc_mau_vai: t.gc_mau_vai || null } : {}),
+      ...('btpTruoc' in doi ? { btp: btpCu } : {}),
       ...(ngayCtMoi ? { ngay_ct: ngayCtCu || dongErp.ngay_ct || null } : {}),
       ...(lo ? { ma_lo: lo.cu } : {}),
       ...(doiChuyen ? { chuyen_id: t.chuyen_id } : {}),
@@ -711,6 +736,7 @@ async function suaTem(temId, body = {}, actorId, { boQuaKhoa = false } = {}) {
       ...('gioKt' in doi ? { gio_sx_kt: doi.gioKt } : {}),
       ...('maNgayCa' in doi ? { ma_ngay_ca: doi.maNgayCa, ngay_ca: doi.ngayCa } : {}),
       ...('gcMauVai' in doi ? { gc_mau_vai: doi.gcMauVai } : {}),
+      ...('btpTruoc' in doi ? { btp: btpMoi, ...(kcsBtp ? { an_kcs: kcsBtp.an.length > 0, nha_kcs: kcsBtp.nha.length > 0 } : {}) } : {}),
       ...(lo ? { ma_lo: lo.moi } : {}),
       ...(doiChuyen ? { chuyen_id: chuyenMoi.id, ma_chuyen: chuyenMoi.ma_chuyen } : {}),
       ...(pcMoi ? { phan_cong: pcMoi } : {}),

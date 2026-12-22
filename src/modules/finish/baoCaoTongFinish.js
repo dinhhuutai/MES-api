@@ -32,6 +32,7 @@ const { thuTuLenhDotSql } = require('../../utils/luongSanXuat');
 const { ghiChuThieu } = require('../../utils/dieuKienFinish');
 const { laNgay } = require('../../utils/khoangNgay');
 const { docFinish, idsUngVien } = require('../quality/finishPhanIn');
+const { boTruocOqc } = require('../../utils/oqc100'); // ẩn phần in có OQC trước mốc OQC 100% (01/12/2026)
 const { PIN_CUA_TEM, LENH_DOT } = require('../quality/danhSachFinish');
 const { conKcsSql, CON_OQC, notCancelledQc } = require('../quality/quality.repository');
 
@@ -247,7 +248,7 @@ function baoCaoTongFinish(tu, den) {
   return nhoDoc('bao-cao-tong-finish', { tu, den }, async () => {
     // Ứng viên `BAO_CAO` (đợt sống hạn ≤ ngày cuối + finish trong khoảng) đã chứa đủ cả 2 tập của `tapFinish`.
     const coCo = (f) => tapFinish(f, tu, den);
-    const ds = (await docFinish({ cheDo: 'BAO_CAO', tuNgay: tu, denNgay: den }))
+    const ds = (await boTruocOqc(await docFinish({ cheDo: 'BAO_CAO', tuNgay: tu, denNgay: den })))
       .map((f) => ({ f, c: coCo(f) })).filter((x) => x.c.cong_don || x.c.trong_ky);
     const items = await dongTuFinish(ds.map((x) => x.f), (f, i) => ds[i].c);
     return { tu_ngay: tu, den_ngay: den, items };
@@ -271,10 +272,12 @@ function chupTap(ids) {
   _tap.set(stamp, { ids, at: now });
   return stamp;
 }
-async function theoLo({ nhom, tu, den, lo, coLo, stamp, docIds, dung }) {
+//   `ttl` / `boQuaPhienBan` (22/12/2026): danh sách làm việc (chưa DONE / chưa finish) truyền `boQuaPhienBan: false` + ttl ngắn ⇒
+//   thao tác ghi (duyệt ngoại lệ, chuyển finish…) tải lại là thấy ngay; báo cáo giữ mặc định 90 s không xóa theo phiên bản.
+async function theoLo({ nhom, tu, den, lo, coLo, stamp, docIds, dung, ttl = TTL_BAO_CAO, boQuaPhienBan = true }) {
   const tap = stamp && _tap.has(stamp) ? { stamp, ids: _tap.get(stamp).ids }
     : await nhoDoc(`${nhom}-tap`, { tu, den }, async () => { const ids = await docIds(); return { ids, stamp: chupTap(ids) }; },
-      TTL_BAO_CAO, { boQuaPhienBan: true });
+      ttl, { boQuaPhienBan });
   const n = Math.min(Math.max(Number(coLo) || LO_MAC_DINH, 200), 5000);
   const dau = Math.min(LO_DAU, n);
   const soLo = tap.ids.length <= dau ? 1 : 1 + Math.ceil((tap.ids.length - dau) / n);
@@ -282,7 +285,7 @@ async function theoLo({ nhom, tu, den, lo, coLo, stamp, docIds, dung }) {
   const tuViTri = i === 0 ? 0 : dau + (i - 1) * n;
   const denViTri = i === 0 ? dau : tuViTri + n;
   const items = await nhoDoc(`${nhom}-lo`, { stamp: tap.stamp, i, n }, () => dung(tap.ids.slice(tuViTri, denViTri)),
-    TTL_BAO_CAO, { boQuaPhienBan: true });
+    ttl, { boQuaPhienBan });
   return { tu_ngay: tu, den_ngay: den, items, lo: i, so_lo: soLo, stamp: tap.stamp, so_ung_vien: tap.ids.length };
 }
 
@@ -290,7 +293,7 @@ async function theoLo({ nhom, tu, den, lo, coLo, stamp, docIds, dung }) {
 function baoCaoTongFinishLo(tu, den, { lo, coLo, stamp } = {}) {
   return theoLo({
     nhom: 'bao-cao-tong-finish', tu, den, lo, coLo, stamp,
-    docIds: () => idsUngVien('BAO_CAO', tu, den),
+    docIds: async () => boTruocOqc(await idsUngVien('BAO_CAO', tu, den)),
     dung: async (ids) => {
       if (!ids.length) return [];
       const ds = (await docFinish({ cheDo: 'IDS', ids })).map((f) => ({ f, c: tapFinish(f, tu, den) }))

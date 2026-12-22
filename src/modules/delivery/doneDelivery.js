@@ -5,16 +5,15 @@
 //   SL giao < SLĐH thì phải hiện nút xác nhận … toggle chưa done giống bên finish."
 // ⚠⚠ 10/12/2026 THEO QUY ĐỊNH CÔNG TY (bảng "DONE DELIVERY — Cơ chế · Luật", người dùng chốt): thêm KHÁCH KÝ NHẬN + TP Bán
 //   hàng xác nhận khi giao thiếu (mig 141 quyền DONE_KY_NHAN / DONE_XAC_NHAN_THIEU / DONE_DIEU_PHOI).
-// 1 phần in (code phần) DONE khi đủ:
+// ⚠⚠ 22/12/2026 người dùng: BỎ điều kiện khách ký nhận — đủ 3 điều kiện là TỰ DONE. Vết ký nhận cũ vẫn đọc (hiện thông tin)
+//   nhưng không còn tính. 1 phần in (code phần) DONE khi đủ:
 //   · FINISH    — đã finish (7 điều kiện hoặc Chuyển finish — `modules/quality/finishPhanIn.docFinish`);
-//   · HET_GIAO  — mọi SL đạt (qua OQC) đã nằm trên PHIẾU GIAO ĐÃ GIAO: Σ (sl_oqc_dat − sl_da_giao) của mọi tem = 0 và đã giao > 0
-//                 (sổ cái `tem.sl_da_giao` chỉ cộng khi phiếu `DA_GIAO` — in phiếu = xác nhận giao);
-//   · KY_NHAN   — KHÁCH ĐÃ KÝ NHẬN đủ phiếu giao: lần tích "ký nhận" còn hiệu lực PHỦ MỌI phiếu giao đã giao hiện có của phần in
-//                 (ảnh chụp `phieu_ids` lúc tích) — giao thêm phiếu mới sau đó ⇒ phải tích ký nhận lại;
-//   · SL_GIAO   — SL giao (Σ `sl_da_giao`) ≥ SLĐH, HOẶC TP Bán hàng đã "Xác nhận DONE" (giao thiếu, ghi chú bắt buộc).
-//   Đủ 4 ⇒ DONE, ngày done = ngày của điều kiện ĐẠT SAU CÙNG (phiếu giao cuối / ngày ký nhận / ngày TP BH xác nhận).
-//   "Chưa done" = đã FINISH + HET_GIAO mà thiếu KY_NHAN và/hoặc SL_GIAO ⇒ nút Ký nhận (tích nhiều, tra theo phiếu giao / đơn /
-//   mã hàng / code phần) + nút TP BH "Xác nhận DONE" + điều phối Nguyên nhân · Owner · Hạn xử lý (`AUDIT_DIEU_PHOI_DONE`).
+//   · HET_GIAO  — "Đủ phiếu giao": mọi SL đạt (qua OQC) đã nằm trên PHIẾU GIAO ĐÃ GIAO: Σ (sl_oqc_dat − sl_da_giao) của mọi tem
+//                 = 0 và đã giao > 0 (sổ cái `tem.sl_da_giao` chỉ cộng khi phiếu `DA_GIAO` — in phiếu = xác nhận giao);
+//   · SL_GIAO   — SL giao (Σ `sl_da_giao`) ≥ SLĐH, HOẶC TP Bán hàng đã "Duyệt ngoại lệ" (giao thiếu, ghi chú bắt buộc).
+//   Đủ 3 ⇒ DONE, ngày done = ngày của điều kiện ĐẠT SAU CÙNG (phiếu giao cuối / ngày TP BH duyệt ngoại lệ).
+//   "Chưa done" ở màn = mọi phần in có phiếu giao mà chưa DONE (thiếu finish / còn SL đạt chưa lên phiếu / giao thiếu chưa duyệt)
+//   ⇒ nút TP BH "Duyệt ngoại lệ" (chỉ khi đã finish + đủ phiếu giao, chỉ thiếu SL) + điều phối Nguyên nhân · Owner · Hạn xử lý.
 //   Xác nhận / ký nhận phiếu bị hủy sau đó (HET_GIAO hỏng) ⇒ hết done tới khi giao lại. Admin hủy được xác nhận TP BH; người có
 //   quyền ký nhận hủy được ký nhận (lý do bắt buộc).
 // Trạng thái tay ở `audit_log` `ten_bang='phan_in_done_delivery'`, `id_ban_ghi` = phần in — dòng MỚI NHẤT thắng theo từng cặp:
@@ -31,6 +30,8 @@ const { PIN_CUA_TEM, LENH_DOT } = require('../quality/danhSachFinish');
 const { lenhTinhGiaoSql } = require('../../utils/luongSanXuat');
 const dieuPhoi = require('../finish/baoCaoTongFinish');
 const { leadTime, hanMs, slaPhut } = require('../../utils/slaTheoGio');
+// Màn DONE ẩn phần in có OQC trước mốc OQC 100% (01/12/2026 — `utils/oqc100.js`).
+const { boTruocOqc } = require('../../utils/oqc100');
 
 const AUDIT_DONE = 'phan_in_done_delivery';
 const AUDIT_DIEU_PHOI_DONE = 'done_dieu_phoi';
@@ -38,19 +39,21 @@ const VN = "AT TIME ZONE 'Asia/Ho_Chi_Minh'";
 const NGAY_GIAO = `COALESCE(gh.ngay_giao, (gh.created_date ${VN})::date)`;
 const NGAY = (x) => `to_char((${x} ${VN})::date, 'YYYY-MM-DD')`;
 
-// Ứng viên theo khoảng ngày: phần in có phiếu giao ĐÃ GIAO mang ngày giao trong khoảng (+ chế độ DONE: phần in được xác nhận
-//   DONE trong khoảng). Phiếu `HT-…` (script dọn tồn — hệ thống tự chạy đến giao) chỉ vào khi `gomHeThong` (như Danh sách finish).
-async function ungVien(tuNgay, denNgay, cheDo, gomHeThong) {
+// Ứng viên theo khoảng ngày: phần in có phiếu giao ĐÃ GIAO mang ngày giao trong khoảng (+ chế độ DONE: phần in được TP BH duyệt
+//   ngoại lệ trong khoảng). Phiếu `HT-…` (script dọn tồn — hệ thống tự chạy đến giao) chỉ vào khi `gomHeThong` (như Danh sách finish).
+//   `tatCa` (chỉ CHUA, 22/12/2026 — Danh sách chưa DONE mới vào): bỏ khoảng ngày — mọi phần in có phiếu giao đã giao.
+async function ungVien(tuNgay, denNgay, cheDo, gomHeThong, tatCa = false) {
+  const tc = cheDo === 'CHUA' && !!tatCa;
   const theoPhieu = `SELECT DISTINCT ${PIN_CUA_TEM} AS phan_in_id FROM giao_hang gh
       JOIN giao_hang_tem gt ON gt.giao_hang_id = gh.id JOIN tem t ON t.id = gt.tem_id
       JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
-     WHERE gh.trang_thai = 'DA_GIAO' AND ${NGAY_GIAO} BETWEEN $1::date AND $2::date
-       AND ($3::boolean OR gh.ma_phieu_giao NOT LIKE 'HT-%')`;
-  // Ngày done có thể = ngày TP BH xác nhận hoặc ngày ký nhận ⇒ chế độ DONE gom cả 2 loại vết trong khoảng.
-  const theoXacNhan = `SELECT a.id_ban_ghi::uuid FROM audit_log a WHERE a.ten_bang = '${AUDIT_DONE}' AND a.hanh_dong IN ('XAC_NHAN_DONE', 'KY_NHAN_KH')
-       AND a.thoi_gian >= (($1::date)::timestamp ${VN}) AND a.thoi_gian < (($2::date + 1)::timestamp ${VN})`;
+     WHERE gh.trang_thai = 'DA_GIAO' AND ${tc ? 'TRUE' : `${NGAY_GIAO} BETWEEN $2::date AND $3::date`}
+       AND ($1::boolean OR gh.ma_phieu_giao NOT LIKE 'HT-%')`;
+  // Ngày done có thể = ngày TP BH duyệt ngoại lệ ⇒ chế độ DONE gom cả vết đó trong khoảng.
+  const theoXacNhan = `SELECT a.id_ban_ghi::uuid FROM audit_log a WHERE a.ten_bang = '${AUDIT_DONE}' AND a.hanh_dong = 'XAC_NHAN_DONE'
+       AND a.thoi_gian >= (($2::date)::timestamp ${VN}) AND a.thoi_gian < (($3::date + 1)::timestamp ${VN})`;
   const sql = cheDo === 'CHUA' ? theoPhieu : `${theoPhieu} UNION ${theoXacNhan}`;
-  const { rows } = await query(sql.replace(/\s+/g, ' '), [tuNgay, denNgay, !!gomHeThong]);
+  const { rows } = await query(sql.replace(/\s+/g, ' '), tc ? [!!gomHeThong] : [!!gomHeThong, tuNgay, denNgay]);
   return rows.map((r) => r.phan_in_id).filter(Boolean);
 }
 
@@ -123,26 +126,26 @@ function danhGiaDone(f, g) {
   const sldh = so(f.so_luong_don_hang);
   const slGiao = so(g && g.sl_giao);
   const xn = (g && g.xac_nhan_done) || null;
-  const kn = (g && g.ky_nhan) || null;
   const dk = {
     FINISH: !!f.finish,
     HET_GIAO: !!g && so(g.con_giao) === 0 && slGiao > 0,
-    KY_NHAN: kyNhanPhu(g),
     SL_GIAO: sldh > 0 && slGiao >= sldh,
   };
   const nen = dk.FINISH && dk.HET_GIAO;
-  // Giao thiếu SLĐH ⇒ cần TP Bán hàng xác nhận (xác nhận tay thắng kể cả khi sau đó giao thêm đủ — cùng luật Chuyển finish).
+  // Giao thiếu SLĐH ⇒ cần TP Bán hàng duyệt ngoại lệ (duyệt tay thắng kể cả khi sau đó giao thêm đủ — cùng luật Chuyển finish).
   const duSl = dk.SL_GIAO || !!xn;
-  const done = nen && dk.KY_NHAN && duSl;
+  const done = nen && duSl;
   return {
     dk,
     done,
     loai_done: !done ? null : (xn ? 'XAC_NHAN' : 'TU_DONG'),
-    // Ngày done = ngày điều kiện đạt SAU CÙNG: phiếu giao cuối · ký nhận · TP BH xác nhận.
-    ngay_done: !done ? null : ngayMuonNhat(g.ngay_giao_cuoi, kn && kn.ngay, xn && xn.ngay),
+    // Ngày done = ngày điều kiện đạt SAU CÙNG: phiếu giao cuối · TP BH duyệt ngoại lệ.
+    ngay_done: !done ? null : ngayMuonNhat(g.ngay_giao_cuoi, xn && xn.ngay),
+    // Đã finish + đủ phiếu giao, chỉ còn thiếu SL (chờ TP BH duyệt ngoại lệ).
     chua_done: nen && !done,
-    duoc_ky_nhan: nen && !dk.KY_NHAN,
-    duoc_xac_nhan: nen && !dk.SL_GIAO && !xn, // TP Bán hàng — trước hay sau ký nhận đều được
+    da_ky_nhan: kyNhanPhu(g), // chỉ để hiện thông tin vết cũ — KHÔNG còn là điều kiện
+    duoc_ky_nhan: false,
+    duoc_xac_nhan: nen && !dk.SL_GIAO && !xn, // TP Bán hàng duyệt ngoại lệ
   };
 }
 
@@ -151,15 +154,11 @@ function ghiChuDone(r) {
   const p = [];
   if (!r.dk.FINISH) p.push('Chưa finish');
   if (!r.dk.HET_GIAO) p.push(so(r.con_giao) > 0 ? `Còn ${f(r.con_giao)} đạt chưa có phiếu giao` : 'Chưa có phiếu giao');
-  if (r.ky_nhan) {
-    const k = r.ky_nhan;
-    p.push(`${r.dk.KY_NHAN ? 'Khách đã ký nhận' : 'Ký nhận CHƯA GỒM phiếu giao mới — ký lại'}${k.nguoi ? ` (${k.nguoi})` : ''}${k.ghi_chu ? `: ${k.ghi_chu}` : ''}`);
-  } else p.push('Chưa ký nhận');
   if (r.xac_nhan_done) {
     const x = r.xac_nhan_done;
-    p.push(`TP Bán hàng xác nhận giao thiếu${x.nguoi ? ` (${x.nguoi})` : ''}${x.ghi_chu ? `: ${x.ghi_chu}` : ''}`);
+    p.push(`TP Bán hàng duyệt ngoại lệ giao thiếu${x.nguoi ? ` (${x.nguoi})` : ''}${x.ghi_chu ? `: ${x.ghi_chu}` : ''}`);
   } else if (!r.dk.SL_GIAO) {
-    p.push(so(r.so_luong_don_hang) > 0 ? `SL giao ${f(r.sl_giao)} < SLĐH ${f(r.so_luong_don_hang)} — chờ TP Bán hàng xác nhận` : 'Chưa có SLĐH');
+    p.push(so(r.so_luong_don_hang) > 0 ? `SL giao ${f(r.sl_giao)} < SLĐH ${f(r.so_luong_don_hang)} — chờ TP Bán hàng duyệt ngoại lệ` : 'Chưa có SLĐH');
   }
   return p.join(' · ');
 }
@@ -192,34 +191,84 @@ const sapXep = (a, b) => {
   return 0;
 };
 
-// Danh sách cho modal: DONE (ngày done trong khoảng) | CHUA (giao trong khoảng, đã finish + giao hết mà còn thiếu ký nhận
-//   và/hoặc TP Bán hàng xác nhận giao thiếu).
+// Danh sách: DONE (ngày done trong khoảng) | CHUA (phần in có phiếu giao đã giao trong khoảng — hoặc mọi ngày khi `tatCa` — mà
+//   CHƯA DONE: thiếu finish / còn SL đạt chưa lên phiếu / giao thiếu chưa duyệt ngoại lệ; cột Điều kiện chỉ điều kiện còn thiếu).
+const giuDong = (rows, cd, tuNgay, denNgay, tatCa) => (cd === 'CHUA'
+  ? rows.filter((r) => !r.done)
+  : rows.filter((r) => r.done && r.ngay_done && (tatCa || (r.ngay_done >= tuNgay && r.ngay_done <= denNgay))))
+  .map((r) => {
+    const ngay = cd === 'CHUA' ? r.ngay_giao_cuoi : r.ngay_done;
+    return { ...r, ngay, so_ngay_ton_dong: soNgay(ngay, r.han_giao_hang) };
+  });
 function danhSachDone(tuNgay, denNgay, cheDo, gomHeThong = false) {
   const cd = cheDo === 'CHUA' ? 'CHUA' : 'DONE';
   return nhoDoc('done-delivery', { tuNgay, denNgay, cd, he: gomHeThong ? 1 : 0 }, async () => {
-    const rows = await docDone(await ungVien(tuNgay, denNgay, cd, gomHeThong));
-    const giu = cd === 'CHUA'
-      ? rows.filter((r) => r.chua_done)
-      : rows.filter((r) => r.done && r.ngay_done && r.ngay_done >= tuNgay && r.ngay_done <= denNgay);
+    const rows = await docDone(await boTruocOqc(await ungVien(tuNgay, denNgay, cd, gomHeThong)));
     return {
       meta: { tu_ngay: tuNgay, den_ngay: denNgay, che_do: cd, gom_he_thong: !!gomHeThong },
-      items: giu.map((r) => {
-        const ngay = cd === 'CHUA' ? r.ngay_giao_cuoi : r.ngay_done;
-        return { ...r, ngay, so_ngay_ton_dong: soNgay(ngay, r.han_giao_hang) };
-      }).sort(sapXep),
+      items: giuDong(rows, cd, tuNgay, denNgay, false).sort(sapXep),
     };
   }, 15000);
 }
 
+// SỐ THEO MẪU "DANH SÁCH DONE DELIVERY" (22/12/2026, mẫu người dùng gửi — bảng Đã DONE + Excel): vải nhận (Tổng · SL · BS ·
+//   NBS KH / CTY) · SL ĐẠT OQC - NHẬP KHO (Tổng / SL / BS = SL đạt GN đã tích) · SL ĐÃ GIAO (Tổng = Σ phiếu đã giao của dòng;
+//   BS = phần bổ sung trên phiếu theo đợt Bổ sung — `finishTheoDot` `sl_da_giao`, SL = Tổng − BS). Cùng nguồn Excel finish.
+async function ganSoPhan(rows) {
+  if (!rows.length) return rows;
+  const { finishTheoDotNhieu } = require('../finish/finishTheoDot');
+  const ds = await finishTheoDotNhieu(rows.map((r) => r.phan_in_id));
+  const theo = new Map(ds.map((x) => [String(x.phan_in_id), x]));
+  return rows.map((r) => {
+    const x = theo.get(String(r.phan_in_id));
+    if (!x) return r;
+    const ph = x.phan || {};
+    const giaoBs = Math.min(so(x.tong_bs && x.tong_bs.sl_da_giao), so(r.sl_giao));
+    return {
+      ...r,
+      so_phan: {
+        sl_nhan: so(ph.sl_nhan), sl_nhan_sl: so(ph.sl_nhan_sl), sl_nhan_bs: so(ph.sl_nhan_bs), nbs_kh: so(ph.nbs_kh), nbs_cty: so(ph.nbs_cty),
+        nhap_kho: so(x.tong && x.tong.sl_giao), nhap_kho_sl: so(x.tong_sl && x.tong_sl.sl_giao), nhap_kho_bs: so(x.tong_bs && x.tong_bs.sl_giao),
+        giao: so(r.sl_giao), giao_sl: so(r.sl_giao) - giaoBs, giao_bs: giaoBs,
+      },
+    };
+  });
+}
+
+// TẢI THEO LƯỢT (22/12/2026, người dùng: "nhiều quá thì tải dữ liệu lên từ từ" — trang Danh sách chưa DONE mới vào = TẤT CẢ):
+//   tập mã phần in ứng viên chụp 1 lần (`stamp`, xếp khách → đơn → code phần), mỗi lượt chấm DONE cho phần in của lượt rồi giữ
+//   dòng của chế độ (`finish/baoCaoTongFinish.theoLo`). Đã DONE: lượt gắn số theo mẫu (`ganSoPhan`), lượt 0 kèm khối MỤC TIÊU
+//   (phần in có đợt hạn giao = ngày cuối — như Mục tiêu finish). FE ghép lượt rồi xếp như `sapXep`.
+async function danhSachDoneLo({ tuNgay, denNgay, cheDo, gomHeThong = false, tatCa = false, lo, stamp }) {
+  const { theoLo } = require('../finish/baoCaoTongFinish');
+  const cd = cheDo === 'CHUA' ? 'CHUA' : 'DONE';
+  const tc = cd === 'CHUA' && !!tatCa;
+  const kq = await theoLo({
+    nhom: `done-ds-${cd}-${gomHeThong ? 1 : 0}`, tu: tc ? '' : tuNgay, den: tc ? '' : denNgay, lo, coLo: 800, stamp,
+    ttl: 15000, boQuaPhienBan: false,
+    docIds: async () => require('../quality/finishPhanIn').idsSapXep(await boTruocOqc(await ungVien(tuNgay, denNgay, cd, gomHeThong, tc))),
+    dung: async (ids) => {
+      const giu = giuDong(await docDone(ids), cd, tuNgay, denNgay, tc);
+      return cd === 'DONE' ? ganSoPhan(giu) : giu;
+    },
+  });
+  const mucTieu = cd === 'DONE' && kq.lo === 0 ? await boTruocOqc(await require('../quality/danhSachFinish').docMucTieu(denNgay)) : [];
+  return {
+    meta: { tu_ngay: tc ? null : tuNgay, den_ngay: tc ? null : denNgay, che_do: cd, gom_he_thong: !!gomHeThong, tat_ca: tc },
+    items: kq.items, lo: kq.lo, so_lo: kq.so_lo, stamp: kq.stamp, so_ung_vien: kq.so_ung_vien,
+    muc_tieu: mucTieu.map((r) => ({ ...r, so_luong_don_hang: Number(r.so_luong_don_hang) || 0, slnv: Number(r.slnv) || 0 })),
+  };
+}
+
 // ─── CHỐT FINISH (Lead time V.1 DC-41, 21/12/2026): từ lúc FINISH tới lúc DONE ≤ `chot_finish_phut` giờ HÀNH CHÁNH ─────────
 //   Mốc finish = giờ Chuyển finish tay, không thì giờ tích tem giao muộn nhất (như `nguonSiSoFinish`). Mốc DONE = giờ điều kiện
-//   đạt SAU CÙNG (phiếu giao cuối · ký nhận · TP BH xác nhận — giờ của `ngay_done`). Gắn vào dòng Danh sách ĐÃ finish:
+//   đạt SAU CÙNG (phiếu giao cuối · TP BH duyệt ngoại lệ — giờ của `ngay_done`). Gắn vào dòng Danh sách ĐÃ finish:
 //   `tg_finish` · `han_chot_finish` · `tg_done` · `chot_finish_tre` + cặp `tg_vao`/`sla_phut` (dòng chưa DONE) cho `evalSla` FE.
 const CHOT_FINISH_CANH_BAO_PHUT = 60;
 const tgFinish = (f) => (f.finish ? ((f.chuyen_finish && f.chuyen_finish.tg) || f.tg_tich || null) : null);
 const msTg = (v) => (v ? new Date(v).getTime() : NaN);
 function tgDone(g) {
-  const ds = [g && g.tg_giao_cuoi, g && g.ky_nhan && g.ky_nhan.tg, g && g.xac_nhan_done && g.xac_nhan_done.tg]
+  const ds = [g && g.tg_giao_cuoi, g && g.xac_nhan_done && g.xac_nhan_done.tg]
     .map(msTg).filter((x) => !Number.isNaN(x));
   return ds.length ? new Date(Math.max(...ds)).toISOString() : null;
 }
@@ -272,8 +321,8 @@ const chuanChu = (v, toiDa, ten) => {
   return s;
 };
 
-// "Xác nhận DONE" của TP BÁN HÀNG (quyền DONE_XAC_NHAN_THIEU, mig 141) — phần in đã finish + mọi SL đạt đã có phiếu giao mà
-//   SL giao < SLĐH. GHI CHÚ BẮT BUỘC (đã thông qua khách hàng + CEO duyệt — quy định 10/12/2026). Vẫn cần khách ký nhận mới DONE.
+// "Duyệt ngoại lệ" (DONE DELIVERY DUYỆT NGOẠI LỆ - SL GIAO < SLĐH) của TP BÁN HÀNG (quyền DONE_XAC_NHAN_THIEU, mig 141) — phần
+//   in đã finish + mọi SL đạt đã có phiếu giao mà SL giao < SLĐH ⇒ DONE ngay. GHI CHÚ BẮT BUỘC (đã thông qua khách hàng + CEO duyệt).
 async function xacNhanDone(phanInId, ghiChu, actorId) {
   const gc = chuanChu(ghiChu, 500, 'Ghi chú');
   if (!gc) throw new AppError('Nhập ghi chú (đã thông qua khách hàng, CEO duyệt…)', { status: 422, errorCode: 'NO_GHI_CHU' });
@@ -391,6 +440,6 @@ const luuDieuPhoiDone = (phanInId, body, actorId) => dieuPhoi.luuDieuPhoi(phanIn
 const lichSuDieuPhoiDone = (phanInId) => dieuPhoi.lichSuDieuPhoi(phanInId, AUDIT_DIEU_PHOI_DONE);
 
 module.exports = {
-  AUDIT_DONE, AUDIT_DIEU_PHOI_DONE, danhSachDone, docDone, docGiao, ungVien, danhGiaDone, ghiChuDone, xacNhanDone, huyXacNhanDone,
+  AUDIT_DONE, AUDIT_DIEU_PHOI_DONE, danhSachDone, danhSachDoneLo, docDone, docGiao, ungVien, danhGiaDone, ghiChuDone, xacNhanDone, huyXacNhanDone,
   kyNhanNhieu, huyKyNhan, traCuuKyNhan, luuDieuPhoiDone, lichSuDieuPhoiDone, ganChotFinish,
 };

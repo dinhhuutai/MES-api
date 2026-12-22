@@ -359,4 +359,4 @@ async function huyKeHoach({ loai, id }, { lyDo } = {}, actorId) {
   return planningService.huyKeHoachTam(id, { lyDo }, actorId);
 }
 
-module.exports = { layDuLieu, luuCaiDat, datSlNgay, traPhanIn, khoaNgay, nhapDinhMuc, layLaiTuErp, xacNhan, suaKeHoach, huyKeHoach, dinhMucCua, chiaSl, MAC_DINH };
+module.exports = { layDuLieu, luuCaiDat, datSlNgay, traPhanIn, khoaNgay, nhapDinhMuc, layLaiTuErp, xacNhan, suaKeHoach, huyKeHoach, dinhMucCua, chiaSl, gopCaiDat, MAC_DINH };

@@ -184,6 +184,32 @@ async function dongBoTheoLuongTx(client, phanInId, actorId) {
   return { an: gon(an), nha: gon(nha) };
 }
 
+// SỬA TEM ĐỔI CỜ BTP TRƯỚC (22/12/2026 — Danh sách tem in › Sửa, chọn Thường / BTP trước / BTP cuối). Gọi trong transaction
+//   `suaTem` SAU khi đã ghi `tem.btp_truoc` mới; nơi gọi đã chặn tem có sổ cái (chưa KCS mới đổi được).
+//   · Thành BTP trước ⇒ ẩn khỏi KCS y như lúc in (`cong_doan_dau`, `DA_KHO` ⇒ `CHO_CD_SAU`), vết `nguon` = `BTP_TRUOC`.
+//   · Bỏ BTP trước ⇒ nhả về KCS (`CHO_CD_SAU` ⇒ `DA_KHO`) — TRỪ tem vẫn thuộc diện ẩn theo luồng kiếng ủi (`anCongDoanDauSql`).
+//   Trả { an | nha: [{ id, ma_tem }] }.
+async function doiBtpTruocTx(client, temId, laBtpTruoc, { lyDo = null, actorId = null } = {}) {
+  const { rows } = await client.query(mot(laBtpTruoc
+    ? `UPDATE tem t SET cong_doan_dau = true, trang_thai = CASE WHEN t.trang_thai = 'DA_KHO' THEN 'CHO_CD_SAU' ELSE t.trang_thai END,
+          updated_by = $2, updated_date = CURRENT_TIMESTAMP
+        FROM tem c WHERE c.id = t.id AND t.id = $1 AND t.tem_goc_id IS NULL AND t.trang_thai <> 'HUY'
+          AND NOT COALESCE(t.cong_doan_dau, false) AND ${soCaiTrongSql('t')}
+       RETURNING t.id, t.ma_tem, c.trang_thai AS tt_cu, false AS cdd_cu`
+    : `UPDATE tem t SET cong_doan_dau = false, trang_thai = CASE WHEN t.trang_thai = 'CHO_CD_SAU' THEN 'DA_KHO' ELSE t.trang_thai END,
+          updated_by = $2, updated_date = CURRENT_TIMESTAMP
+        FROM tem c, phieu_san_xuat ps JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
+       WHERE c.id = t.id AND t.id = $1 AND ps.id = t.phieu_san_xuat_id AND t.tem_goc_id IS NULL AND t.trang_thai <> 'HUY'
+          AND COALESCE(t.cong_doan_dau, false) AND ${soCaiTrongSql('t')} AND NOT ${anCongDoanDauSql('ls')}
+       RETURNING t.id, t.ma_tem, c.trang_thai AS tt_cu, true AS cdd_cu`), [temId, actorId]);
+  const ds = rows.map((r) => ({ ...r, trang_thai_cu: r.tt_cu }));
+  await ghiVet(client, laBtpTruoc ? HD_AN : HD_NHA, ds, laBtpTruoc
+    ? { nguon: NGUON_BTP_TRUOC, ly_do: `Sửa tem thành BTP trước — chỉ kiểm tem BTP cuối${lyDo ? ` (${lyDo})` : ''}` }
+    : { nguon: 'SUA_TEM_BO_BTP_TRUOC', ly_do: `Sửa tem bỏ BTP trước${lyDo ? ` (${lyDo})` : ''}` }, actorId);
+  const gon = rows.map((r) => ({ id: r.id, ma_tem: r.ma_tem }));
+  return laBtpTruoc ? { an: gon, nha: [] } : { an: [], nha: gon };
+}
+
 // ADMIN MỞ LẠI 1 tem đã ẩn (controller chỉ cho '*'). Lý do bắt buộc.
 async function moLai(temId, lyDoVao, actorId) {
   const lyDo = String(lyDoVao || '').trim();
@@ -215,5 +241,5 @@ async function lyDoAn(temIds) {
 }
 
 module.exports = {
-  HD_AN, HD_MO, HD_NHA, NGUON_CD_DAU, NGUON_BTP_TRUOC, NGUON_EP_CO_IN, LUONG_AN_CD_DAU, anCongDoanDauSql, anSauKcsTx, anKhiInTx, xetLaiTx, dongBoTheoLuongTx, moLai, lyDoAn, coKcsCongDoanKhacSql,
+  HD_AN, HD_MO, HD_NHA, NGUON_CD_DAU, NGUON_BTP_TRUOC, NGUON_EP_CO_IN, LUONG_AN_CD_DAU, anCongDoanDauSql, anSauKcsTx, anKhiInTx, xetLaiTx, dongBoTheoLuongTx, doiBtpTruocTx, moLai, lyDoAn, coKcsCongDoanKhacSql,
 };

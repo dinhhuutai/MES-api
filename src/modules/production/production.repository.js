@@ -1414,7 +1414,7 @@ async function docTemSuaTx(client, temId) {
   const cotBs = (await temCoCotBoSung()) ? 't.sl_bo_sung_cty, t.sl_bo_sung_khach' : 'NULL::int AS sl_bo_sung_cty, NULL::int AS sl_bo_sung_khach';
   const { rows } = await client.query(
     `SELECT t.id, t.ma_tem, t.so_luong, t.trang_thai, t.phieu_san_xuat_id, t.tem_goc_id, t.ma_ngay_ca, ${cotLo}, ${cotGc}, ${cotBs},
-            COALESCE(t.btp_truoc, false) AS btp_truoc, ${temDaKhoaSql('t')} AS da_khoa,
+            COALESCE(t.btp_truoc, false) AS btp_truoc, COALESCE(t.btp_cuoi, false) AS btp_cuoi, ${temDaKhoaSql('t')} AS da_khoa,
             to_char(t.ngay_ca, 'YYYY-MM-DD') AS ngay_ca,
             to_char(t.gio_sx_bd, 'HH24:MI') AS gio_sx_bd, to_char(t.gio_sx_kt, 'HH24:MI') AS gio_sx_kt,
             ps.lenh_san_xuat_id, ls.ma_lenh_san_xuat, ls.trang_thai AS lenh_trang_thai,
@@ -1446,6 +1446,8 @@ async function capNhatTemSuaTx(client, temId, d, actorId) {
   // SL bổ sung do công ty / khách CỦA TEM (mig 135) — service đã kiểm có cột.
   if ('slBsCty' in d) dat('sl_bo_sung_cty', d.slBsCty);
   if ('slBsKhach' in d) dat('sl_bo_sung_khach', d.slBsKhach);
+  // Cờ BTP (22/12/2026 — Sửa tem chọn Thường / BTP trước / BTP cuối): luôn ghi CẶP, không bao giờ cả 2 cùng true.
+  if ('btpTruoc' in d) { dat('btp_truoc', !!d.btpTruoc); dat('btp_cuoi', !!d.btpCuoi); }
   if (!sets.length) return;
   await client.query(`UPDATE tem SET ${sets.join(', ')}, updated_date = CURRENT_TIMESTAMP, updated_by = $2 WHERE id = $1`, p);
   // Tem 17 của tem này đi cùng chuyền (cùng phiếu, mỗi tem con mang giá trị riêng).

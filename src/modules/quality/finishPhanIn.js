@@ -23,6 +23,8 @@ const { AUDIT_FINISH, danhGiaFinish, ghiChuThieu, finishTuDongSql } = require('.
 const { soNgay } = require('../../utils/danhSachFinish');
 const { conKcsSql, CON_OQC, notCancelledQc } = require('./quality.repository');
 const { docMucTieu, PIN_CUA_TEM, LENH_DOT, PIN_INFO, JOIN_PIN, SLNV, coPhanLoaiLoi } = require('./danhSachFinish');
+// Màn Finish / DONE ẩn phần in có OQC trước mốc OQC 100% (01/12/2026 — `utils/oqc100.js`).
+const { boTruocOqc, pinTruocOqcSql } = require('../../utils/oqc100');
 
 const VN = "AT TIME ZONE 'Asia/Ho_Chi_Minh'";
 const T0 = `(($1::date)::timestamp ${VN})`;
@@ -219,7 +221,8 @@ const sapXep = (a, b) => {
 function danhSachFinishPhanIn(tuNgay, denNgay, gomHeThong = false, cheDo = 'FINISH', tatCa = false) {
   const cd = cheDo === 'CHUA' ? (tatCa ? 'CHUA_TAT_CA' : 'CHUA') : 'FINISH';
   return nhoDoc('danh-sach-finish-7dk', { tuNgay: cd === 'CHUA_TAT_CA' ? '' : tuNgay, denNgay, he: gomHeThong ? 1 : 0, cd }, async () => {
-    const [rows, mucTieu] = await Promise.all([docFinish({ cheDo: cd, tuNgay, denNgay, gomHeThong }), docMucTieu(denNgay)]);
+    const [rows, mucTieu] = await Promise.all([docFinish({ cheDo: cd, tuNgay, denNgay, gomHeThong }).then(boTruocOqc),
+      docMucTieu(denNgay).then(boTruocOqc)]);
     const giu = cd !== 'FINISH'
       ? rows.filter((r) => !r.finish)
       : rows.filter((r) => r.finish && r.ngay_finish && r.ngay_finish >= tuNgay && r.ngay_finish <= denNgay);
@@ -235,12 +238,32 @@ function danhSachFinishPhanIn(tuNgay, denNgay, gomHeThong = false, cheDo = 'FINI
   }, 15000);
 }
 
+// CHƯA FINISH — TẤT CẢ THEO LƯỢT (22/12/2026, người dùng: "nhiều quá thì tải dữ liệu lên từ từ"): cùng tập + cùng dòng với
+//   `danhSachFinishPhanIn(…, 'CHUA', tatCa=true)` nhưng chia lượt (`finish/baoCaoTongFinish.theoLo`): tập mã phần in chụp 1 lần
+//   (`stamp`), mỗi lượt chấm 7 điều kiện (`docFinish` IDS) cho phần in của lượt rồi giữ dòng chưa finish. Lượt 0 kèm khối MỤC TIÊU.
+//   FE ghép các lượt rồi xếp lại như `sapXep`. Cache theo phiên bản dữ liệu (chuyển finish xong tải lại thấy ngay).
+async function danhSachChuaFinishLo(denNgay, { lo, stamp } = {}) {
+  const { theoLo } = require('../finish/baoCaoTongFinish'); // muộn: baoCaoTongFinish cần module này
+  const kq = await theoLo({
+    nhom: 'ds-chua-finish-tat-ca', tu: '', den: denNgay, lo, coLo: 3000, stamp, ttl: 15000, boQuaPhienBan: false,
+    docIds: async () => boTruocOqc((await query(SAP_IDS(UNG.CHUA_TAT_CA))).rows.map((r) => String(r.id))),
+    dung: async (ids) => (ids.length ? (await docFinish({ cheDo: 'IDS', ids })).filter((r) => !r.finish)
+      .map((r) => dongHienThi(r, 'CHUA_TAT_CA')) : []),
+  });
+  const mucTieu = kq.lo === 0 ? await boTruocOqc(await docMucTieu(denNgay)) : [];
+  return {
+    meta: { tu_ngay: null, den_ngay: denNgay, ngay_tieu_de: denNgay, gom_he_thong: false, che_do: 'CHUA', tat_ca: true },
+    nguon: 'SX', items: kq.items, lo: kq.lo, so_lo: kq.so_lo, stamp: kq.stamp, so_ung_vien: kq.so_ung_vien,
+    muc_tieu: mucTieu.map((r) => ({ ...r, so_luong_don_hang: Number(r.so_luong_don_hang) || 0, slnv: Number(r.slnv) || 0 })),
+  };
+}
+
 // MỤC TIÊU FINISH CỦA 1 NGÀY — đủ cột như danh sách (21/12/2026, sheet "Mục tiêu finish" trong Excel Danh sách đã / chưa finish):
 //   tập = khối MỤC TIÊU của màn (`docMucTieu`: phần in có đợt sống hạn giao đúng `ngay`), mỗi phần in chấm 7 điều kiện như danh
 //   sách (`docFinish` IDS) ⇒ dòng hiển thị (finish ⇒ ngày finish, chưa ⇒ điều kiện thiếu ở Ghi chú). Sắp như danh sách.
 function mucTieuFinish(ngay) {
   return nhoDoc('muc-tieu-finish', { ngay }, async () => {
-    const ids = (await docMucTieu(ngay)).map((r) => String(r.phan_in_id));
+    const ids = (await boTruocOqc(await docMucTieu(ngay))).map((r) => String(r.phan_in_id));
     if (!ids.length) return [];
     const rows = await docFinish({ cheDo: 'IDS', ids });
     return rows.map((r) => dongHienThi(r, r.finish ? 'FINISH' : 'CHUA')).sort(sapXep);
@@ -263,7 +286,7 @@ function suaTreHan() {
       JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
       WHERE t.id = ANY($1::uuid[])`.replace(/\s+/g, ' '), [tre.map((r) => r.tem_id)]);
     const pinCuaTem = new Map(pins.map((x) => [String(x.tem_id), x.phan_in_id && String(x.phan_in_id)]));
-    const ids = [...new Set(pins.map((x) => x.phan_in_id && String(x.phan_in_id)).filter(Boolean))];
+    const ids = await boTruocOqc([...new Set(pins.map((x) => x.phan_in_id && String(x.phan_in_id)).filter(Boolean))]);
     if (!ids.length) return [];
     const chua = new Map((await docFinish({ cheDo: 'IDS', ids })).filter((f) => !f.finish).map((f) => [String(f.phan_in_id), f]));
     return tre.map((r) => {
@@ -292,7 +315,7 @@ async function nguonSiSoFinish() {
            WHEN ${finishTuDongSql('f')} THEN GREATEST(f.tg_tich, f.tg_chay_dau) END AS tg_ra,
       NULL::text AS ma_lenh_san_xuat, f.chuyen->0->>'ten_chuyen' AS ten_chuyen, NULL::text AS ma_tem, f.ma_chuyen,
       f.chuyen->0->>'ma_loai_chuyen' AS ma_loai_chuyen, NULL::date AS ngay_ke_hoach, NULL::timestamptz AS ngay_release
-    FROM (${f}) f`;
+    FROM (${f}) f WHERE f.phan_in_id NOT IN (${pinTruocOqcSql()})`;
 }
 
 // ─── TẢI DẦN (17/12/2026): tập ứng viên báo cáo dạng DANH SÁCH MÃ đã xếp (khách → đơn → code phần) để Báo cáo tổng finish /
@@ -412,4 +435,4 @@ async function datMoDieuKien(phanInId, mo, lyDo, actorId) {
   return kq;
 }
 
-module.exports = { lenhXongSql, nguonSiSoFinish, docFinish, idsUngVien, idsSapXep, danhSachFinishPhanIn, mucTieuFinish, suaTreHan, danhSachMoDieuKien, chuyenFinish, huyChuyenFinish, datMoDieuKien };
+module.exports = { lenhXongSql, nguonSiSoFinish, docFinish, idsUngVien, idsSapXep, danhSachFinishPhanIn, danhSachChuaFinishLo, mucTieuFinish, suaTreHan, danhSachMoDieuKien, chuyenFinish, huyChuyenFinish, datMoDieuKien };

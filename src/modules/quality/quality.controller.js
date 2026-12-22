@@ -154,6 +154,10 @@ const oqcFinishList = asyncHandler(async (req, res) => {
     const cheDo = String(req.query.cheDo || '').toUpperCase() === 'CHUA' ? 'CHUA' : 'FINISH';
     // `tatCa=1` (chỉ Chưa finish — người dùng "Xóa" ô ngày): mọi phần in đã xác nhận chạy mà chưa finish, mọi ngày.
     const tatCa = cheDo === 'CHUA' && ['1', 'true'].includes(String(req.query.tatCa || '').trim());
+    // Tất cả + `lo` (22/12/2026): tải theo lượt — FE gọi lo=0 rồi lo=1… kèm `stamp` (`finishPhanIn.danhSachChuaFinishLo`).
+    if (tatCa && req.query.lo !== undefined) {
+      return ok(res, await finishPhanIn.danhSachChuaFinishLo(den, { lo: req.query.lo, stamp: req.query.stamp }));
+    }
     return ok(res, await finishPhanIn.danhSachFinishPhanIn(tu, den, heThong, cheDo, tatCa));
   }
   return ok(res, await danhSachFinish(tu, den, heThong, nguon));

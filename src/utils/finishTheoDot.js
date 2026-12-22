@@ -23,7 +23,7 @@ const CHET = new Set(['DA_GOP', 'DA_HUY']);
 // Cột số cộng được của 1 dòng đợt (thứ tự = thứ tự cột modal / Excel).
 const COT_SO = [
   'sl_thieu', 'sl_hu', 'sl_in', 'sl_kiem', 'sl_kiem_hu', 'sl_kiem_thieu', 'sl_kiem_du', 'sl_mau',
-  'sl_sua', 'sl_sua_dat', 'sl_sua_huy', 'sl_huy_kcs', 'tong_huy', 'sl_kcs_dat', 'boc_mau', 'boc_mau_dat', 'sl_giao', 'dm_test',
+  'sl_sua', 'sl_sua_dat', 'sl_sua_huy', 'sl_huy_kcs', 'tong_huy', 'sl_kcs_dat', 'boc_mau', 'boc_mau_dat', 'sl_giao', 'dm_test', 'sl_da_giao',
 ];
 
 function timGoc(cha, x) {
@@ -144,6 +144,7 @@ function dungDotFinish({ pin, dots = [], links = [], tems = [], vai = [], dm = n
       sl_huy_kcs: laGoc ? so(t.sl_kcs_huy) : 0,
       boc_mau: so(t.boc), boc_mau_dat: so(t.boc_dat),
       sl_giao: t.da_tich_giao ? so(t.sl_oqc_dat) : 0,
+      sl_da_giao: so(t.sl_da_giao), // SL trên phiếu giao ĐÃ GIAO (sổ cái) — mẫu DONE DELIVERY tách SL / BS
     };
     v.tong_huy = v.sl_huy_kcs + v.sl_sua_huy;
     phanCua(t).forEach(([g, h]) => {

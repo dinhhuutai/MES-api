@@ -37,6 +37,8 @@ router.post('/release-list/lenh/:lenhId/huy-ke-hoach', rbac('RELEASE1', 'RELEASE
 router.get('/release1/done', rbac('RELEASE1'), c.release1Done);
 router.get('/release1/sets', rbac('RELEASE1'), c.releaseSets);
 router.post('/release1/set/:setId', rbac('RELEASE1'), c.releaseSet);
+// GỢI Ý GIỜ BĐ / KT + ĐỊNH MỨC (22/12/2026, khu Máy — `kehoachtudong/goiYGioRelease1.js`). Route tĩnh trước `/release1/:…`.
+router.post('/release1/goi-y-gio', rbac('RELEASE1'), c.release1GoiYGio);
 router.post('/release1', rbac('RELEASE1'), c.createRelease1);
 // BTP khác kế hoạch (mig 120, 28/10/2026) — trang Hệ thống › BTP khác kế hoạch.
 router.get('/btp-khac-kh', rbac('RELEASE1', 'RELEASE2', 'PHAN_IN_ADMIN'), c.btpKhacKhTim);

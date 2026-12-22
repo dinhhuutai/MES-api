@@ -7,6 +7,7 @@ const { getPaging, TRAN_TAI_HET } = require('../../utils/pagination');
 const { ngayHomNayVN } = require('../../utils/khoangNgay');
 const { nhoDoc } = require('../../utils/cacheDoc');
 const { thamSoLichSu } = require('../../utils/lichSuTim');
+const { laAdmin } = require('../../utils/khoaTem');
 
 // Danh sách các màn dòng chảy dùng chung kết quả giữa mọi người xem cùng tham số (`utils/cacheDoc.js` — mọi thao
 // tác ghi làm cache hết hiệu lực ngay). Hàm dựng tham số chỉ đọc `req.query`, không đọc người gọi.
@@ -18,6 +19,16 @@ const thamSoTimTrang = (q) => ({ search: q.search || '', ...getPaging(q, { tranT
 
 const release1Candidates = dsChung('planning.release1', thamSoTimTrang, (o) => service.listRelease1Candidates(o));
 
+// Thân nhỏ (vài mã đợt + vài khối giờ) — dưới ngưỡng gói lớn của mạng xưởng.
+const release1GoiYGio = asyncHandler(async (req, res) => {
+  const b = req.body || {};
+  const dot = (Array.isArray(b.dotVaiIds) ? b.dotVaiIds : []).map(String).filter((x) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 50);
+  const kq = await require('../kehoachtudong/goiYGioRelease1').goiYGioRelease1({
+    chuyenId: String(b.chuyenId || ''), ngay: String(b.ngay || ''), soLuong: b.soLuong, dotVaiIds: dot,
+    dinhMuc: b.dinhMuc, them: Array.isArray(b.them) ? b.them : [],
+  });
+  return ok(res, kq);
+});
 const createRelease1 = asyncHandler(async (req, res) =>
   created(res, await service.createRelease1(req.body, req.user.id), 'Đã Release 1 — tạo lệnh sản xuất'));
 
@@ -143,15 +154,16 @@ const releaseListSuaKeHoach = asyncHandler(async (req, res) =>
   ok(res, await service.suaKeHoachTuDsRelease(req.params.lenhId, req.body || {}, req.user.id), 'Đã sửa kế hoạch — đang báo ERP (hủy kế hoạch cũ, gửi kế hoạch mới)'));
 // Hủy kế hoạch đã gộp vào lệnh đang chạy, GIỮ sản xuất (02/12/2026) — dòng "kế hoạch gốc" của Danh sách release; body { lyDo }.
 const releaseListHuyKeHoachGop = asyncHandler(async (req, res) =>
-  ok(res, await service.huyKeHoachGop(req.params.lenhId, req.body || {}, req.user.id), 'Đã hủy kế hoạch — lệnh đang chạy giữ nguyên'));
+  ok(res, await service.huyKeHoachGop(req.params.lenhId, req.body || {}, req.user.id, { boQuaNgay: laAdmin(req.user) }), 'Đã hủy kế hoạch — lệnh đang chạy giữ nguyên'));
 // Kế hoạch gốc của lệnh đã gộp (06/12/2026): xem / sửa ngày · giờ · chuyền · thợ in · định mức của LỆNH NGUỒN — body
 //   { ngayKeHoach, gioBd, gioKt, chuyenId, thoIn, dinhMuc, lyDo }. Không đổi SL, không gửi ERP.
 const releaseListKeHoachGoc = asyncHandler(async (req, res) => ok(res, await service.keHoachGoc(req.params.lenhId)));
 const releaseListSuaKeHoachGoc = asyncHandler(async (req, res) =>
   ok(res, await service.suaKeHoachGoc(req.params.lenhId, req.body || {}, req.user.id), 'Đã sửa kế hoạch gốc — lệnh đang chạy giữ nguyên'));
 // Hủy kế hoạch dòng thường (06/12/2026): lệnh chưa vào sản xuất ⇒ về Release 1 + báo ERP hủy kế hoạch. Body { lyDo }.
+//   Admin hủy được cả khi đã qua ngày kế hoạch (22/12/2026) — chung cho Hủy kế hoạch gộp ở trên.
 const releaseListHuyKeHoach = asyncHandler(async (req, res) =>
-  ok(res, await service.huyKeHoachDsRelease(req.params.lenhId, req.body || {}, req.user.id), 'Đã hủy kế hoạch — đợt vải về Release 1'));
+  ok(res, await service.huyKeHoachDsRelease(req.params.lenhId, req.body || {}, req.user.id, undefined, { boQuaNgay: laAdmin(req.user) }), 'Đã hủy kế hoạch — đợt vải về Release 1'));
 
 // Cùng bộ tham số lọc với Lập kế hoạch lại (`f_<khóa>` + `tuNgay`/`denNgay`).
 const giaCongList = dsChung('planning.giacong',
@@ -310,7 +322,7 @@ const btpKhacKhDat = asyncHandler(async (req, res) =>
 module.exports = {
   btpKhacKhTim, btpKhacKhDat,
   listCaTuan, upsertCaTuan,
-  release1Candidates, createRelease1, release1TraVeKyThuat, createDotSanXuat, release1History, releaseList, releaseSets, releaseSet,
+  release1Candidates, release1GoiYGio, createRelease1, release1TraVeKyThuat, createDotSanXuat, release1History, releaseList, releaseSets, releaseSet,
   gopCandidates, gopDotVai, gopHistory,
   testRunCandidates, lenhDetail, recordTestRun,
   confirmCNSP, confirmQA, ownerChoIn, cancelCNSP, cancelQA, confirmCNSPBatch, confirmQABatch,

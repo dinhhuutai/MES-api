@@ -42,7 +42,7 @@ async function sqlTem() {
         JOIN dot_vai_ve dv ON dv.id = l.dot_vai_ve_id WHERE dv.phan_in_id = ANY($1::uuid[])),
     ta AS MATERIALIZED (SELECT z.* FROM (SELECT t.id, COALESCE(t.tem_goc_id, t.id) AS goc, t.tem_goc_id, t.dot_vai_ve_id,
         ${LENH_DOT} AS lenh_id, COALESCE(t.so_luong, 0) AS so_luong, COALESCE(t.cong_doan_dau, false) AS cong_doan_dau,
-        t.sl_kcs_sua, t.sl_kcs_huy, t.sl_kcs_dat, t.sl_sua_dat, t.sl_sua_huy, t.sl_oqc_dat, t.da_tich_giao,
+        t.sl_kcs_sua, t.sl_kcs_huy, t.sl_kcs_dat, t.sl_sua_dat, t.sl_sua_huy, t.sl_oqc_dat, t.da_tich_giao, t.sl_da_giao,
         COALESCE(t.sl_bo_sung_cty, 0) + COALESCE(t.sl_bo_sung_khach, 0) AS bs, COALESCE(t.sl_bo_sung_khach, 0) AS bs_kh,
         COALESCE(t.sl_bo_sung_cty, 0) AS bs_cty, cs.ma_chuyen, lc.ma_loai AS ma_loai_chuyen, ps.id AS phieu_id,
         ps.tg_bd, ps.tg_kt, t.created_date AS tg_tao_tem, to_char(${ngaySxTemSql('t')}, 'YYYY-MM-DD') AS ngay_sx, ${PIN_CUA_TEM} AS phan_in_id
