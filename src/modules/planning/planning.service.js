@@ -327,6 +327,16 @@ async function kiemLaiConReleaseTx(client, nhomLenh, chat, gd = GD_IN) {
 //   (`dotVaiIds`) đi y như cũ, riêng phần in LOGO vào thẳng chờ chạy (không Test Run / Release 2). Gửi cả 2 trong 1 lượt
 //   (release hàng loạt chọn lẫn 2 loại dòng) ⇒ chạy phần in trước, phần ép sau; phần ép lỗi KHÔNG làm hỏng phần in đã tạo
 //   (trả `ep_loi`). Chỉ phần ép ⇒ lỗi ném thẳng như thường.
+// ⚠⚠ CHUYỀN KHU MÁY BẮT BUỘC GIỜ BĐ + KT (22/12/2026 — Excel Danh sách release trống giờ khi chỉ nhập máy + ngày): áp mọi đường
+//   LẬP / ĐỔI kế hoạch người dùng nhập (Release 1 · xác nhận KH tạm · KH tạm theo set / sửa · Gom đợt vải · Release set · Lập lại KH).
+//   Lệnh / KH tạm cũ đang trống giờ: chỉ bị chặn khi đổi chuyền / ngày / giờ (sửa SL, thợ in… vẫn qua). Chuyền khác không bắt.
+async function batBuocGioMay(chuyenId, bd, kt) {
+  if (!chuyenId || (bd && kt)) return;
+  if ((await repo.getChuyenLoai(chuyenId)) === 'MAY') {
+    throw new AppError('Chuyền khu Máy phải nhập giờ bắt đầu và giờ kết thúc', { status: 422, errorCode: 'THIEU_GIO_MAY' });
+  }
+}
+
 async function createRelease1(body = {}, actorId, opts = {}) {
   const idsIn = Array.isArray(body.dotVaiIds) ? body.dotVaiIds.filter(Boolean) : [];
   const idsEp = Array.isArray(body.dotVaiIdsEp) ? body.dotVaiIdsEp.filter(Boolean) : [];
@@ -334,6 +344,7 @@ async function createRelease1(body = {}, actorId, opts = {}) {
     throw new AppError('Chọn ít nhất một đợt vải', { status: 422, errorCode: 'NO_DOT_VAI' });
   }
   if (!body.chuyenId) throw new AppError('Chọn chuyền sản xuất', { status: 422, errorCode: 'NO_CHUYEN' });
+  await batBuocGioMay(body.chuyenId, body.tgBdKh, body.tgKtKh);
   if (!idsEp.length) return releasePhanIn({ ...body, dotVaiIds: idsIn }, actorId, opts);
   if (!idsIn.length) return releasePhanEp({ ...body, dotVaiIds: idsEp }, actorId, opts);
   const kqIn = await releasePhanIn({ ...body, dotVaiIds: idsIn, soLuongRelease: null }, actorId, opts);
@@ -710,6 +721,7 @@ async function releasePhanIn({ dotVaiIds, chuyenId, soLuongRelease, ngayKeHoach,
 //   ⚠ Bản cũ TỰ tạo thêm lệnh ép (holding CHO_IN_XONG) cho phần in kiếng — ĐÃ BỎ: phần ép nay lập kế hoạch riêng.
 async function createDotSanXuat({ items, chuyenId, ngayKeHoach, tgBdKh, tgKtKh, thoIn, giaiDoan, dinhMuc: dinhMucIn }, actorId) {
   if (!chuyenId) throw new AppError('Chọn chuyền sản xuất', { status: 422, errorCode: 'NO_CHUYEN' });
+  await batBuocGioMay(chuyenId, tgBdKh, tgKtKh);
   const gd = chuanGd(giaiDoan);
   const thoInKh = chuanHoaThoIn(thoIn);
   const dinhMuc = chuanHoaDinhMuc(dinhMucIn) ?? null; // định mức kế hoạch SP / giờ (mig 129)
@@ -888,6 +900,7 @@ async function listReleaseSets(search) {
 //   đã Ready phải chờ cả set.
 async function releaseSet(setId, { chuyenId, soLuongRelease, ngayKeHoach, tgBdKh, tgKtKh }, actorId) {
   if (!chuyenId) throw new AppError('Chọn chuyền sản xuất', { status: 422, errorCode: 'NO_CHUYEN' });
+  await batBuocGioMay(chuyenId, tgBdKh, tgKtKh);
   const set = await repo.getSetForRelease(setId);
   if (!set) throw new AppError('Set không tồn tại', { status: 404, errorCode: 'NOT_FOUND' });
   if (set.trang_thai !== 'MO') throw new AppError('Set không ở trạng thái mở', { status: 409, errorCode: 'NOT_OPEN' });
@@ -1676,6 +1689,7 @@ async function listKeHoachTam({ search, page, limit, offset }) {
 // 1 phần thì mấy phần gom set kia dính kế hoạch luôn". GIỮ hàm + route như `releaseSet` — xem ghi chú ở đó.
 async function keHoachTamSet(setId, { chuyenId, ngayKeHoach, tgBdKh, tgKtKh }, actorId) {
   if (!chuyenId) throw new AppError('Chọn chuyền sản xuất', { status: 422, errorCode: 'NO_CHUYEN' });
+  await batBuocGioMay(chuyenId, tgBdKh, tgKtKh);
   const set = await repo.getSetForRelease(setId);
   if (!set) throw new AppError('Set không tồn tại', { status: 404, errorCode: 'NOT_FOUND' });
   if (set.trang_thai !== 'MO') throw new AppError('Set không ở trạng thái mở', { status: 409, errorCode: 'NOT_OPEN' });
@@ -1755,6 +1769,11 @@ async function updateKeHoachTam(id, { chuyenId, ngayKeHoach, soLuong, tgBdKh, tg
   const sl = soLuong != null && soLuong !== '' ? Number(soLuong) : null;
   if (sl != null && !(sl > 0)) throw new AppError('Số lượng release phải lớn hơn 0', { status: 422, errorCode: 'INVALID_QTY' });
   const guiGio = tgBdKh !== undefined || tgKtKh !== undefined;
+  const doiChuyenNgay = (chuyenId && String(chuyenId) !== String(kt.chuyen_id || ''))
+    || (ngayKeHoach && toDateStr(ngayKeHoach) !== toDateStr(kt.ngay_ke_hoach));
+  if (guiGio || doiChuyenNgay) {
+    await batBuocGioMay(chuyenId || kt.chuyen_id, guiGio ? tgBdKh : kt.tg_bd_kh, guiGio ? tgKtKh : kt.tg_kt_kh);
+  }
   const thoMoi = thoIn !== undefined ? chuanHoaThoIn(thoIn) : undefined;
   const dmMoi = chuanHoaDinhMuc(dinhMuc); // undefined = giữ (mig 129)
   const res = await repo.updateKeHoachTam(id, {
@@ -2437,6 +2456,9 @@ async function replan(lenhId, { chuyenId, ngayKeHoach, lyDo, tgBdKh, tgKtKh, slR
   };
   const bdMoi = doiGio(tgBdKh, lenh.tg_bd_kh);
   const ktMoi = doiGio(tgKtKh, lenh.tg_kt_kh);
+  if (tgBdKh || tgKtKh || String(newChuyen) !== String(lenh.chuyen_id) || ngayMoi !== toDateStr(lenh.ngay_ke_hoach)) {
+    await batBuocGioMay(newChuyen, bdMoi, ktMoi);
+  }
 
   // SỐ LƯỢNG RELEASE (20/08/2026) — sửa ngay tại màn Lập kế hoạch lại thay vì phải chạy vòng sang
   // *Hệ thống > Cập nhật SL nhận vải / release*. Không gửi `slRelease` ⇒ giữ nguyên như cũ.
