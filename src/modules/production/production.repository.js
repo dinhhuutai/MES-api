@@ -1408,6 +1408,7 @@ async function logGopLenhTx(client, lenhId, hanhDong, cu, moi, actorId) {
 
 // ─── SỬA TEM Ở DANH SÁCH TEM IN (25/10/2026) ─────────────────────────────────────────────────────────────────
 // Đọc + KHÓA tem trong transaction (FOR UPDATE) — guard "chưa kiểm" phải kiểm lại sau khi khóa (CLAUDE.md §9).
+// `co_kcs` = còn lượt KCS CÒN HIỆU LỰC (hủy xác nhận KCS vẫn giữ dòng `kcs`, chỉ thêm vết HUY_XAC_NHAN ⇒ phải trừ ra).
 async function docTemSuaTx(client, temId) {
   const cotLo = (await temCoCot('ma_lo')) ? 't.ma_lo' : 'NULL::text AS ma_lo';
   const cotGc = (await temCoCotGcMauVai()) ? 't.gc_mau_vai' : 'NULL::text AS gc_mau_vai';
@@ -1421,7 +1422,8 @@ async function docTemSuaTx(client, temId) {
             ps.chuyen_id AS chuyen_phieu_id, ${await chuyenTemSql()} AS chuyen_id,
             (COALESCE(t.sl_kcs_dat,0) + COALESCE(t.sl_kcs_sua,0) + COALESCE(t.sl_kcs_huy,0)
               + COALESCE(t.sl_oqc_dat,0) + COALESCE(t.sl_da_giao,0)) > 0 AS da_kiem,
-            EXISTS (SELECT 1 FROM kcs k WHERE k.tem_id = t.id) AS co_kcs
+            EXISTS (SELECT 1 FROM kcs k WHERE k.tem_id = t.id AND NOT EXISTS (SELECT 1 FROM audit_log zh
+              WHERE zh.ten_bang = 'kcs' AND zh.hanh_dong = 'HUY_XAC_NHAN' AND zh.id_ban_ghi = k.id::text)) AS co_kcs
        FROM tem t
        JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id
        JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
