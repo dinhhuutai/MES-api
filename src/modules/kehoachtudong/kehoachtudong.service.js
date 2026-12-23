@@ -75,6 +75,36 @@ const COT_VIEC = ['tra_ve', 'ngay_vai_ve', 'dot_vai_id', 'ma_dot_vai', 'so_luong
 // Cột DATE đọc qua `pg` là Date nửa đêm giờ máy chủ ⇒ lấy lại đúng ngày bằng hàm giờ địa phương (không `toISOString`).
 const ngayTron = (d) => (d instanceof Date ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : d);
 
+// Máy + phút / vòng + tốc độ in thật 21 ngày.
+async function ganTocDo(may0, caiDat) {
+  const tocDo = await nhoDoc('ke-hoach-tu-dong.toc-do', {}, repo.tocDoThat, 6 * 3600 * 1000, { boQuaPhienBan: true }).catch(() => []);
+  return may0.map((m) => {
+    const td = tocDo.find((x) => x.may === m.ma);
+    return { ...m, phut_vong: Number(caiDat.phut_vong[m.ma]) || null, toc_do_that: td && td.so_tem >= 20 ? td.ty_le : null };
+  });
+}
+// → hàm `dm(r)` = định mức của phần in `r` trên từng máy (`rows` = mọi dòng sẽ hỏi, đọc 1 lần).
+async function taoDinhMuc(rows, may) {
+  const [thongSo, lichSu] = await Promise.all([repo.thongSoHskt(rows.map((r) => r.hskt_id)), repo.dinhMucLichSu(rows.map((r) => r.ma_phan))]);
+  const theoPhim = new Map();
+  lichSu.forEach((r) => { if (!theoPhim.has(r.phim)) theoPhim.set(r.phim, []); theoPhim.get(r.phim).push(r); });
+  return (r) => dinhMucCua(r, may, thongSo, theoPhim);
+}
+// Dòng `repo.listLenh` / `listKeHoachTam` (giờ LƯU) → 1 việc trên lịch máy (giờ THẬT). Dùng chung: lịch tự động + tự điền giờ Release 1.
+function dongBan(r, { may, dmCac, modeMap }) {
+  const bd = r.bd ? gioLuuSangThat(r.bd, modeMap, LOAI_CHUYEN) : null;
+  // Số phút người lập đã gõ (giờ KT lưu đã cộng ngày khi qua đêm ⇒ lấy hiệu, đừng đổi giờ KT riêng).
+  const dai = r.bd && r.kt ? Math.max(0, phutTuGio(r.kt) - phutTuGio(r.bd)) : 0;
+  return {
+    id: r.id, ma_lenh: r.ma_lenh || null, trang_thai: r.trang_thai, may, sl: r.sl || 0, da_in: r.da_in || 0, vai_mat: r.vai_mat || 0, in_ca: r.in_ca || null,
+    dm: Object.fromEntries(Object.entries(dmCac).map(([ma, x]) => [ma, x.sp_gio])), // máy chạy được + định mức (dời sang máy khác)
+    ngay: r.ngay, bd, kt: bd ? gioTuPhut(phutTuGio(bd) + dai) : null, tem_dau: r.tem_dau || null, tem_cuoi: r.tem_cuoi || null,
+    sp_gio: dinhMucTheoFile(may, r.dinh_muc) || (dmCac[may] && dmCac[may].sp_gio) || null, tho_in: r.tho_in || null, han_giao_hang: r.han_giao || null,
+    ma_don_hang: r.ma_don_hang, phan_in_id: r.phan_in_id, ma_phan: r.ma_phan, mau_vai: r.mau_vai, mau_in: r.mau_in, kich_vai: r.kich_vai, kich_phim: r.kich_phim,
+    ma_hang: r.ma_hang, ten_khach_hang: r.ten_khach_hang, hskt_id: r.hskt_id, barcode_hskt: r.barcode_hskt, hskt_inset: r.hskt_inset,
+  };
+}
+
 async function tinhDuLieu() {
   const gio = await repo.bayGio();
   const homNay = gio.slice(0, 10);
@@ -84,19 +114,10 @@ async function tinhDuLieu() {
   ]);
   const gan = (r, kieng) => { const k = khoaNgay(r, kieng); return { khoa_ngay: k, sl_ngay: slNgay[k] || null }; };
   const caiDat = gopCaiDat(luu);
-  const tocDo = await nhoDoc('ke-hoach-tu-dong.toc-do', {}, repo.tocDoThat, 6 * 3600 * 1000, { boQuaPhienBan: true }).catch(() => []);
-  const may = may0.map((m) => {
-    const td = tocDo.find((x) => x.may === m.ma);
-    return { ...m, phut_vong: Number(caiDat.phut_vong[m.ma]) || null, toc_do_that: td && td.so_tem >= 20 ? td.ty_le : null };
-  });
+  const may = await ganTocDo(may0, caiDat);
 
   const moi = [...viec0, ...lenh0, ...tam0];
-  const [thongSo, lichSu] = await Promise.all([
-    repo.thongSoHskt(moi.map((r) => r.hskt_id)), repo.dinhMucLichSu(moi.map((r) => r.ma_phan)),
-  ]);
-  const theoPhim = new Map();
-  lichSu.forEach((r) => { if (!theoPhim.has(r.phim)) theoPhim.set(r.phim, []); theoPhim.get(r.phim).push(r); });
-  const dm = (r) => dinhMucCua(r, may, thongSo, theoPhim);
+  const dm = await taoDinhMuc(moi, may);
 
   const viec = viec0.map((r) => ({ ...Object.fromEntries(COT_VIEC.map((k) => [k, r[k] ?? null])), han_giao_hang: ngayTron(r.han_giao_hang) || null,
     ngay_vai_ve: ngayTron(r.ngay_vai_ve) || null, dm: dm(r), ...gan(r, inKiengDot(r.luong_sx, r.ma_loai_dot_vai)) }));
@@ -106,24 +127,11 @@ async function tinhDuLieu() {
   const conCuaDot = new Map();
   viec0.forEach((v) => conCuaDot.set(`${v.dot_vai_id}|${v.giai_doan || 'IN'}`, Number(v.con_release) || 0));
   const conThem = (r) => (r.dot_ids || []).reduce((s, id) => s + (conCuaDot.get(`${id}|${r.giai_doan || 'IN'}`) || 0), 0);
-  const ban = [...lenh0, ...tam0].filter((r) => maCua[r.chuyen_id]).map((r) => {
-    const dmCac = dm(r);
-    const dmMay = dmCac[maCua[r.chuyen_id]];
-    const bd = r.bd ? gioLuuSangThat(r.bd, modeMap, LOAI_CHUYEN) : null;
-    // Số phút người lập đã gõ (giờ KT lưu đã cộng ngày khi qua đêm ⇒ lấy hiệu, đừng đổi giờ KT riêng).
-    const dai = r.bd && r.kt ? Math.max(0, phutTuGio(r.kt) - phutTuGio(r.bd)) : 0;
-    return {
-      id: r.id, ma_lenh: r.ma_lenh || null, trang_thai: r.trang_thai, may: maCua[r.chuyen_id], sl: r.sl || 0, da_in: r.da_in || 0,
-      con_du: r.con_du || 0, // chỉ kế hoạch tạm: phần SL của đợt còn chờ xếp sau khi đợt Ready
-      sl_max: (r.sl || 0) + (r.con_du || conThem(r)),
-      dm: Object.fromEntries(Object.entries(dmCac).map(([ma, x]) => [ma, x.sp_gio])), // máy chạy được + định mức (dời sang máy khác)
-      ngay: r.ngay, bd, kt: bd ? gioTuPhut(phutTuGio(bd) + dai) : null, tem_dau: r.tem_dau || null, tem_cuoi: r.tem_cuoi || null,
-      sp_gio: dinhMucTheoFile(maCua[r.chuyen_id], r.dinh_muc) || (dmMay && dmMay.sp_gio) || null, tho_in: r.tho_in || null, han_giao_hang: r.han_giao || null,
-      ...gan(r, r.in_kieng), ma_don_hang: r.ma_don_hang,
-      phan_in_id: r.phan_in_id, ma_phan: r.ma_phan, mau_vai: r.mau_vai, mau_in: r.mau_in, kich_vai: r.kich_vai, kich_phim: r.kich_phim,
-      ma_hang: r.ma_hang, ten_khach_hang: r.ten_khach_hang, hskt_id: r.hskt_id, barcode_hskt: r.barcode_hskt, hskt_inset: r.hskt_inset,
-    };
-  });
+  const ban = [...lenh0, ...tam0].filter((r) => maCua[r.chuyen_id]).map((r) => ({
+    ...dongBan(r, { may: maCua[r.chuyen_id], dmCac: dm(r), modeMap }), ...gan(r, r.in_kieng),
+    con_du: r.con_du || 0, // chỉ kế hoạch tạm: phần SL của đợt còn chờ xếp sau khi đợt Ready
+    sl_max: (r.sl || 0) + (r.con_du || conThem(r)),
+  }));
 
   return {
     bay_gio: gio,
@@ -359,4 +367,4 @@ async function huyKeHoach({ loai, id }, { lyDo } = {}, actorId) {
   return planningService.huyKeHoachTam(id, { lyDo }, actorId);
 }
 
-module.exports = { layDuLieu, luuCaiDat, datSlNgay, traPhanIn, khoaNgay, nhapDinhMuc, layLaiTuErp, xacNhan, suaKeHoach, huyKeHoach, dinhMucCua, chiaSl, gopCaiDat, MAC_DINH };
+module.exports = { layDuLieu, luuCaiDat, datSlNgay, traPhanIn, khoaNgay, nhapDinhMuc, layLaiTuErp, xacNhan, suaKeHoach, huyKeHoach, dinhMucCua, ganTocDo, taoDinhMuc, dongBan, chiaSl, gopCaiDat, MAC_DINH };

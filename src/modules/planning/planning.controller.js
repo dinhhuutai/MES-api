@@ -25,7 +25,7 @@ const release1GoiYGio = asyncHandler(async (req, res) => {
   const dot = (Array.isArray(b.dotVaiIds) ? b.dotVaiIds : []).map(String).filter((x) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 50);
   const kq = await require('../kehoachtudong/goiYGioRelease1').goiYGioRelease1({
     chuyenId: String(b.chuyenId || ''), ngay: String(b.ngay || ''), soLuong: b.soLuong, dotVaiIds: dot,
-    dinhMuc: b.dinhMuc, them: Array.isArray(b.them) ? b.them : [],
+    dinhMuc: b.dinhMuc, them: Array.isArray(b.them) ? b.them : [], khac: Array.isArray(b.khac) ? b.khac : [],
   });
   return ok(res, kq);
 });

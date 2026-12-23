@@ -9,6 +9,7 @@ const { GD_IN, GD_EP, gdSql, daRelSql, haiCongDoanSql, dotThuocGdSql, dotInKieng
 const { sucChuaSql } = require('../../utils/btpKhacKh');
 const { qcDotGdSql } = require('../../utils/giuReadyCongDoan');
 const { maQcGdSql } = require('../../utils/readyCongDoan');
+const { vaiHuyCoCotTem } = require('../production/production.repository');
 const { timPhanIn } = require('../lichsuphanin/lichsuphanin.repository');
 
 const gon = (s) => s.replace(/\s+/g, ' ').trim();
@@ -36,25 +37,36 @@ const PHAN_IN_JOIN = `JOIN ma_hang mh ON mh.id = pin.ma_hang_id JOIN don_hang dh
   LEFT JOIN LATERAL (SELECT h.id, h.barcode_hskt, h.inset FROM hskt_phan_in hp JOIN ho_so_ky_thuat h ON h.id = hp.hskt_id AND h.dang_hoat_dong
                       WHERE hp.phan_in_id = pin.id AND hp.dang_hoat_dong LIMIT 1) hs ON TRUE`;
 
+// ⚠ Lệnh chạy xong vẫn mang `trang_thai` SAN_XUAT (chỉ PHIẾU thành HOAN_TAT) ⇒ lệnh không còn phiếu đang chạy + có phiếu hoàn tất trả về là
+//   HOAN_TAT: người ta đã chốt, phần in thiếu không phải hàng rớt ca. `da_in` = SL tem sống, không tính tem BTP trước (như Tự chạy hoàn tất);
+//   `vai_mat` = vải hư + thiếu; `in_ca` = SL đã in theo ca của tem { 'ngày ca|mã ca': SL } — kế hoạch tự động suy phần rớt ca.
 // Lệnh đã lên máy từ `tuNgay` (ngày kế hoạch) + lệnh cũ hơn mà còn ra tem trong 48 giờ. Máy = chuyền đang chạy thật
 //   (phiếu) ⇒ chuyền kế hoạch. Giờ trả về là GIỜ LƯU (service đổi sang giờ thật).
 async function listLenh(tuNgay) {
-  const [dm, tho] = await Promise.all([coCotDinhMuc(), coCotThoInKh()]);
+  const [dm, tho, coTem] = await Promise.all([coCotDinhMuc(), coCotThoInKh(), vaiHuyCoCotTem()]);
   const { rows } = await query(gon(`
     WITH ls AS (
       SELECT l.* FROM lenh_san_xuat l
        WHERE l.trang_thai = 'SAN_XUAT' OR (l.trang_thai IN ('RELEASE_1','RELEASE_2','HOAN_TAT') AND l.ngay_ke_hoach >= $1::date))
-    SELECT ls.id::text AS id, ls.ma_lenh_san_xuat AS ma_lenh, ls.trang_thai, ls.giai_doan, ${lenhInKiengSql('ls')} AS in_kieng, cs.id::text AS chuyen_id,
+    SELECT ls.id::text AS id, ls.ma_lenh_san_xuat AS ma_lenh,
+           CASE WHEN ls.trang_thai = 'SAN_XUAT' AND px.co_xong AND NOT px.dang_chay THEN 'HOAN_TAT' ELSE ls.trang_thai END AS trang_thai, ls.giai_doan, ${lenhInKiengSql('ls')} AS in_kieng, cs.id::text AS chuyen_id,
            ls.so_luong_release::int AS sl, ls.ngay_ke_hoach::text AS ngay, ${GIO('ls.tg_bd_kh')} AS bd, ${GIO('ls.tg_kt_kh')} AS kt,
            ${dm ? 'ls.dinh_muc_gio' : 'NULL::int'} AS dinh_muc, ${tho ? 'ls.tho_in_kh' : 'NULL::text'} AS tho_in,
-           t.da_in, ${GIO('t.tem_dau')} AS tem_dau, ${GIO('t.tem_cuoi')} AS tem_cuoi, dv.han_giao::text AS han_giao, dv.dot_ids, ${PHAN_IN_COLS}
+           t.da_in, t.in_ca, vh.vai_mat, ${GIO('t.tem_dau')} AS tem_dau, ${GIO('t.tem_cuoi')} AS tem_cuoi, dv.han_giao::text AS han_giao, dv.dot_ids, ${PHAN_IN_COLS}
       FROM ls
       LEFT JOIN LATERAL (SELECT p.chuyen_id FROM phieu_san_xuat p WHERE p.lenh_san_xuat_id = ls.id ORDER BY p.created_date DESC LIMIT 1) ps ON TRUE
       JOIN chuyen_san_xuat cs ON cs.id = COALESCE(ps.chuyen_id, ls.chuyen_id)
       JOIN loai_chuyen lc ON lc.id = cs.loai_chuyen_id AND lc.ma_loai = 'MAY'
-      LEFT JOIN LATERAL (SELECT COALESCE(sum(t.so_luong), 0)::int AS da_in, min(t.created_date) AS tem_dau, max(t.created_date) AS tem_cuoi
-                           FROM phieu_san_xuat p JOIN tem t ON t.phieu_san_xuat_id = p.id
-                          WHERE p.lenh_san_xuat_id = ls.id AND t.trang_thai <> 'HUY' AND t.tem_goc_id IS NULL) t ON TRUE
+      LEFT JOIN LATERAL (SELECT COALESCE(bool_or(p.trang_thai = 'HOAN_TAT'), false) AS co_xong, COALESCE(bool_or(p.trang_thai = 'DANG_CHAY'), false) AS dang_chay
+                           FROM phieu_san_xuat p WHERE p.lenh_san_xuat_id = ls.id) px ON TRUE
+      LEFT JOIN LATERAL (SELECT COALESCE(sum(c.sl), 0)::int AS da_in, min(c.dau) AS tem_dau, max(c.cuoi) AS tem_cuoi,
+                                jsonb_object_agg(c.ca, c.sl) FILTER (WHERE c.ca IS NOT NULL AND c.sl > 0) AS in_ca
+                           FROM (SELECT t.ngay_ca::text || '|' || right(t.ma_ngay_ca, 2) AS ca, COALESCE(sum(t.so_luong) FILTER (WHERE NOT COALESCE(t.btp_truoc, false)), 0)::int AS sl,
+                                        min(t.created_date) AS dau, max(t.created_date) AS cuoi
+                                   FROM phieu_san_xuat p JOIN tem t ON t.phieu_san_xuat_id = p.id
+                                  WHERE p.lenh_san_xuat_id = ls.id AND t.trang_thai <> 'HUY' AND t.tem_goc_id IS NULL GROUP BY 1) c) t ON TRUE
+      LEFT JOIN LATERAL (SELECT COALESCE(sum(v.so_luong), 0)::int AS vai_mat FROM vai_huy v ${coTem ? 'LEFT JOIN tem tv ON tv.id = v.tem_id' : ''}
+                          WHERE v.lenh_san_xuat_id = ls.id ${coTem ? "AND tv.trang_thai IS DISTINCT FROM 'HUY'" : ''}) vh ON TRUE
       LEFT JOIN LATERAL (SELECT min(d.phan_in_id::text) AS phan_in_id, min(d.han_giao_hang) AS han_giao, array_agg(d.id::text) AS dot_ids
                            FROM lenh_sx_dot_vai j JOIN dot_vai_ve d ON d.id = j.dot_vai_ve_id WHERE j.lenh_san_xuat_id = ls.id) dv ON TRUE
       JOIN phan_in pin ON pin.id = dv.phan_in_id::uuid
