@@ -102,6 +102,8 @@ async function start() {
     //   (`erpsync.runSync` → `suathongtin/gnErp.truocDongBo`) khi GN xác nhận lại đợt trên ERP.
     startCleanupJob();
     startDryingJob();
+    // Tự Chạy hoàn tất lệnh đã in đủ (tính cả vải hư + thiếu) — chỉ máy chủ, xem `modules/production/tuHoanTat.js`.
+    require('./modules/production/tuHoanTat').startTuHoanTatJob();
     // Hàng đợi tự gửi lại lượt gửi ERP bị lỗi (06/11/2026) — chỉ chạy trên máy chủ (xem đầu file job).
     require('./jobs/erpTuGuiLai.job').startErpTuGuiLaiJob();
     // Hàng đợi tích tem (19/11/2026) — KCS · Phân loại lỗi · Nhận sửa · Sửa; chỉ máy chủ (xem `modules/hangdoi/hangDoi.js`).

@@ -12,7 +12,7 @@
 //     (2) PHÁT SINH TRONG NGÀY báo cáo (giờ VN): 2.3 RELEASE 1 = đợt được gắn vào lệnh (`lenh_sx_dot_vai.created_date`, lệnh
 //         ≠ HUY) theo loại chuyền KẾ HOẠCH (Máy · In tay = Bàn · Robot · Ép = Ép + Logo · Gia công), SL = SL của đợt trong
 //         lệnh; đợt ở 2 nhóm đếm cả 2 (TOTAL cộng thẳng, "không trùng" đếm 1 lần) · 2.4 TEST RUN = lệnh có lần test ĐẠT trong
-//         ngày · TEST RUN FAILED = lệnh có lần test CO_LOI / KHONG_DAT_CHO_IN trong ngày · 2.5 RELEASE 2 = lệnh chuyển Release 2
+//         ngày · TEST RUN FAILED = lệnh QA bấm Không test run + lệnh "In không đạt" vẫn cho in trong ngày · 2.5 RELEASE 2 = lệnh chuyển Release 2
 //         trong ngày (`audit_log` lenh_san_xuat · RELEASE_2) · 2.6 CẤM RELEASE = lần test CO_LOI trong ngày · 2.7 VI PHẠM HỆ =
 //         lần test "In không đạt" mà owner cho IN trong ngày (`test_run.created_date`, owner `OWNER_CHO_IN_SQL`) · 4.6 HOLD
 //         (`ds_hold`) = lượt QC READY / Test Run / OQC trả về trong ngày (`qc_tra_ve`).
@@ -21,9 +21,9 @@
 //     `tech.ktCan` của đợt, đã xác nhận theo `tech.dotMucDatSql`), READY_QA = "Chờ QC". Số ngày tồn = ngày báo cáo − ngày đơn
 //     (`don_hang.ngay_dat_hang`, ERP chưa gửi ⇒ ngày đơn lên MES).
 //   · ĐÃ RELEASE (I) = SL đợt bấm Release 1 trong ngày (giờ bấm), bỏ gia công, không trừ đã in.
-//   · 2.8 FINISH = phần in có đợt hạn giao ĐÚNG ngày báo cáo (`danhSachFinish.docMucTieu`), kết quả = đã finish tới hết ngày;
-//     nguyên nhân tự ghi theo khu. DONE "mục tiêu hôm nay" = tập CỘNG DỒN của ngày báo cáo (`delivery.tapDone` — cùng luật
-//     Báo cáo tổng DONE), xét trên MỌI phần in có đợt sống (không chỉ phạm vi). SL = Σ SLĐH.
+//   · 2.8 FINISH = SỬA HÀNG của ngày (`finishTuSua` — tồn đầu + phát sinh / đã sửa / còn lại, số của Báo cáo sửa hàng).
+//     2.9 DONE mục tiêu = phần in finish ĐÚNG ngày báo cáo, xác nhận = trong số đó đã DONE. SL = Σ SLĐH.
+//   · 2.1: 3 nhóm Chờ in mẫu / duyệt mẫu / thông tin có thể lấy từ file Check list Sale (FE đọc file, lưu trong ô tay `nhap.sale_open`).
 //   · OPEN: phần in đang TRẢ VỀ GIAO NHẬN ⇒ nhóm "Trả về Giao nhận" (không tính vào Chờ KT / Chờ QC).
 //   · Ô nhập tay (người lập, nhận xét, điều phối finish/done, nghẽn, quyết định, ô tay 4.5 / 4.6…) lưu theo NGÀY ở `audit_log`
 //     `bao_cao_dieu_phoi` (`id_ban_ghi` = 'YYYY-MM-DD', dòng mới nhất thắng; chốt = kèm ảnh chụp số liệu `so_lieu`).
@@ -38,10 +38,9 @@ const { dotStageCase, dotSourceDk } = require('../../utils/stage');
 const { dotMucDatSql, ktYcSql, ktEpSql, ktHsktSql, dotEpSql, ktCan, MA_HSKT } = require('../../utils/tech');
 const { docFinish } = require('../quality/finishPhanIn');
 const { docGiao, danhGiaDone } = require('../delivery/doneDelivery');
-const { docMucTieu } = require('../quality/danhSachFinish');
+const { baoCaoSuaHang } = require('../production/baoCaoSuaHang');
+const { boTruocOqc } = require('../../utils/oqc100');
 const { CHO_GN_SQL } = require('../../utils/traVeGn');
-const { chuanMaChuyen } = require('../../utils/maChuyen');
-const { tapDone } = require('../delivery/baoCaoTongDone');
 const { OWNER_CHO_IN_SQL, KET_QUA_IN_KHONG_DAT } = require('../planning/planning.repository');
 
 const AUDIT_BC = 'bao_cao_dieu_phoi';
@@ -111,26 +110,29 @@ const nhomChuyen = (maLoai, lenhTt) => {
   return n ? n.ma : 'KHAC';
 };
 
-// KHU của phần in cho 2.8 FINISH — gương chip khu của Danh sách finish (FE `quality/utils/danhSachFinish.chuyenFinish`: 1A1B · 2A2B
-//   tính như Máy). 1 phần in chạy nhiều khu ⇒ đếm ở mỗi khu; chưa có lệnh ⇒ "Chưa lệnh".
-const MA_BAN_TINH_MAY = ['1A1B', '2A2B'];
-const KHU_FINISH = [['BAN', 'Bàn'], ['MAY', 'Máy'], ['ROBOT', 'RB'], ['EP', 'Ép'], ['LOGO', 'LG'], ['GIA_CONG', 'Gia công']];
-function khuFinish(chuyen) {
-  const ds = Array.isArray(chuyen) ? chuyen : [];
-  return new Set(ds.map((c) => (MA_BAN_TINH_MAY.includes(chuanMaChuyen(c.ma_chuyen)) ? 'MAY' : String(c.ma_loai_chuyen || '').toUpperCase())));
-}
-function nguyenNhanKhu(chuaDat) {
-  if (!chuaDat.length) return '';
-  const dem = new Map();
-  let chuaLenh = 0;
-  chuaDat.forEach((p) => {
-    const k = khuFinish(p.chuyen);
-    if (!k.size) chuaLenh += 1;
-    k.forEach((x) => dem.set(x, (dem.get(x) || 0) + 1));
+// 2.8 FINISH (23/12/2026, người dùng chốt: lấy dữ liệu từ SỬA HÀNG) — MỤC TIÊU = tồn sửa đầu ngày + phát sinh sửa trong ngày ·
+//   KẾT QUẢ = đã sửa xong trong ngày · CHƯA ĐẠT = còn lại. Số lấy thẳng từ Báo cáo sửa hàng của ngày đó (`baoCaoSuaHang`, ngày SX
+//   06:00 → 06:00, SL = pcs phải sửa) ⇒ khớp trang đó. PO / Mã / Phần: chỉ tính là ĐẠT khi không còn hàng chờ sửa.
+function finishTuSua(bc) {
+  const tems = bc.chi_tiet.filter((t) => t.ton_dau + t.nhan !== 0 || t.da_sua || t.chua_sua);
+  const con = { po: new Map(), ma: new Map(), phan: new Map() }; // khóa → SL còn chờ sửa
+  const cong = (m, k, v) => m.set(k, (m.get(k) || 0) + v);
+  const khu = new Map();
+  tems.forEach((t) => {
+    cong(con.po, t.po || '', t.chua_sua);
+    cong(con.ma, `${t.po || ''}|${t.ma_hang || ''}`, t.chua_sua);
+    t.pin_ids.forEach((id) => {
+      cong(con.phan, id, t.chua_sua);
+      if (t.chua_sua > 0) { if (!khu.has(t.ten_nhom)) khu.set(t.ten_nhom, new Set()); khu.get(t.ten_nhom).add(id); }
+    });
   });
-  const phan = KHU_FINISH.filter(([ma]) => dem.get(ma)).map(([ma, ten]) => `${ten} ${dem.get(ma)}`);
-  if (chuaLenh) phan.push(`Chưa lệnh ${chuaLenh}`);
-  return `${phan.join(' · ')} phần chưa đủ số lượng`;
+  const dem3 = (loc) => Object.fromEntries(Object.entries(con).map(([k, m]) => [k, [...m.values()].filter(loc).length]));
+  const { ton_dau: tonDau, nhan, da_sua: daSua, chua_sua: chuaSua } = bc.tong;
+  return {
+    muc_tieu: { ...dem3(() => true), sl: tonDau + nhan }, ket_qua: { ...dem3((v) => v <= 0), sl: daSua },
+    chua_dat: { ...dem3((v) => v > 0), sl: chuaSua }, ton_dau: tonDau, phat_sinh: nhan,
+    nguyen_nhan: khu.size ? `Còn chờ sửa: ${[...khu].map(([ten, ids]) => `${ten} ${ids.size}`).join(' · ')} phần` : '',
+  };
 }
 
 const soNgayGiua = (tu, den) => (tu && den ? Math.round((Date.parse(`${den}T00:00:00Z`) - Date.parse(`${tu}T00:00:00Z`)) / 86400000) : null);
@@ -215,6 +217,10 @@ const SQL_TEST_NGAY = mot(`SELECT tr.id AS tr_id, tr.lenh_san_xuat_id AS lenh_id
     ${OWNER_CHO_IN_SQL('tr')}
   FROM test_run tr JOIN lenh_san_xuat ls ON ls.id = tr.lenh_san_xuat_id
   WHERE tr.ket_qua IS DISTINCT FROM 'HUY' AND ${TRONG_NGAY('tr.created_date')}`);
+// "Không test run" trong ngày (QA bấm, lý do bắt buộc — vết RELEASE_2 mang `bo_test_run`). Lệnh cộng thẳng vào lệnh đang chạy (cùng phần
+//   in) thì đợt đã dời sang lệnh đích ⇒ đọc đợt theo `dich_id`.
+const SQL_BO_TEST_NGAY = mot(`SELECT DISTINCT a.id_ban_ghi AS lenh_id, a.gia_tri_moi->>'cong_vao_lenh_id' AS dich_id FROM audit_log a
+  WHERE a.ten_bang = 'lenh_san_xuat' AND a.hanh_dong = 'RELEASE_2' AND a.gia_tri_moi->>'bo_test_run' = 'true' AND ${TRONG_NGAY('a.thoi_gian')}`);
 const SQL_R2_NGAY = mot(`SELECT DISTINCT a.id_ban_ghi AS lenh_id FROM audit_log a
   WHERE a.ten_bang = 'lenh_san_xuat' AND a.hanh_dong = 'RELEASE_2' AND ${TRONG_NGAY('a.thoi_gian')}`);
 // Đợt của các lệnh (SL = SL của đợt trong lệnh) + lệnh từng "In không đạt cho in".
@@ -429,32 +435,22 @@ async function tinhTon(ngay) {
     .sort((a, b) => a.han_giao_hang.localeCompare(b.han_giao_hang) || String(a.khach).localeCompare(String(b.khach))
       || String(a.po).localeCompare(String(b.po)) || String(a.ma_phan).localeCompare(String(b.ma_phan)));
 
-  // ── 2.8 FINISH (21/12/2026, người dùng chốt "hạn giao đúng ngày"): MỤC TIÊU = phần in có đợt sống hạn giao ĐÚNG ngày báo cáo
-  //   (khối MỤC TIÊU của Danh sách finish — `docMucTieu`) · KẾT QUẢ = trong số đó đã finish tới hết ngày báo cáo · CHƯA ĐẠT = còn
-  //   lại, nguyên nhân tự ghi số phần chưa đạt theo khu (`khuFinish`). ──
-  const mtRows = await docMucTieu(ngay);
-  const mtFinish = mtRows.map((r) => {
-    const p = pinCua.get(String(r.phan_in_id));
-    return { id: String(r.phan_in_id), don: r.ma_don_hang || '', ma: `${r.ma_don_hang || ''}|${r.ma_hang || ''}`,
-      sldh: so(r.so_luong_don_hang), chuyen: r.chuyen,
-      finish: !!(p && p.finish && p.ngay_finish && p.ngay_finish <= ngay) };
-  });
-  const kqFinish = mtFinish.filter((p) => p.finish);
-  const nguyenNhanFinish = nguyenNhanKhu(mtFinish.filter((p) => !p.finish));
-  const mtDone = pins.filter((p) => tapDone(p.kq_done, p.han_giao_hang, ngay, ngay).cong_don);
+  // ── 2.8 FINISH = sửa hàng trong ngày (`finishTuSua`) · 2.9 DONE (23/12/2026, người dùng chốt): MỤC TIÊU = phần in FINISH đúng ngày báo
+  //   cáo (= Danh sách đã finish của ngày đó, cùng luật ẩn OQC trước 01/12) · ĐÃ XÁC NHẬN = trong số đó đã DONE · còn lại = đang chờ. ──
+  const finish = finishTuSua(await baoCaoSuaHang(ngay, ngay));
+  const mtDone = await boTruocOqc(pins.filter((p) => p.finish && p.ngay_finish === ngay), 'id');
   const daDone = mtDone.filter((p) => p.done);
   const tru = (a, b) => ({ po: a.po - b.po, ma: a.ma - b.ma, phan: a.phan - b.phan, sl: a.sl - b.sl });
 
   const tong = dem([...open, ...ready, ...releaseNgay]);
   const khoi = (ds) => { const c = dem(ds); return { ...c, pt_sl: ptCua(c.sl, tong.sl), pt_don: ptCua(c.don, tong.don) }; };
-  const mtF = demPin(mtFinish); const kqF = demPin(kqFinish);
   const mtD = demPin(mtDone); const daD = demPin(daDone);
   return {
     tong,
     open: { ...khoi(open), nhom: nhomOpenDs },
     ready: khoi(ready),
     release: khoi(releaseNgay),
-    finish: { muc_tieu: mtF, ket_qua: kqF, chua_dat: tru(mtF, kqF), nguyen_nhan: nguyenNhanFinish },
+    finish,
     done: { muc_tieu: mtD, da_xac_nhan: daD, cho_xac_nhan: tru(mtD, daD) },
     ds_open: dsOpen,
     ds_release_mai: dsReleaseMai,
@@ -469,12 +465,13 @@ const ptCua = (x, y) => (y ? Math.round((x / y) * 10000) / 100 : 0);
 
 async function tinhPhatSinh(ngay) {
   // ── PHÁT SINH TRONG NGÀY ──
-  const [r1Rows, testRows, r2Rows, holdRows] = await Promise.all([
+  const [r1Rows, testRows, r2Rows, holdRows, boTestRows] = await Promise.all([
     query(SQL_R1_NGAY, [ngay]), query(SQL_TEST_NGAY, [ngay]), query(SQL_R2_NGAY, [ngay]), query(SQL_HOLD_NGAY, [ngay]),
+    query(SQL_BO_TEST_NGAY, [ngay]),
   ]).then((kq) => kq.map((r) => r.rows));
   const lenhR2 = r2Rows.map((r) => r.lenh_id);
   const lenhTest = [...new Set(testRows.map((t) => t.lenh_id))];
-  const dotLenh = await docMap(SQL_DOT_CUA_LENH, [...new Set([...lenhR2, ...lenhTest])]);
+  const dotLenh = await docMap(SQL_DOT_CUA_LENH, [...new Set([...lenhR2, ...lenhTest, ...boTestRows.flatMap((b) => [b.lenh_id, b.dich_id]).filter(Boolean)])]);
   const dotCuaLenh = new Map();
   dotLenh.forEach((r) => {
     if (!dotCuaLenh.has(r.lenh_id)) dotCuaLenh.set(r.lenh_id, []);
@@ -485,6 +482,10 @@ async function tinhPhatSinh(ngay) {
   const camTest = testRows.filter((t) => t.ket_qua === 'CO_LOI');
   const viPhamTest = testRows.filter((t) => t.ket_qua === KET_QUA_IN_KHONG_DAT);
   const lenhLoi = new Set([...camTest, ...viPhamTest].map((t) => t.lenh_id));
+  // TEST RUN FAILED (23/12/2026, người dùng chốt) = "không test hoặc test lỗi vẫn cho in": lệnh QA bấm Không test run + lệnh "In không
+  //   đạt" mà owner cho in. KHÔNG tính lần test Có lỗi (chưa cho in — đã nằm ở 2.6 Cấm release).
+  const lenhBoTest = boTestRows.map((b) => (dotCuaLenh.has(b.lenh_id) || !b.dich_id ? b.lenh_id : b.dich_id));
+  const lenhFail = [...viPhamTest.map((t) => t.lenh_id), ...lenhBoTest];
   const lenhDat = testRows.filter((t) => t.ket_qua === 'DAT').map((t) => t.lenh_id);
 
   const r1 = r1Rows.map((r) => ({ ...r, id: `${r.lenh_id}|${r.dot_id}`, sl: so(r.sl) }));
@@ -518,7 +519,7 @@ async function tinhPhatSinh(ngay) {
     // `khong_trung` chưa có % — % tính theo TỔNG tồn (phần nặng) ở `ghepSoLieu`.
     release1: { nhom: nhomRelease, tong: tongRelease, khong_trung: dem([...khongTrung.values()]) },
     test_run: { ...dem(dotCua(lenhDat)) },
-    test_fail: { ...dem(dotCua([...lenhLoi])) },
+    test_fail: { ...dem(dotCua(lenhFail)), khong_test: dem(dotCua(lenhBoTest)).phan, loi_cho_in: dem(dotCua(viPhamTest.map((t) => t.lenh_id))).phan },
     release2: { ...dem(r2Dot), loi: r2Dot.some((r) => r.kd_cho_in) },
     cam_release: camRelease, cam_don: soDon(camRelease),
     vi_pham: viPham, vi_pham_don: soDon(viPham),

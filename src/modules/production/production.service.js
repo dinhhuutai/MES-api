@@ -2626,7 +2626,7 @@ module.exports = {
   listReopenCandidates, reopenProduction, pauseLenhChay, doiChuyen, listLichSuHoanTat,
   listUndoStartCandidates, undoStartProduction,
   traVeKyThuat,
-  traVeKeHoachSx,
+  traVeKeHoachSx, sauChayHoanTat,
   guiGhiInTem, // export để kiểm thực (không có route nào gọi trực tiếp)
   __test: { caInTemHienTai }, // kiểm thực luật lượt ca (ca trước / ca sau) với giờ giả
 };

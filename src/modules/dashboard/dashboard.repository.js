@@ -20,7 +20,9 @@ const { kcsTachIdSql, slKcsTachSql } = require('../../utils/temCon');
 // 16/11/2026: + phần in ⇒ yêu cầu KT của công đoạn Ép/Logo theo tính chất in (`tech.ktYcSql`).
 const KT_DONE_FLOW = techDoneSql('b.ten_khach_hang', 'COALESCE(kt.hk,false)', 'COALESCE(kt.hf,false)', 'COALESCE(kt.hm,false)', 'b.phan_in_id');
 
-// Đợt vải gắn lệnh trên chuyền loại GIA_CONG (gia công) — ở OQC KHÔNG tính SLA (sla_phut=0 ⇒ luôn OK).
+// Đợt vải gắn lệnh trên chuyền loại GIA_CONG (gia công) — KHÔNG tính nghẽn ở mọi trạm SAU release (sla_phut=0 ⇒ luôn OK;
+//   23/12/2026, người dùng chốt: "gia công thì không vào nghẽn"; trước đó chỉ miễn ở OQC). READY / Release 1 vẫn tính.
+const TRAM_TRUOC_RELEASE = "('OPEN','READY','RELEASE_1')";
 // Lệnh GIA CÔNG (chuyền loại GIA_CONG hoặc lệnh đang ở nhà gia công): tem của nó (13 · HT) có `sl_kcs_dat` = SL hàng về
 //   mà KHÔNG qua KCS ⇒ mọi số "KCS" của Dashboard BỎ HẲN tem gia công (21/12/2026, người dùng chốt).
 const LENH_GIA_CONG = (ls) => `(${ls}.trang_thai='GIA_CONG' OR EXISTS (SELECT 1 FROM chuyen_san_xuat gcs JOIN loai_chuyen glc ON glc.id=gcs.loai_chuyen_id WHERE gcs.id=${ls}.chuyen_id AND glc.ma_loai='GIA_CONG'))`;
@@ -457,7 +459,7 @@ async function dieuPhoiExtra() {
 async function tinhTrangActiveRows() {
   const { rows } = await query(
     `SELECT dv.phan_in_id, tr.ma_tram, tr.ten_tram,
-            CASE WHEN tr.ma_tram='OQC' AND ${GIA_CONG_DOT('dv.id')} THEN 0
+            CASE WHEN tr.ma_tram NOT IN ${TRAM_TRUOC_RELEASE} AND ${GIA_CONG_DOT('dv.id')} THEN 0
                  WHEN tr.ma_tram='CHO_KHO' THEN tr.thoi_gian_quy_dinh_phut + COALESCE(pi.thoi_gian_cho_kho_phut, 60)
                  ELSE ${slaPhutTheoMaSql('tr.ma_tram', 'tt.tg_vao', 'tr.thoi_gian_quy_dinh_phut')} END AS sla_phut, tr.canh_bao_truoc_phut,
             floor(EXTRACT(EPOCH FROM (now() - tt.tg_vao)) / 60)::int AS phut_da_o,
@@ -682,6 +684,8 @@ async function tinhTrangDetail(phanInId) {
 //   trả về (gương `dotStageCase`) · READY Kỹ thuật bị trạm khác trả về ⇒ gia hạn 1 giờ (`slaTheoGio.giaHanTraVeKtSql`).
 // ⚠ 09/10/2026: lệnh đó được Kế hoạch xác nhận lại ⇒ SLA Test Run tối thiểu tính lại từ lúc xác nhận lại (CTE `xkh`,
 //   `slaTheoGio.giaHanTestRunLaiSql` luật (6)).
+// ⚠ 23/12/2026: lệnh đã in xong mà chỉ còn tem KHÔNG ĐI KCS (BTP trước / công đoạn ẩn — `cong_doan_dau`) hoặc tem loại hết ⇒
+//   không còn việc ở trạm nào ⇒ ra khỏi danh sách (`het_viec`); bản cũ rơi về SAN_XUAT và kẹt "nghẽn" mãi.
 async function flowRows(tramMa = '') {
   const dkPain = await dkTrang('DB_NGHEN', 'pin', 'b.phan_in_id');
   const sql = `
@@ -717,8 +721,9 @@ async function flowRows(tramMa = '') {
              bool_or(t.trang_thai='OQC_DAT') AS has_oqcdat,
              bool_or(t.trang_thai='CHO_OQC') AS has_choqc,
              bool_or(t.trang_thai='CHO_SUA') AS has_chosua,
-             bool_or(t.trang_thai='DA_KHO') AS has_dakho,
-             bool_or(t.trang_thai IN ('IN','DANG_PHOI')) AS has_phoi
+             bool_or(t.trang_thai='DA_KHO') AS has_dakho, min(t.created_date) FILTER (WHERE t.trang_thai='DA_KHO') AS dakho_tg,
+             bool_or(t.trang_thai IN ('IN','DANG_PHOI') AND NOT t.cong_doan_dau) AS has_phoi,
+             bool_or(t.trang_thai = 'LOAI' OR (t.trang_thai <> 'HUY' AND t.cong_doan_dau)) AS het_viec
       FROM lk JOIN phieu_san_xuat ps ON ps.lenh_san_xuat_id = lk.lenh_id
       JOIN tem t ON t.phieu_san_xuat_id = ps.id
       GROUP BY lk.dot_vai_ve_id
@@ -782,7 +787,7 @@ async function flowRows(tramMa = '') {
            b.ma_hang, b.ma_don_hang, b.ten_khach_hang,
            COALESCE(ta.pcs,0) AS pcs,
            cur.ma_tram, tr.ten_tram, tr.thu_tu,
-           CASE WHEN cur.ma_tram='OQC' AND COALESCE(gc.is_gia_cong,false) THEN 0
+           CASE WHEN cur.ma_tram NOT IN ${TRAM_TRUOC_RELEASE} AND COALESCE(gc.is_gia_cong,false) THEN 0
                 WHEN cur.ma_tram='READY' AND ${KT_DONE_FLOW} THEN ${slaQcReadySql('kt.kt_tg', 'qcp.sla')}
                 WHEN cur.ma_tram='READY' THEN ${giaHanTraVeKtSql(`LEAST(${slaReadyHanSql('tv.tg_vao', 'b.han_giao_hang', 'b.dv_tg', 'tr.thoi_gian_quy_dinh_phut')},
                   GREATEST(1, ceil(EXTRACT(EPOCH FROM (${hanReadyMucSql('tv.tg_vao', { khach: 'b.ten_khach_hang', pin: 'b.phan_in_id',
@@ -825,6 +830,7 @@ async function flowRows(tramMa = '') {
         WHEN ta.has_choqc THEN 'OQC'
         WHEN ta.has_oqcdat THEN 'FINISH'
         WHEN ta.has_giao THEN 'DONE_DELIVERY'
+        WHEN lk.lenh_tt IN ('SAN_XUAT','HOAN_TAT') AND ta.het_viec THEN NULL
         WHEN lk.lenh_tt IN ('SAN_XUAT','HOAN_TAT') THEN 'SAN_XUAT'
         WHEN qa.qa_tg IS NOT NULL THEN 'RELEASE_2'
         ELSE 'TEST_RUN'
@@ -839,7 +845,7 @@ async function flowRows(tramMa = '') {
                                           WHERE za.ten_bang = 'lenh_san_xuat' AND za.id_ban_ghi = lk.lenh_id::text
                                             AND za.hanh_dong = 'RELEASE_2'), qa.qa_tg, lk.lenh_tg)
         WHEN 'CHO_KHO' THEN ta.tem_tg
-        WHEN 'KIEM' THEN COALESCE(ev.dry_tg, ta.tem_tg)
+        WHEN 'KIEM' THEN COALESCE(ev.dry_tg, ta.dakho_tg, ta.tem_tg)
         WHEN 'SUA' THEN COALESCE(ev.kcs_tg, ta.tem_tg)
         WHEN 'OQC' THEN COALESCE(GREATEST(ev.kcs_tg, ev.sua_tg), ta.tem_tg)
         WHEN 'FINISH' THEN COALESCE(ev.oqc_tg, ta.tem_tg)
@@ -1718,7 +1724,7 @@ async function nghenTramEpisodes({ from, to, tram = '' }) {
   const { rows } = await query(
     `SELECT dv.phan_in_id, dv.id AS dot_vai_ve_id, dv.ma_dot_vai,
             tr.ma_tram, tr.ten_tram, tr.thu_tu,
-            CASE WHEN tr.ma_tram='OQC' AND ${GIA_CONG_DOT('dv.id')} THEN 0
+            CASE WHEN tr.ma_tram NOT IN ${TRAM_TRUOC_RELEASE} AND ${GIA_CONG_DOT('dv.id')} THEN 0
                  WHEN tr.ma_tram='CHO_KHO' THEN tr.thoi_gian_quy_dinh_phut + COALESCE(pi.thoi_gian_cho_kho_phut, 60)
                  ELSE ${slaPhutTheoMaSql('tr.ma_tram', 'ls.tg_bd', 'tr.thoi_gian_quy_dinh_phut')} END AS sla_phut, tr.canh_bao_truoc_phut,
             ls.tg_bd AS tg_vao, ls.tg_kt AS tg_ra,

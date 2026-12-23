@@ -1692,7 +1692,8 @@ async function listLichSuHoanTat({ tuNgay, denNgay, barcode = '', search = '', c
      ${FROM}
      LEFT JOIN nguoi_dung ndu ON ndu.id = ps.updated_by
      LEFT JOIN LATERAL (
-       SELECT nd.ho_ten AS nguoi FROM audit_log a LEFT JOIN nguoi_dung nd ON nd.id = a.nguoi_thuc_hien_id
+       SELECT CASE WHEN a.gia_tri_moi->>'tu_dong' = 'true' THEN 'Hệ thống (tự động)' ELSE nd.ho_ten END AS nguoi
+         FROM audit_log a LEFT JOIN nguoi_dung nd ON nd.id = a.nguoi_thuc_hien_id
         WHERE a.ten_bang = 'phieu_san_xuat' AND a.id_ban_ghi = ps.id::text AND a.hanh_dong = 'CHAY_HOAN_TAT'
         ORDER BY a.thoi_gian DESC LIMIT 1
      ) ht ON true

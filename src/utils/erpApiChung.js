@@ -240,10 +240,10 @@ async function layIdPhieuGiao(actorId = null) {
 }
 
 // ─── 2. ĐẨY PHIẾU GIAO ───────────────────────────────────────────────────────
-// Hợp đồng proc `MES_spr_MES2SQ0` — ĐÚNG 4 tham số, tên phân biệt HOA/thường:
-//   pIDPhieuGiao NVARCHAR(20) · pNgayct DATETIME · puser NVARCHAR(20) · pDsTemGiao NVARCHAR(4000)
-// ⚠⚠ Router ERP destructure `{ IDPhieuGiao, Ngayct, user, DsTemGiao }` từ body ⇒ gửi SAI TÊN là
-//   4 tham số đều `undefined` → tedious gửi NULL → proc chạy xong, trả `success:true`, NHƯNG KHÔNG
+// Hợp đồng proc `MES_spr_MES2SQ0` — 6 tham số (23/12/2026):
+//   pIDMES NVARCHAR(20) · pID NVARCHAR(20) · pNgayct DATETIME · pnhanvien NVARCHAR(20) · pDsBarcodeGiao NVARCHAR(4000) · pNGC NVARCHAR(20)
+// ⚠⚠ Router ERP (`docs/erp-router/gui-erp-phieu-giao.js`) đọc `{ IDMES, IDPhieuGiao, Ngayct, user, DsTemGiao, NGC }` từ body ⇒ gửi SAI TÊN là
+//   các tham số đều `undefined` → tedious gửi NULL → proc chạy xong, trả `success:true`, NHƯNG KHÔNG
 //   GHI GÌ. Hỏng hoàn toàn im lặng, không lỗi nào hiện ra. Sửa tên trường phải đối chiếu router ERP.
 // `idBanGhi` = giao_hang.id để dòng lịch sử liên kết được với phiếu.
 // ⚠⚠ ID KẾT NỐI = `IDMES` do MES CẤP (30/09/2026, người dùng chốt: ID kết nối là mã DUY NHẤT MES tạo ra,
@@ -256,6 +256,7 @@ async function guiPhieuGiao(payload, { giaoHangId = null, actorId = null } = {})
     Ngayct: ngayGio(payload.Ngayct),
     user: catChuoi(payload.user, 20),
     DsTemGiao: catChuoi(payload.DsTemGiao, 4000),
+    NGC: catChuoi(payload.NGC, 20) || '', // nhà gia công (`@pNGC`, 23/12/2026) — nhiều nhà ngăn dấu phẩy, trống ⇒ ''
   };
   // ⚠⚠ `@pID` CỦA PROC `MES2SQ0` = MÃ PHIẾU GIAO (người dùng chốt lại 30/09/2026). Gửi kèm `ID` + `pID` cùng
   //   giá trị `IDPhieuGiao` để router ERP đọc tên nào cũng nhận được (lỗi cũ "@pID was not supplied" là do

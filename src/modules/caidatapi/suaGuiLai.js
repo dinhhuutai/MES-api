@@ -105,9 +105,9 @@ const KENH = {
   ERP_GUI_PHIEU_GIAO: {
     nhan: 'gui-erp-phieu-giao', url: () => env.erp.guiPhieuGiaoUrl,
     timeoutMs: () => env.erp.guiPhieuGiaoTimeoutMs, retry: () => env.erp.guiPhieuGiaoRetry,
-    truong: ['IDMES', 'IDPhieuGiao', 'Ngayct', 'user', 'DsTemGiao', 'ID', 'pID'],
+    truong: ['IDMES', 'IDPhieuGiao', 'Ngayct', 'user', 'DsTemGiao', 'NGC', 'ID', 'pID'],
     so: ['IDMES'], ngay: ['Ngayct'], kieuNgay: 'Z',
-    dai: { IDPhieuGiao: 20, user: 20, DsTemGiao: 4000 },
+    dai: { IDPhieuGiao: 20, user: 20, DsTemGiao: 4000, NGC: 20 },
     khoa: ['IDMES'], guong: { ID: 'IDPhieuGiao', pID: 'IDPhieuGiao' }, maTem: [],
     batBuoc: ['IDMES', 'IDPhieuGiao', 'DsTemGiao'],
     kiem: (b) => {

@@ -428,12 +428,17 @@ const DV = {
 
   // KCS: vào = tem KHÔ xong (vào hàng đợi kiểm), ra = kiểm hết phần còn lại.
   // ⚠ Mig 126: tem công đoạn đầu (`cong_doan_dau` — in kiếng / in trước khi ép) không vào KCS ⇒ loại khỏi trạm.
+  // ⚠ 23/12/2026: tem KHÔNG ĐI KCS cũng loại — tem con 17 (phần đạt tách ra, `conKcsSql` = 0) và tem đã đủ sổ KCS mà không có
+  //   lượt kiểm nào (hàng gia công ghi sẵn `sl_kcs_dat` lúc nhận). Bản cũ mốc ra của chúng NULL ⇒ "đang chờ kiểm" vĩnh viễn
+  //   (prod: ~5.100 tem kẹt so với 188 tem chờ kiểm thật).
   KIEM: NGUON_TEM({
     tgVao: MOC_VAO_TEM.KIEM('t'),
     tgRa: `CASE WHEN (COALESCE(t.so_luong,0) + COALESCE(t.sl_chenh_lech,0))
                      - (COALESCE(t.sl_kcs_dat,0)+COALESCE(t.sl_kcs_sua,0)+COALESCE(t.sl_kcs_huy,0)) <= 0
                 THEN kc.moc_kcs END`,
-    dk: "t.trang_thai <> 'HUY' AND NOT t.cong_doan_dau",
+    dk: `t.trang_thai <> 'HUY' AND NOT t.cong_doan_dau AND t.tem_goc_id IS NULL
+      AND (kc.moc_kcs IS NOT NULL OR (COALESCE(t.so_luong,0) + COALESCE(t.sl_chenh_lech,0))
+           - (COALESCE(t.sl_kcs_dat,0)+COALESCE(t.sl_kcs_sua,0)+COALESCE(t.sl_kcs_huy,0)) > 0)`,
     them: `LEFT JOIN LATERAL (SELECT max(xk.created_date) AS moc_kcs FROM kcs xk
              WHERE xk.tem_id = t.id) kc ON true`,
   }),

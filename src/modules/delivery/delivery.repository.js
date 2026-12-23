@@ -112,7 +112,7 @@ async function listTemGiao({ cheDo = 'SAN_SANG', search = '', filters = {}, ngay
               WHERE lsg.lenh_san_xuat_id = ls.id AND dvg.nha_gia_cong IS NOT NULL) AS nha_gia_cong,
             ${DON_SUB('dh.ma_don_hang', 'don_list')},
             ${DON_SUB('kh.ten_khach_hang', 'khach_list')},
-            ${MOC_VAO_TEM.GIAO('t')} AS tg_vao, sla.sla_phut, sla.canh_bao_truoc_phut,
+            ${MOC_VAO_TEM.GIAO('t')} AS tg_vao, sla.sla_phut, sla.canh_bao_truoc_phut, COALESCE(lcg.ma_loai = 'GIA_CONG', false) AS la_gia_cong,
             info.ma_hang, info.mau_vai, info.kich_vai, info.kich_phim, info.don_gia,
             info.ten_khach_hang, info.ma_don_hang, hg.han_giao_hang
      FROM tem t
@@ -135,21 +135,27 @@ async function listTemGiao({ cheDo = 'SAN_SANG', search = '', filters = {}, ngay
        FROM tram tr JOIN workflow_version wv ON wv.id = tr.workflow_version_id AND wv.la_hien_hanh
        WHERE tr.ma_tram = 'FINISH' LIMIT 1
      ) sla ON true
+     LEFT JOIN chuyen_san_xuat csg ON csg.id = COALESCE(ps.chuyen_id, ls.chuyen_id)
+     LEFT JOIN loai_chuyen lcg ON lcg.id = csg.loai_chuyen_id
      ${joinTich}
      WHERE ${conds.join(' AND ')}
      ORDER BY t.created_date`;
   const { rows } = await query(sql.replace(/\s+/g, ' '), params);
   // SLA giờ HÀNH CHÁNH (Lead time V.1): đã tích ⇒ Giao hàng (trạm FINISH, từ lúc tích); chờ tích ⇒ "Hàng vào kho"
   //   (mốc TICH_GIAO, từ lần OQC cho qua giao đầu — cùng `MOC_VAO_TEM.GIAO` khi chưa tích).
+  // ⚠ 23/12/2026: hàng GIA CÔNG không tính nghẽn (SLA 0, như OQC — gương `dashboard.flowRows`).
+  const gc = rows.filter((r) => r.la_gia_cong);
+  const mienSla = () => { gc.forEach((r) => { r.sla_phut = 0; }); return rows; };
   if (cheDo === 'CHO_TICH') {
     const n = leadTime('tich_giao_phut');
     rows.forEach((r) => {
       r.sla_phut = n ? slaPhut('TICH_GIAO', r.tg_vao, n) : null;
       r.canh_bao_truoc_phut = n ? TICH_GIAO_CANH_BAO_PHUT : null;
     });
-    return rows;
+    return mienSla();
   }
-  return apSlaHc(rows, 'FINISH');
+  apSlaHc(rows, 'FINISH');
+  return mienSla();
 }
 
 // ─── TEM TỒN TỪ KCS (14/10/2026, người dùng yêu cầu) — modal ở màn Giao hàng ─────────────────────────────────────
@@ -878,6 +884,18 @@ async function getGiaoHangTems(giaoHangId) {
   return rows;
 }
 
+// NHÀ GIA CÔNG của hàng trong phiếu (gửi ERP `@pNGC`, 23/12/2026): NGC của đợt vải gắn tem; tem không gắn đợt ⇒ các đợt của lệnh.
+//   Nhà có nhiều hàng trong phiếu đứng trước (chuỗi gửi ERP chỉ 20 ký tự — `nhaGiaCong.chuoiNgc`).
+async function dsNgcCuaPhieu(giaoHangId) {
+  const { rows } = await query(`SELECT d.nha_gia_cong AS ngc, sum(gt.so_luong_giao) AS sl
+    FROM giao_hang_tem gt JOIN tem t ON t.id = gt.tem_id JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id
+    CROSS JOIN LATERAL (SELECT t.dot_vai_ve_id AS dot_id WHERE t.dot_vai_ve_id IS NOT NULL
+      UNION SELECT l.dot_vai_ve_id FROM lenh_sx_dot_vai l WHERE t.dot_vai_ve_id IS NULL AND l.lenh_san_xuat_id = ps.lenh_san_xuat_id) x
+    JOIN dot_vai_ve d ON d.id = x.dot_id
+    WHERE gt.giao_hang_id = $1 AND COALESCE(btrim(d.nha_gia_cong), '') <> '' GROUP BY 1 ORDER BY 2 DESC, 1`.replace(/\s+/g, ' '), [giaoHangId]);
+  return rows.map((r) => r.ngc);
+}
+
 // Dòng phiếu XEM TRƯỚC từ các tem đang chọn — `items` = [{ temId, nguon, soLuong, klg }], chưa ghi gì.
 //   `id` = `<tem_id>-<nguon>` (đúng khóa dòng chọn ở FE ⇒ FE ghép KLG đang gõ vào đúng dòng).
 async function dongXemTruoc(items) {
@@ -984,7 +1002,7 @@ async function insertThemTemAudit(giaoHangId, gh, them, actorId) {
 
 module.exports = {
   listTemSanSang, listTemChoTich, listTonKcs, donHangCuaTems, nguoiLapPhieu, nextMaPhieuGiao, maPhieuGiaoDaDung, doiMaPhieuGiao, createGiaoHang, addTem,
-  getGiaoHang, listGiaoHang, getGiaoHangTems, dauPhieuTheoDon, dongXemTruoc, markGiaoDone, applyGiaoLedger, insertGiaoAudit, khoaTemTx, khoaPhieuGiaoTx,
+  getGiaoHang, listGiaoHang, getGiaoHangTems, dsNgcCuaPhieu, dauPhieuTheoDon, dongXemTruoc, markGiaoDone, applyGiaoLedger, insertGiaoAudit, khoaTemTx, khoaPhieuGiaoTx,
   coCotTichGiao, coCotGiaoHangTai, cotPhieuThem, setGiaoHangTai,
   tichTem, boTichTem, temDaVaoPhieu, traCuuTemTich, ghiAuditTich, baoCaoDoanhThu, idMesTichGiao,
   historyGiaoByDate, doneGiaoByDate, DON_PHIEU_SQL,

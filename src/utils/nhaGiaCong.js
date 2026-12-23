@@ -18,4 +18,17 @@ const tenNgc = (k) => (k ? k : '(trống)');
 //   (`~*`, tham số đã qua `mauTim`). Cùng cột "Nhà gia công" của dòng (= các NGC của đợt trong lệnh).
 const lenhCoNgcSql = (lenhCol, thamSo) => `EXISTS (SELECT 1 FROM lenh_sx_dot_vai lngc JOIN dot_vai_ve dngc ON dngc.id = lngc.dot_vai_ve_id WHERE lngc.lenh_san_xuat_id = ${lenhCol} AND dngc.nha_gia_cong ~* ${thamSo})`;
 
-module.exports = { khoaNgc, khoaNgcSql, khoaNgcLenhSql, tenNgc, lenhCoNgcSql };
+// CHUỖI NHÀ GIA CÔNG gửi ERP (phiếu giao `@pNGC nvarchar(20)`, 23/12/2026): các NGC khác nhau ngăn dấu phẩy, bỏ trùng theo `khoaNgc`.
+//   Quá `dai` ký tự ⇒ chỉ giữ các tên TRỌN VẸN vừa chỗ (cắt giữa tên là ERP hiểu sang nhà khác); 1 tên đã dài hơn `dai` ⇒ cắt cứng.
+function chuoiNgc(ds, dai = 20) {
+  const m = new Map();
+  (ds || []).forEach((v) => { const t = String(v == null ? '' : v).trim().replace(/\s+/g, ' '); if (t && !m.has(khoaNgc(t))) m.set(khoaNgc(t), t); });
+  let kq = '';
+  for (const t of m.values()) {
+    const moi = kq ? `${kq},${t}` : t.slice(0, dai);
+    if (moi.length <= dai) kq = moi;
+  }
+  return kq;
+}
+
+module.exports = { chuoiNgc, khoaNgc, khoaNgcSql, khoaNgcLenhSql, tenNgc, lenhCoNgcSql };

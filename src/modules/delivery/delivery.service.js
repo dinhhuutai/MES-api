@@ -16,6 +16,7 @@ const { taoIdKetNoi } = require('../../utils/idKetNoi');
 const { ngayHomNayVN } = require('../../utils/khoangNgay');
 const { ganThongTinPhanIn } = require('../../utils/thongTinLichSu');
 const { maTemNhan } = require('../../utils/temPrefix');
+const { chuoiNgc } = require('../../utils/nhaGiaCong');
 
 // Dùng chung 2 màn (xem `repo.listTemGiao`): `SAN_SANG` = Giao hàng · `CHO_TICH` = Tích tem giao hàng.
 async function dsTemGiao(q = {}, cheDo) {
@@ -555,6 +556,7 @@ async function guiErpPhieuGiao(giaoHangId, gh, tems, actorId, idMesCu = null) {
       await ghiChuaGui(giaoHangId, gh, loi, actorId);
       return { ok: false, error: loi, thieu_du_lieu: true };
     }
+    const ngc = chuoiNgc(await repo.dsNgcCuaPhieu(giaoHangId)); // `@pNGC` (23/12/2026)
     // ⚠ Cấp IDMES SAU mọi guard — mỗi lần cấp là tiêu 1 số của dãy dùng chung.
     const idMes = idMesCu != null ? idMesCu : await capIdMes('gui-erp-phieu-giao');
     if (idMes == null) return { ok: false, error: 'Không cấp được IDMES (ID kết nối)' };
@@ -565,6 +567,7 @@ async function guiErpPhieuGiao(giaoHangId, gh, tems, actorId, idMesCu = null) {
       Ngayct: ngayErp(gh.ngay_giao),
       user: await erp.tenDangNhap(actorId),
       DsTemGiao: dsTem,
+      NGC: ngc,
     }, { giaoHangId, actorId });
   } catch (e) {
     console.error(`[gui-erp-phieu-giao] ✗ Không gửi được (phiếu ${gh.ma_phieu_giao}): ${e.message}`);

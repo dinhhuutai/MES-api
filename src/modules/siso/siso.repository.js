@@ -335,7 +335,9 @@ function nghenReadyQa(s) {
 
 // Nguồn con lấy THẲNG từ `siSoTram.DV` (đã là 1 dòng / đợt · lệnh×đợt · tem×đợt) ⇒ mốc vào/ra y hệt 4 ô
 // sĩ số. Lọc trước đơn vị đã rời TRƯỚC kỳ / chưa vào tới cuối kỳ (không ảnh hưởng nghẽn của kỳ).
-const tuDv = (dvSql, bd, chan = 'false') => `SELECT x.phan_in_id, x.tg_vao, x.tg_ra, ${bd} AS bd, ${chan} AS chan, NULL::text AS ly_do
+// ⚠ 23/12/2026 (người dùng chốt): hàng GIA CÔNG (chuyền loại GIA_CONG) KHÔNG tính nghẽn ở MỌI trạm ⇒ `bd` NULL.
+const tuDv = (dvSql, bd, chan = 'false') => `SELECT x.phan_in_id, x.tg_vao, x.tg_ra,
+    (CASE WHEN x.ma_loai_chuyen = 'GIA_CONG' THEN NULL ELSE ${bd} END) AS bd, ${chan} AS chan, NULL::text AS ly_do
   FROM (SELECT * FROM (${dvSql}) x0 WHERE x0.tg_vao IS NOT NULL AND x0.phan_in_id IS NOT NULL
           AND x0.tg_vao < (SELECT den FROM ky) AND (x0.tg_ra IS NULL OR x0.tg_ra >= (SELECT tu FROM ky)) OFFSET 0) x`;
 const LENH_X = 'zl.ma_lenh_san_xuat = x.ma_lenh_san_xuat';
@@ -384,8 +386,7 @@ const NGHEN_CON = {
   KIEM: (s) => tuDv(DV.KIEM, `(x.tg_vao + ${phut(s)})`),
   // Sửa · OQC · Giao (trạm FINISH) — giờ HÀNH CHÁNH (Lead time V.1, gương `apSlaHc` của các màn).
   SUA: (s) => tuDv(DV.SUA, hanSql('SUA', 'x.tg_vao', s)),
-  // Hàng GIA CÔNG ở OQC không tính SLA (màn OQC cũng đặt SLA 0 cho chuyền gia công).
-  OQC: (s) => tuDv(DV.OQC, `(CASE WHEN x.ma_loai_chuyen = 'GIA_CONG' THEN NULL ELSE ${hanSql('OQC', 'x.tg_vao', s)} END)`),
+  OQC: (s) => tuDv(DV.OQC, hanSql('OQC', 'x.tg_vao', s)),
   GIAO: (s) => tuDv(DV.GIAO, hanSql('FINISH', 'x.tg_vao', s)),
 };
 
