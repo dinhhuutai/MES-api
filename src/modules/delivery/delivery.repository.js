@@ -884,6 +884,17 @@ async function getGiaoHangTems(giaoHangId) {
   return rows;
 }
 
+// IDMES đang dùng của phiếu giao = số của lần gửi ERP THÀNH CÔNG mới nhất; chưa lần nào thành công ⇒ số của lần gửi mới nhất
+//   (lần timeout có thể ERP đã ghi). Chưa từng gửi ⇒ null. Chỉ tin `gui.IDMES` (trước 30/09/2026 `id_mes` là mã phiếu).
+async function idMesCuaPhieu(giaoHangId) {
+  const { rows } = await query(
+    `SELECT gia_tri_moi->'gui'->>'IDMES' AS idm FROM audit_log
+      WHERE ten_bang = 'giao_hang' AND id_ban_ghi = $1 AND hanh_dong IN ('ERP_GUI_PHIEU_GIAO', 'ERP_GUI_PHIEU_GIAO_LOI')
+        AND gia_tri_moi->'gui'->>'IDMES' ~ '^[0-9]{6,10}$'
+      ORDER BY (hanh_dong = 'ERP_GUI_PHIEU_GIAO') DESC, thoi_gian DESC LIMIT 1`.replace(/\s+/g, ' '), [String(giaoHangId)]);
+  return rows.length ? Number(rows[0].idm) : null;
+}
+
 // NHÀ GIA CÔNG của hàng trong phiếu (gửi ERP `@pNGC`, 23/12/2026): NGC của đợt vải gắn tem; tem không gắn đợt ⇒ các đợt của lệnh.
 //   Nhà có nhiều hàng trong phiếu đứng trước (chuỗi gửi ERP chỉ 20 ký tự — `nhaGiaCong.chuoiNgc`).
 async function dsNgcCuaPhieu(giaoHangId) {
@@ -1002,7 +1013,7 @@ async function insertThemTemAudit(giaoHangId, gh, them, actorId) {
 
 module.exports = {
   listTemSanSang, listTemChoTich, listTonKcs, donHangCuaTems, nguoiLapPhieu, nextMaPhieuGiao, maPhieuGiaoDaDung, doiMaPhieuGiao, createGiaoHang, addTem,
-  getGiaoHang, listGiaoHang, getGiaoHangTems, dsNgcCuaPhieu, dauPhieuTheoDon, dongXemTruoc, markGiaoDone, applyGiaoLedger, insertGiaoAudit, khoaTemTx, khoaPhieuGiaoTx,
+  getGiaoHang, listGiaoHang, getGiaoHangTems, dsNgcCuaPhieu, idMesCuaPhieu, dauPhieuTheoDon, dongXemTruoc, markGiaoDone, applyGiaoLedger, insertGiaoAudit, khoaTemTx, khoaPhieuGiaoTx,
   coCotTichGiao, coCotGiaoHangTai, cotPhieuThem, setGiaoHangTai,
   tichTem, boTichTem, temDaVaoPhieu, traCuuTemTich, ghiAuditTich, baoCaoDoanhThu, idMesTichGiao,
   historyGiaoByDate, doneGiaoByDate, DON_PHIEU_SQL,

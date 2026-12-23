@@ -410,8 +410,7 @@ async function boTemKhoiPhieu(giaoHangId, dongId, lyDo, actorId) {
   let erpKq = null;
   if (gh.trang_thai === 'DA_GIAO') {
     try {
-      const ds = await erpHuy.idMesDaGui('PHIEU_GIAO', giaoHangId);
-      const kq = await guiLaiErp(giaoHangId, actorId, ds.length ? ds[ds.length - 1] : null);
+      const kq = await guiLaiErp(giaoHangId, actorId); // giữ IDMES cũ của phiếu (`guiErpPhieuGiao`)
       erpKq = { ok: true, ma_phieu_giao: kq.ma_phieu_giao };
     } catch (e) {
       erpKq = { ok: false, loi: e.message };
@@ -486,8 +485,7 @@ async function themTemVaoPhieu(giaoHangId, items, actorId) {
   let erpKq = null;
   if (daGiao) {
     try {
-      const ds = await erpHuy.idMesDaGui('PHIEU_GIAO', giaoHangId);
-      const kq = await guiLaiErp(giaoHangId, actorId, ds.length ? ds[ds.length - 1] : null);
+      const kq = await guiLaiErp(giaoHangId, actorId); // giữ IDMES cũ của phiếu (`guiErpPhieuGiao`)
       erpKq = { ok: true, ma_phieu_giao: kq.ma_phieu_giao };
     } catch (e) {
       erpKq = { ok: false, loi: e.message };
@@ -512,7 +510,7 @@ async function sauChotGiao(giaoHangId, actorId) {
   try { await repo.insertGiaoAudit(giaoHangId, gh.ma_phieu_giao, tems, actorId); } catch (e) { /* bỏ qua */ }
   // Đẩy phiếu sang ERP — CHẠY NGẦM, KHÔNG `await`: nghiệp vụ đã ghi xong vào MES, ERP chỉ là bên nhận
   // tin. `guiPhieuGiao` không bao giờ ném lỗi; hỏng thì có vết ở *Hệ thống > Cài đặt API > Lịch sử*.
-  guiErpPhieuGiao(giaoHangId, gh, tems, actorId);
+  guiErpPhieuGiao(giaoHangId, actorId);
   sockets.emit('delivery:updated', { giaoHangId, stage: 'DA_GIAO' });
   sockets.emit('dashboard:refresh', {});
   return getDetail(giaoHangId);
@@ -539,9 +537,28 @@ async function ghiChuaGui(giaoHangId, gh, loi, actorId) {
   });
 }
 
-// `idMesCu` = IDMES của lượt gửi trước (nút "Gửi lại ERP") — dùng lại để 2 bên vẫn khớp 1 ID kết nối.
-async function guiErpPhieuGiao(giaoHangId, gh, tems, actorId, idMesCu = null) {
+// ⚠⚠ MỖI PHIẾU GIAO ĐÚNG 1 IDMES (23/12/2026, ca SQ026LA-013755): đã từng gửi — kể cả lần đó LỖI — thì mọi lần sau (thêm / bỏ
+//   tem, nút Gửi lại) dùng lại đúng số cũ (`repo.idMesCuaPhieu`), proc ERP xóa phiếu cùng số rồi ghi lại. Trước đây chỉ nhận số
+//   của lần THÀNH CÔNG ⇒ ERP đang lỗi mà thêm tem là cấp số thứ 2, hai dòng lịch sử cùng được gửi lại.
+// ⚠ Các lượt gửi của CÙNG phiếu xếp hàng: lượt đầu còn đang chờ ERP thì chưa có dòng lịch sử ⇒ lượt sau không thấy số cũ. Tới
+//   lượt mới đọc lại phiếu + tem (thân gửi luôn là danh sách tem hiện tại).
+const hangGuiPhieu = new Map(); // giao_hang.id → promise lượt gửi cuối
+function guiErpPhieuGiao(giaoHangId, actorId) {
+  const khoa = String(giaoHangId);
+  const lam = () => guiErpPhieuGiaoMotLuot(giaoHangId, actorId);
+  const p = (hangGuiPhieu.get(khoa) || Promise.resolve()).then(lam, lam);
+  hangGuiPhieu.set(khoa, p);
+  const don = () => { if (hangGuiPhieu.get(khoa) === p) hangGuiPhieu.delete(khoa); };
+  p.then(don, don);
+  return p;
+}
+
+async function guiErpPhieuGiaoMotLuot(giaoHangId, actorId) {
+  let gh = {};
   try {
+    gh = await repo.getGiaoHang(giaoHangId);
+    if (!gh || gh.trang_thai === 'HUY') return { ok: false, error: 'Phiếu đã hủy — không gửi ERP' };
+    const tems = await repo.getGiaoHangTems(giaoHangId);
     // ⚠⚠ CHỈ GỬI KHI ĐÃ CÓ ID PHIẾU GIAO CỦA ERP + CÓ DỮ LIỆU (người dùng chốt 26/09/2026): phiếu đang mang
     //   mã MES tự sinh (ERP không cấp được số lúc lập) mà gửi đi thì `@pID` là mã ERP không hề biết. Ghi 1 dòng
     //   lỗi ⇒ bấm "Gửi lại ERP" (Cài đặt API › Lịch sử / panel phiếu giao) sẽ xin ID rồi mới gửi.
@@ -558,7 +575,8 @@ async function guiErpPhieuGiao(giaoHangId, gh, tems, actorId, idMesCu = null) {
     }
     const ngc = chuoiNgc(await repo.dsNgcCuaPhieu(giaoHangId)); // `@pNGC` (23/12/2026)
     // ⚠ Cấp IDMES SAU mọi guard — mỗi lần cấp là tiêu 1 số của dãy dùng chung.
-    const idMes = idMesCu != null ? idMesCu : await capIdMes('gui-erp-phieu-giao');
+    const cu = await repo.idMesCuaPhieu(giaoHangId);
+    const idMes = cu != null ? cu : await capIdMes('gui-erp-phieu-giao');
     if (idMes == null) return { ok: false, error: 'Không cấp được IDMES (ID kết nối)' };
     return await erp.guiPhieuGiao({
       IDMES: idMes,
@@ -570,7 +588,7 @@ async function guiErpPhieuGiao(giaoHangId, gh, tems, actorId, idMesCu = null) {
       NGC: ngc,
     }, { giaoHangId, actorId });
   } catch (e) {
-    console.error(`[gui-erp-phieu-giao] ✗ Không gửi được (phiếu ${gh.ma_phieu_giao}): ${e.message}`);
+    console.error(`[gui-erp-phieu-giao] ✗ Không gửi được (phiếu ${(gh && gh.ma_phieu_giao) || giaoHangId}): ${e.message}`);
     return { ok: false, error: e.message };
   }
 }
@@ -587,12 +605,20 @@ async function guiErpPhieuGiao(giaoHangId, gh, tems, actorId, idMesCu = null) {
 // ⚠ Khác 2 đường gọi kia: hàm này **CÓ `await`** và TRẢ KẾT QUẢ cho người bấm (họ đang đứng chờ để
 //   biết ERP đã nhận chưa) — đừng chạy ngầm ở đây.
 // ⚠ CHỈ cho phiếu ĐÃ XÁC NHẬN GIAO: phiếu `TAO` chưa cộng sổ cái, phiếu `HUY` thì ERP không nên nhận.
-// `idMesCu` = IDMES của dòng lịch sử được bấm "Gửi lại" (Cài đặt API) — gửi lại với CÙNG ID kết nối.
+// `idMesCu` = IDMES của dòng lịch sử được bấm "Gửi lại" (Cài đặt API) / hàng đợi. Khác số đang dùng của phiếu (phiếu cũ lỡ có
+//   2 số) ⇒ 409, không gửi: gửi cả 2 số là ERP nhận 1 phiếu 2 lần. Hàng đợi gặp 409 thì bỏ qua dòng đó.
 async function guiLaiErp(giaoHangId, actorId, idMesCu = null) {
   const gh = await repo.getGiaoHang(giaoHangId);
   if (!gh) throw new AppError('Phiếu giao không tồn tại', { status: 404, errorCode: 'NOT_FOUND' });
   if (gh.trang_thai !== 'DA_GIAO') {
     throw new AppError('Chỉ gửi lại được phiếu ĐÃ xác nhận giao', { status: 409, errorCode: 'CHUA_GIAO' });
+  }
+  if (idMesCu != null) {
+    const dung = await repo.idMesCuaPhieu(giaoHangId);
+    if (dung != null && Number(dung) !== Number(idMesCu)) {
+      throw new AppError(`Phiếu ${gh.ma_phieu_giao} đang gửi ERP bằng ID kết nối ${dung} — không gửi lại dòng mang ID ${idMesCu} (ERP sẽ nhận 2 lần). Bấm gửi lại ở dòng ${dung}.`,
+        { status: 409, errorCode: 'ID_KHAC_PHIEU' });
+    }
   }
   const ma0 = gh.ma_phieu_giao;
   const tems = await repo.getGiaoHangTems(giaoHangId);
@@ -614,7 +640,7 @@ async function guiLaiErp(giaoHangId, actorId, idMesCu = null) {
     await repo.doiMaPhieuGiao(giaoHangId, gh.ma_phieu_giao, moi, actorId);
     gh.ma_phieu_giao = moi;
   }
-  const kq = await guiErpPhieuGiao(giaoHangId, gh, tems, actorId, idMesCu);
+  const kq = await guiErpPhieuGiao(giaoHangId, actorId);
   // `guiErpPhieuGiao` nuốt mọi lỗi (trả undefined khi ném) ⇒ chuẩn hóa về 1 hình dạng cho FE.
   if (kq && kq.ok) return { ok: true, ma_phieu_giao: gh.ma_phieu_giao, so_tem: tems.length, doi_ma: !laIdErp(ma0) };
   if (kq && kq.bo_qua) {
