@@ -347,6 +347,7 @@ const LENH_X = 'zl.ma_lenh_san_xuat = x.ma_lenh_san_xuat';
 //     có SLA để chờ) tới lúc gỡ dấu (xóa mềm ⇒ `updated_date`).
 //   · TRẢ VỀ GN (`qc_tra_ve` loai TRA_VE_GN): GN phải "Xác nhận lại" trong SLA trạm OPEN (`s`); quá ⇒ nghẽn tới lúc
 //     xác nhận lại (`da_xu_ly` ⇒ `updated_date`, cùng mốc `tech.qcMoLaiSql` dùng).
+//     Lượt có vết audit `BO_QUA_NGHEN` (`database/scripts/bo_qua_nghen_open_2312.sql`) không đếm nghẽn; phần in vẫn chờ GN như thường.
 const NGHEN_OPEN = (s) => `SELECT g.phan_in_id, g.created_date AS tg_vao,
     CASE WHEN g.dang_hoat_dong THEN NULL ELSE GREATEST(g.created_date, g.updated_date) END AS tg_ra,
     g.created_date AS bd, false AS chan, 'Bất thường (READY KT)'::text AS ly_do
@@ -354,7 +355,8 @@ const NGHEN_OPEN = (s) => `SELECT g.phan_in_id, g.created_date AS tg_vao,
   UNION ALL
   SELECT r.phan_in_id, r.created_date, CASE WHEN r.da_xu_ly THEN GREATEST(r.created_date, r.updated_date) END,
     (r.created_date + ${phut(s)}), false, 'GN xác nhận lại quá hạn'::text
-  FROM qc_tra_ve r WHERE r.loai = 'TRA_VE_GN' AND r.phan_in_id IS NOT NULL AND r.created_date < (SELECT den FROM ky)`;
+  FROM qc_tra_ve r WHERE r.loai = 'TRA_VE_GN' AND r.phan_in_id IS NOT NULL AND r.created_date < (SELECT den FROM ky)
+    AND NOT EXISTS (SELECT 1 FROM audit_log b WHERE b.ten_bang = 'qc_tra_ve' AND b.id_ban_ghi = r.id::text AND b.hanh_dong = 'BO_QUA_NGHEN')`;
 
 // `s` = SLA trạm/checklist (phút, số nguyên do server đọc từ workflow). Khóa = `BANG_THEO_DOI[].ma`.
 const NGHEN_CON = {
