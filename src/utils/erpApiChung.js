@@ -249,7 +249,7 @@ async function layIdPhieuGiao(actorId = null) {
 // ⚠⚠ ID KẾT NỐI = `IDMES` do MES CẤP (30/09/2026, người dùng chốt: ID kết nối là mã DUY NHẤT MES tạo ra,
 //   KHÔNG lấy mã phiếu giao do ERP cấp). Gửi ở khóa `IDMES` ⇒ router ERP truyền vào `@pIDMES` (ERP đang
 //   bổ sung); `goiErp` cũng rút khóa này làm ID kết nối cho lịch sử.
-async function guiPhieuGiao(payload, { giaoHangId = null, actorId = null } = {}) {
+async function guiPhieuGiao(payload, { giaoHangId = null, actorId = null, timeoutMs = null, retry = null } = {}) {
   const body = {
     IDMES: payload.IDMES != null ? payload.IDMES : null,
     IDPhieuGiao: catChuoi(payload.IDPhieuGiao, 20),
@@ -269,8 +269,8 @@ async function guiPhieuGiao(payload, { giaoHangId = null, actorId = null } = {})
     url: env.erp.guiPhieuGiaoUrl,
     method: 'POST',
     body,
-    timeoutMs: env.erp.guiPhieuGiaoTimeoutMs,
-    retry: env.erp.guiPhieuGiaoRetry,
+    timeoutMs: timeoutMs || env.erp.guiPhieuGiaoTimeoutMs,
+    retry: retry || env.erp.guiPhieuGiaoRetry,
     idBanGhi: giaoHangId,
     moTa: body.IDPhieuGiao ? `phiếu ${body.IDPhieuGiao}` : null,
     actorId,

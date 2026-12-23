@@ -82,7 +82,7 @@ const API_HUY = {
 // 1 lượt gọi API hủy theo IDMES. KHÔNG ném lỗi (đi qua `goiErp`: đọc công tắc · retry · ghi Lịch sử).
 // `idBanGhi` = bản ghi bị hủy · `maHien` = mã hiện ở cột "Mã" của Lịch sử (mã tem / số phiếu / mã lệnh).
 // `maApi` mặc định kênh chứng từ (`ERP_GUI_HUY_IDMES`).
-async function guiHuyIdMes(payload, { idBanGhi = null, maHien = null, actorId = null, maApi = MA_API } = {}) {
+async function guiHuyIdMes(payload, { idBanGhi = null, maHien = null, actorId = null, maApi = MA_API, timeoutMs = null, retry = null } = {}) {
   const api = API_HUY[maApi] || API_HUY[MA_API];
   const body = {
     IDMES: Number(payload.IDMES),
@@ -97,8 +97,8 @@ async function guiHuyIdMes(payload, { idBanGhi = null, maHien = null, actorId = 
     url: api.url(),
     method: 'POST',
     body,
-    timeoutMs: api.timeoutMs(),
-    retry: api.retry(),
+    timeoutMs: timeoutMs || api.timeoutMs(),
+    retry: retry || api.retry(),
     idBanGhi,
     maTem: maHien,
     moTa: `IDMES ${body.IDMES}${body.Nguon ? ` (${body.Nguon})` : ''}`,

@@ -51,7 +51,7 @@ const confirm = asyncHandler(async (req, res) =>
   ok(res, await service.confirmGiao(req.params.id, req.user.id), 'Đã xác nhận giao — DONE DELIVERY'));
 // Gửi LẠI phiếu sang ERP khi lượt gửi ngầm lúc xác nhận giao bị trượt (ERP lỗi / đang tắt).
 const guiLaiErp = asyncHandler(async (req, res) =>
-  ok(res, await service.guiLaiErp(req.params.id, req.user.id), 'Đã gửi lại phiếu giao sang ERP'));
+  ok(res, await ((req.body || {}).capSoMoi === true ? service.lapLaiPhieuErp : service.guiLaiErp)(req.params.id, req.user.id), 'Đã gửi lại phiếu giao sang ERP'));
 
 // ─── Chốt chặn "bán hàng tích tem" (mig 092) ────────────────────────────────
 const temChoTich = asyncHandler(async (req, res) => ok(res, await service.listTemChoTich(req.query)));
