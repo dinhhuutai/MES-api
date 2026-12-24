@@ -1229,7 +1229,8 @@ const loiMoLai = (msg, code, status = 409) => new AppError(msg, { status, errorC
 const listMoLaiKcs = (q) => repo.listDaHuyQc('kcs', q);
 const listMoLaiSua = (q) => repo.listDaHuyQc('sua', q);
 
-async function moLaiKcs(kcsId, lyDo, actorId) {
+// `gomErp` (24/12/2026, `phaninadmin/moLaiLuong`) = mảng nhận hàm gửi ERP để bên gọi gửi TUẦN TỰ; không truyền ⇒ gửi ngầm như cũ.
+async function moLaiKcs(kcsId, lyDo, actorId, { gomErp = null } = {}) {
   const ly = String(lyDo || '').trim();
   if (!ly) throw loiMoLai('Phải nhập lý do mở lại', 'NO_LY_DO', 422);
   const r = await repo.getCancelKcsRow(kcsId);
@@ -1289,7 +1290,8 @@ async function moLaiKcs(kcsId, lyDo, actorId) {
   });
   // ERP: lượt từng gửi Sh6 thành công ⇒ gửi lại CÙNG IDMES (proc tạo lại phiếu đã bị báo hủy); chưa ⇒ gửi như lượt mới.
   const idMes = await repo.idMesGuiGanNhat('kcs', kcsId, kiemPhamErp.MA_API).catch(() => null);
-  if (idMes) kiemPhamErp.guiLaiSauMoLaiNgam(kcsId, actorId);
+  if (gomErp) gomErp.push({ ten: `KCS tem ${r.ma_tem}`, gui: () => kiemPhamErp.guiLaiTheoLuot(kcsId, actorId) });
+  else if (idMes) kiemPhamErp.guiLaiSauMoLaiNgam(kcsId, actorId);
   else kiemPhamErp.guiNgam(kcsId, r.tem_id, { dat, hu: N(r.so_luong_loi), thieu: Math.max(0, -N(r.so_luong_chenh_lech)) }, actorId);
   await tracking.moveByTem(r.tem_id, 'KIEM', actorId);
   sockets.emit('quality:updated', { temId: r.tem_id, stage: 'KCS', moLai: true });
@@ -1297,7 +1299,7 @@ async function moLaiKcs(kcsId, lyDo, actorId) {
   return { tem_id: r.tem_id, ma_tem: r.ma_tem, ma_tem_17: temCon ? temCon.ma_tem : null };
 }
 
-async function moLaiSua(suaId, lyDo, actorId) {
+async function moLaiSua(suaId, lyDo, actorId, { gomErp = null } = {}) {
   const ly = String(lyDo || '').trim();
   if (!ly) throw loiMoLai('Phải nhập lý do mở lại', 'NO_LY_DO', 422);
   const r = await repo.getCancelSuaRow(suaId);
@@ -1341,7 +1343,9 @@ async function moLaiSua(suaId, lyDo, actorId) {
   // ERP SK6 khi có sửa đạt HOẶC hủy (30/11/2026): từng gửi thành công ⇒ gửi lại CÙNG IDMES, chưa ⇒ gửi như lượt mới.
   if (dat > 0 || huy > 0) {
     const idMes = await repo.idMesGuiGanNhat('sua', suaId, suaDatErp.MA_API).catch(() => null);
-    if (idMes) {
+    if (gomErp) {
+      gomErp.push({ ten: `Sửa tem ${r.ma_tem}`, gui: () => suaDatErp.guiSuaDat(suaId, actorId, idMes ? { guiLai: true, idMes } : {}) });
+    } else if (idMes) {
       suaDatErp.guiSuaDat(suaId, actorId, { guiLai: true, idMes })
         .catch((e) => console.error(`[gui-sua-dat] ✗ Gửi lại sau khi mở lại lượt sửa ${suaId}: ${e.message}`));
     } else suaDatErp.guiNgam(suaId, actorId);
@@ -1384,6 +1388,48 @@ async function cancelOqc(oqcId, lyDo, actorId) {
   sockets.emit('quality:updated', { temId: r.tem_id, stage: 'OQC', huy: true });
   sockets.emit('dashboard:refresh', {});
   return { tem_id: r.tem_id, ma_tem: r.ma_tem };
+}
+
+// MỞ LẠI LƯỢT OQC ĐÃ HỦY XÁC NHẬN (24/12/2026) — đảo đúng phép trừ của `cancelOqc`. ERP QO6: từng gửi thành công ⇒ gửi lại cùng
+//   IDMES + ngày giờ lần trước (`caidatapi/guiLai`), chưa ⇒ gửi như lượt mới.
+async function moLaiOqc(oqcId, lyDo, actorId, { gomErp = null } = {}) {
+  const ly = String(lyDo || '').trim();
+  if (!ly) throw loiMoLai('Phải nhập lý do mở lại', 'NO_LY_DO', 422);
+  const r = await repo.getCancelOqcRow(oqcId);
+  if (!r) throw loiMoLai('Bản ghi OQC không tồn tại', 'NOT_FOUND', 404);
+  if (!r.da_huy) throw loiMoLai('Lượt OQC này đang còn hiệu lực — không có gì để mở lại', 'CHUA_HUY');
+  const nguonSua = r.nguon === 'SUA';
+  const sl = r.sl_qua_giao != null && r.nguon != null
+    ? N(r.sl_qua_giao)
+    : N(r.so_luong_dat) + (r.cho_giao ? N(r.so_luong_loi) : 0);
+  await withTransaction(async (client) => {
+    const dauHuy = await repo.boDauHuyQcTx(client, 'oqc', oqcId);
+    if (!dauHuy) throw loiMoLai('Lượt này vừa được mở lại', 'DA_MO');
+    const sd = await repo.getTemLedger(r.tem_id, { client, khoa: true });
+    if (!sd || sd.trang_thai === 'HUY') throw loiMoLai(`Tem ${r.ma_tem} đã bị hủy — không mở lại được`, 'TEM_HUY');
+    const con = N(nguonSua ? sd.con_oqc_sua : sd.con_oqc_kcs);
+    if (con < sl) {
+      throw loiMoLai(`Tem ${r.ma_tem} chỉ còn ${con} pcs chờ OQC, lượt này cần ${sl} — phần đó đã được kiểm lại bằng lượt khác (hủy lượt đó trước)`, 'DA_KIEM_LAI');
+    }
+    if (sl > 0) await repo.addOqcLedger(client, r.tem_id, sl, actorId, nguonSua);
+    await repo.recomputeTemStage(client, r.tem_id, actorId);
+    await repo.moLaiGhiNhanTraVeTx(client, oqcId, actorId);
+    await repo.logMoLaiQcTx(client, 'oqc', oqcId,
+      { tem_id: r.tem_id, ma_tem: r.ma_tem, ly_do: ly, huy_audit_id: dauHuy.id, huy_luc: dauHuy.thoi_gian, so: { qua_giao: sl } }, actorId);
+  });
+  if (sl > 0) {
+    const gui = async () => {
+      const dong = await repo.dongGuiErpCuoi('oqc', oqcId, oqcErp.MA_API);
+      return dong ? require('../caidatapi/guiLai').guiLai(oqcErp.MA_API, dong, actorId, { giuNgayGio: true }) : oqcErp.guiOqc(oqcId, actorId);
+    };
+    if (gomErp) gomErp.push({ ten: `OQC tem ${r.ma_tem}`, gui });
+    else gui().catch((e) => console.error(`[gui-oqc] ✗ Gửi lại sau khi mở lại lượt OQC ${oqcId}: ${e.message}`));
+  }
+  await tracking.moveByTem(r.tem_id, 'OQC', actorId);
+  if (sl > 0) await tracking.moveByTem(r.tem_id, 'FINISH', actorId);
+  sockets.emit('quality:updated', { temId: r.tem_id, stage: 'OQC', moLai: true });
+  sockets.emit('dashboard:refresh', {});
+  return { tem_id: r.tem_id, ma_tem: r.ma_tem, qua_giao: sl };
 }
 
 // Hành trình 1 tem (gộp KCS/Sửa/OQC/Giao) — cho panel "Hành trình theo tem".
@@ -1618,7 +1664,7 @@ async function toggleGiaoDacBiet(id, active, actorId) {
 module.exports = {
   listKcsCandidates, tonChuaKiemKcs, recordKcs, gopTem, listSuaCandidates, recordSua, listOqcCandidates, recordOqc,
   listCancelKcs, listCancelSua, listCancelOqc, cancelKcs, cancelSua, cancelOqc,
-  listMoLaiKcs, listMoLaiSua, moLaiKcs, moLaiSua,
+  listMoLaiKcs, listMoLaiSua, moLaiKcs, moLaiSua, moLaiOqc,
   listTemSuaCancelable, listTemSuaDeleted, huyTemSua, moTemSua,
   kcsHistory, suaHistory, oqcHistory, temHanhTrinh,
   kcsDone, suaDone, oqcDone, inlineDone, luuNguoiSua, luuNguoiKiemKcs, guiLaiErpSua,

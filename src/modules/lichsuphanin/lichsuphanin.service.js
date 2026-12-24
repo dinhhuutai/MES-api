@@ -66,6 +66,7 @@ const HANH_DONG = {
   TRA_VE_KE_HOACH_TEST_RUN: ['TRA_VE', 'Test Run trả về Kế hoạch', 't'],
   TRA_VE_KE_HOACH_SX: ['TRA_VE', 'Sản xuất trả về Kế hoạch (đang chạy)', 't'],
   QUAN_TRI_LUI_VE: ['HE_THONG', 'Quản trị: lùi lệnh về trạm', 't'],
+  QUAN_TRI_MO_LAI_LUONG: ['HE_THONG', 'Quản trị: mở lại luồng đã hủy'], MO_LAI_LENH: ['KE_HOACH', 'Mở lại lệnh đã hủy'],
   GIA_CONG_CHUYEN_OQC: ['SAN_XUAT', 'Nhận hàng gia công → OQC'],
   CHAY_DAC_BIET_BO_TEST: ['SAN_XUAT', 'Chạy đặc biệt (bỏ Test Run)'],
   HE_THONG_CHAY_DEN_GIAO: ['HE_THONG', 'Script hệ thống chạy đến giao', 'a'],
@@ -73,7 +74,7 @@ const HANH_DONG = {
   // phiếu
   CHAY_HOAN_TAT: ['SAN_XUAT', 'Chạy hoàn tất'], DONG_LENH_SX: ['SAN_XUAT', 'Đóng lệnh sản xuất'],
   MO_LAI_LENH_SX: ['SAN_XUAT', 'Mở lại lệnh sản xuất'], DOI_CHUYEN: ['SAN_XUAT', 'Đổi chuyền chạy'],
-  HUY_XAC_NHAN_CHAY: ['SAN_XUAT', 'Hủy xác nhận chạy', 'h'], VAI_CHO_TEM: ['SAN_XUAT', 'Ghi vải hủy / thiếu chờ tem'],
+  HUY_XAC_NHAN_CHAY: ['SAN_XUAT', 'Hủy xác nhận chạy', 'h'], MO_LAI_XAC_NHAN_CHAY: ['SAN_XUAT', 'Mở lại xác nhận chạy'], VAI_CHO_TEM: ['SAN_XUAT', 'Ghi vải hủy / thiếu chờ tem'],
   // tem
   SUA_TEM: ['SAN_XUAT', 'Sửa tem'], SUA_VAI_THEO_TEM: ['SAN_XUAT', 'Sửa vải hủy / thiếu của tem'],
   HUY_IN_TEM: ['SAN_XUAT', 'Hủy tem in', 'h'], MO_LAI_TEM_IN: ['SAN_XUAT', 'Mở lại tem in'],
@@ -84,13 +85,13 @@ const HANH_DONG = {
   // Mở lại lượt đã hủy (25/11/2026): dấu hủy cũ đổi tên `HUY_XAC_NHAN_DA_MO` (vẫn hiện là 1 lần hủy) + `MO_LAI_XAC_NHAN`.
   HUY_XAC_NHAN_DA_MO: ['CHAT_LUONG', 'Hủy xác nhận (sau đó đã mở lại)', 'h'], MO_LAI_XAC_NHAN: ['CHAT_LUONG', 'Mở lại xác nhận'],
   MO_LAI_PHAN_LOAI_LOI: ['CHAT_LUONG', 'Mở lại phân loại lỗi'],
-  TICH_GIAO: ['GIAO_HANG', 'Giao nhận tích tem'], BO_TICH_GIAO: ['GIAO_HANG', 'Bỏ tích tem giao', 'h'],
+  TICH_GIAO: ['GIAO_HANG', 'Giao nhận tích tem'], BO_TICH_GIAO: ['GIAO_HANG', 'Bỏ tích tem giao', 'h'], MO_LAI_TICH_GIAO: ['GIAO_HANG', 'Mở lại tích tem giao'],
   OQC_TRA_VE_KCS: ['TRA_VE', 'OQC trả về — trừ lượt KCS', 't'], GUI_ERP_KHI_IN_TEM_17: ['ERP', 'Đã gửi SK6 khi in tem 17', 'a'],
   OQC_TRA_VE_PLL: ['TRA_VE', 'OQC trả về KCS (vào Phân loại lỗi) — lượt KCS chuyển đạt sang hư', 't'],
   CHUYEN_TRA_VE_KCS_PLL: ['TRA_VE', 'Tem OQC trả về KCS (luồng cũ) chuyển sang Phân loại lỗi', 't'],
   IN_KHONG_DAT: ['TEST_RUN', 'Test Run: in không đạt — owner cho in'],
   // giao
-  HUY_PHIEU_GIAO: ['GIAO_HANG', 'Hủy phiếu giao', 'h'], SUA_GIAO_HANG_TAI: ['GIAO_HANG', 'Sửa "Giao hàng tại"'],
+  HUY_PHIEU_GIAO: ['GIAO_HANG', 'Hủy phiếu giao', 'h'], MO_LAI_PHIEU_GIAO: ['GIAO_HANG', 'Mở lại phiếu giao'], SUA_GIAO_HANG_TAI: ['GIAO_HANG', 'Sửa "Giao hàng tại"'],
   // trả về GN
   TRA_VE_GN: ['TRA_VE', 'Trả về Giao nhận', 't'], GN_ERP_HUY: ['TRA_VE', 'Đã gửi ERP hủy đợt READY (trả về GN)', 'a'],
   GN_ERP_VANG: ['TRA_VE', 'ERP không còn gửi đợt (GN đang sửa)', 'a'], GN_ERP_NHAN_LAI: ['TRA_VE', 'ERP gửi lại đợt sau khi GN sửa', 'a'],

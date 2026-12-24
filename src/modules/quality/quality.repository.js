@@ -1104,6 +1104,15 @@ async function huyGhiNhanTraVeCuaLuot(oqcId, actorId) {
     [String(oqcId), actorId || null]);
   return rowCount;
 }
+// Gương của hàm trên — mở lại lượt OQC (24/12/2026).
+async function moLaiGhiNhanTraVeTx(client, oqcId, actorId) {
+  const { rowCount } = await client.query(
+    `UPDATE qc_tra_ve SET loai = 'OQC_GHI_NHAN', updated_by = $2::uuid, updated_date = CURRENT_TIMESTAMP
+      WHERE loai = 'OQC_GN_HUY' AND id::text IN (SELECT jsonb_array_elements_text(a.gia_tri_moi->'qc_tra_ve_ids') FROM audit_log a
+        WHERE a.ten_bang = 'oqc' AND a.id_ban_ghi = $1 AND a.hanh_dong = 'GHI_NHAN_TRA_VE')`.replace(/\s+/g, ' '),
+    [String(oqcId), actorId || null]);
+  return rowCount;
+}
 // 1 lượt OQC (chưa hủy?) cho ghi nhận trả về sau khi đã xác nhận.
 async function luotOqcGhiNhan(oqcId) {
   const { rows } = await query(
@@ -1896,6 +1905,14 @@ async function idMesGuiGanNhat(table, id, maApi) {
   return rows[0] ? Number(rows[0].id_mes) : null;
 }
 
+// Id dòng audit của lần gửi ERP gần nhất 1 bản ghi (ưu tiên lần THÀNH CÔNG) — cho `caidatapi/guiLai`.
+async function dongGuiErpCuoi(table, id, maApi) {
+  const { rows } = await query(
+    `SELECT a.id FROM audit_log a WHERE a.ten_bang = $1 AND a.id_ban_ghi = $2 AND a.hanh_dong IN ($3::text, $3::text || '_LOI')
+      ORDER BY (a.hanh_dong = $3::text) DESC, a.thoi_gian DESC LIMIT 1`.replace(/\s+/g, ' '), [table, String(id), maApi]);
+  return rows[0] ? rows[0].id : null;
+}
+
 // ============ HỦY TEM SỬA — XÓA SL SỬA khỏi sổ cái (KHÔNG cần cột cờ / migration) ============
 // "Tem sửa" (nhãn 16-) = phần chờ sửa `con_sua` của tem. Hủy = bỏ con_sua khỏi `sl_kcs_sua`:
 //   · KCS đã có SL đạt (sl_kcs_dat > 0) → dồn con_sua sang `sl_kcs_huy` (loại hẳn, tem KHÔNG về KCS).
@@ -2071,11 +2088,11 @@ module.exports = {
   CON_SUA,
   insertQcTraVe, activeReturnsMap, resolveReturns, resolveReturnsMany, chepCoTraVe, xacNhanLaiSauTraVe, listQcTraVe, listTraVeChiTiet,
   // Ghi nhận trả về + gửi khách hàng kiểm tra của lượt OQC (03/12/2026); số lần trả về theo tem cho báo cáo CLSP / Kiểm hàng.
-  ghiNhanTraVeOqc, huyGhiNhanTraVeCuaLuot, luotOqcGhiNhan, luuGuiKhKiemTra, TRA_VE_OQC_TEM_SQL, LOAI_TRA_VE_OQC,
+  ghiNhanTraVeOqc, huyGhiNhanTraVeCuaLuot, moLaiGhiNhanTraVeTx, luotOqcGhiNhan, luuGuiKhKiemTra, TRA_VE_OQC_TEM_SQL, LOAI_TRA_VE_OQC,
   listTemSua, listTemSuaDaHuy, getTemSuaRow, getTemSuaRows, applyTemSuaLedgerMany, logTemSuaMany,
   getTemsForMerge, addTemSoLuong, logGopTem,
   listCancelKcs, listCancelSua, listCancelOqc, getCancelKcsRow, getCancelSuaRow, getCancelOqcRow, logCancelQc,
-  listDaHuyQc, dauHuyQcMoiNhat, temConTachCuaLuotKcs, luotKhacDungIdMesKcs, boDauHuyQcTx, logMoLaiQcTx, idMesGuiGanNhat, HD_HUY_DA_MO,
+  listDaHuyQc, dauHuyQcMoiNhat, temConTachCuaLuotKcs, luotKhacDungIdMesKcs, boDauHuyQcTx, logMoLaiQcTx, idMesGuiGanNhat, dongGuiErpCuoi, HD_HUY_DA_MO,
   listKcsCand, listKcsTon, thongTinTonKcs, listSuaCand, listChoNhanSua, soSuaCuaTem, listOqcCand, caPartsForTems, prevConfirmerByTems, tgKiemByTems, getTemBasic, setTemTrangThai, setTemStatusQty,
   getTemLedger, addKcsLedger, addSuaLedger, addOqcLedger, addGiaoLedger, reduceKcsDat, reduceSuaDat,
   getTemConCuaGoc, getTemConById, coCotSuaTemCon, taoTemCon, congSlTemCon, congSuaTach, huyTemConNeuRong,

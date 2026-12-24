@@ -1156,7 +1156,7 @@ async function huyMucReady(phanInId, maList, actorId) {
 //   CHO_GIAO     ← hủy phiếu giao                           (`delivery.huyPhieuGiao`)
 //   OQC          ← + bỏ tích tem giao · hủy lượt OQC          (`delivery.boTichTem` · `quality.cancelOqc`)
 //   SUA          ← + hủy lượt Sửa (tự đảo tem 17)             (`quality.cancelSua`)
-//   KCS          ← + hủy phân loại lỗi · hủy lượt KCS         (`phanloailoi.huy` · `quality.cancelKcs`)
+//   KCS          ← + hủy nhận sửa · phân loại lỗi · lượt KCS   (`nhansua.huyNhanSua` · `phanloailoi.huy` · `quality.cancelKcs`)
 //   SAN_XUAT     ← + mở lại phiếu đã hoàn tất (không có phiếu đang chạy)   (`production.reopenProduction` bỏ hạn 2 ngày)
 //   CHO_SAN_XUAT ← + hủy MỌI tem in · hủy xác nhận chạy MỌI phiếu (phiếu hoàn tất: mở lại rồi hủy)
 //                  (`production.cancelPrintTem` / `planning.cancelGiaCongTem` · `production.undoStartProduction`)
@@ -1169,7 +1169,7 @@ const DICH_LUI = [
   { v: 'CHO_GIAO', ten: 'Chờ giao (đã qua OQC)', mo_ta: 'Hủy phiếu giao' },
   { v: 'OQC', ten: 'OQC (chờ OQC)', mo_ta: 'Hủy phiếu giao · bỏ tích tem · hủy lượt OQC' },
   { v: 'SUA', ten: 'Sửa (chờ sửa)', mo_ta: '… + hủy lượt Sửa (tem 17)' },
-  { v: 'KCS', ten: 'KCS (chờ kiểm)', mo_ta: '… + hủy phân loại lỗi · hủy lượt KCS' },
+  { v: 'KCS', ten: 'KCS (chờ kiểm)', mo_ta: '… + hủy nhận sửa · phân loại lỗi · lượt KCS' },
   { v: 'SAN_XUAT', ten: 'Đang sản xuất (giữ tem)', mo_ta: '… + mở lại phiếu đã chạy hoàn tất' },
   { v: 'CHO_SAN_XUAT', ten: 'Chờ chạy / Release 2 (chưa in tem)', mo_ta: '… + hủy MỌI tem · hủy xác nhận chạy' },
   { v: 'TEST_RUN', ten: 'Test Run', mo_ta: '… + gỡ duyệt Release 2 + gỡ kết quả test (giữ lệnh)' },
@@ -1211,6 +1211,9 @@ function dungBuocLui(tc, lenhId, dich) {
       .forEach((s) => b.push({ loai: 'SUA', id: s.id, nhan: `Hủy lượt Sửa tem ${maTem.get(s.tem_id)} (đạt ${s.so_luong_sua_dat || 0}, hủy ${s.so_luong_sua_huy || 0})` }));
   }
   if (tu('KCS')) {
+    // Tổ sửa đã nhận ⇒ hủy lượt nhận TRƯỚC, không thì `phanloailoi.huy` chặn và lượt lùi dừng giữa chừng (24/12/2026).
+    (tc.nhan_sua || []).filter((n) => temSet.has(n.tem_id)).sort(moiTruoc)
+      .forEach((n) => b.push({ loai: 'NHAN_SUA', id: n.id, nhan: `Hủy nhận sửa tem ${maTem.get(n.tem_id)} (${n.so_luong} pcs)` }));
     tc.pll.filter((p) => temSet.has(p.tem_id))
       .forEach((p) => b.push({ loai: 'PLL', id: p.tem_id, nhan: `Hủy phân loại lỗi tem ${maTem.get(p.tem_id)}` }));
     tc.kcs.filter((k) => temSet.has(k.tem_id)).sort(moiTruoc)
@@ -1254,6 +1257,7 @@ async function chayBuoc(bu, lyDo, actorId, phanInId) {
     case 'TICH_GIAO': return require('../delivery/delivery.service').boTichTem([bu.id], actorId);
     case 'OQC': return quality.cancelOqc(bu.id, ly, actorId);
     case 'SUA': return quality.cancelSua(bu.id, ly, actorId);
+    case 'NHAN_SUA': return require('../quality/nhansua.service').huyNhanSua(bu.id, ly, actorId);
     case 'PLL': return require('../quality/phanloailoi.service').huy(bu.id, ly, actorId);
     case 'KCS': return quality.cancelKcs(bu.id, ly, actorId);
     case 'MO_LAI_PHIEU': return production.reopenProduction(bu.id, actorId, { boQuaHan: true });

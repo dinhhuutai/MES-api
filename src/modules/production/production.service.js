@@ -2285,7 +2285,9 @@ async function listReopenableTem({ search, page, limit, offset }) {
   return { items: rows, meta: buildMeta(page, limit, total) };
 }
 
-async function reopenPrintTem(temId, lyDo, actorId, { boQuaKhoa = false } = {}) {
+// `huyTheoLenh` (24/12/2026, CHỈ `phaninadmin/moLaiLuong` truyền): tem bị hủy KÈM lúc hủy cả lệnh (`cancelPhieuTemByLenhTx` không
+//   ghi HUY_IN_TEM) — bên gọi đã đối chiếu giờ hủy trùng transaction hủy lệnh. `gomErp` = mảng nhận hàm gửi ERP (gửi tuần tự).
+async function reopenPrintTem(temId, lyDo, actorId, { boQuaKhoa = false, huyTheoLenh = false, gomErp = null } = {}) {
   const ly = String(lyDo || '').trim();
   if (!ly) throw new AppError('Phải nhập lý do mở lại tem', { status: 422, errorCode: 'NO_LY_DO' });
   const tem = await repo.getTemForReopen(temId);
@@ -2294,7 +2296,7 @@ async function reopenPrintTem(temId, lyDo, actorId, { boQuaKhoa = false } = {}) 
   if (tem.tem_goc_id) {
     throw new AppError('Tem sửa (17) không mở lại ở đây', { status: 409, errorCode: 'TEM_SUA' });
   }
-  if (tem.su_kien_cuoi !== 'HUY_IN_TEM') {
+  if (!huyTheoLenh && tem.su_kien_cuoi !== 'HUY_IN_TEM') {
     throw new AppError('Tem này bị hủy theo đường khác (hủy phần in / hủy lệnh / gộp tem / gia công) — không mở lại riêng tem được',
       { status: 409, errorCode: 'KHONG_PHAI_HUY_IN' });
   }
@@ -2302,7 +2304,7 @@ async function reopenPrintTem(temId, lyDo, actorId, { boQuaKhoa = false } = {}) 
     throw new AppError(`Lệnh ${tem.ma_lenh_san_xuat || ''} / phiếu sản xuất của tem đã bị hủy — không mở lại tem được`,
       { status: 409, errorCode: 'LENH_DA_HUY' });
   }
-  if (!tem.mo_lai_duoc) {
+  if (!huyTheoLenh && !tem.mo_lai_duoc) {
     throw new AppError('Tem đã bị thay đổi sau lần hủy in — không mở lại được', { status: 409, errorCode: 'DA_THAY_DOI' });
   }
   if (Number(tem.so_da_kiem) > 0) {
@@ -2319,7 +2321,7 @@ async function reopenPrintTem(temId, lyDo, actorId, { boQuaKhoa = false } = {}) 
   }
   // Trạng thái trả về: ảnh chụp lúc hủy (từ 14/10/2026) — tem hủy trước đó thì SUY: có phiên phơi bị gỡ cùng lúc hủy
   //   ⇒ đang phơi · đã phơi xong ⇒ đã khô · còn lại ⇒ mới in.
-  const chup = tem.huy_moi || {};
+  const chup = huyTheoLenh ? {} : (tem.huy_moi || {});
   const xeIds = Array.isArray(chup.xe_phoi_ids) ? chup.xe_phoi_ids : (tem.xe_huy_ids || []);
   let trangThai = ['IN', 'DANG_PHOI', 'DA_KHO', 'CHO_CD_SAU'].includes(chup.trang_thai_cu) ? chup.trang_thai_cu : null;
   if (!trangThai) trangThai = xeIds.length ? 'DANG_PHOI' : (tem.da_phoi_xong ? 'DA_KHO' : 'IN');
@@ -2335,7 +2337,8 @@ async function reopenPrintTem(temId, lyDo, actorId, { boQuaKhoa = false } = {}) 
   const dong = await repo.dongGhiInTemCuoi(temId).catch(() => null);
   if (dong) {
     const { guiLai } = require('../caidatapi/guiLai');
-    guiLai('ERP_GHI_IN_TEM', dong.id, actorId)
+    if (gomErp) gomErp.push({ ten: `In tem ${tem.ma_tem}`, gui: () => guiLai('ERP_GHI_IN_TEM', dong.id, actorId) });
+    else guiLai('ERP_GHI_IN_TEM', dong.id, actorId)
       .catch((e) => console.warn(`[mo-lai-tem] ⚠ Chưa gửi lại ERP được (tem ${tem.ma_tem}): ${e.message}`));
   }
   sockets.emit('production:updated', { lenhId: tem.lenh_san_xuat_id, action: 'mo-lai-tem', temId });
@@ -2508,6 +2511,31 @@ async function undoStartProduction(phieuId, actorId) {
   return { lenh_id: phieu.lenh_san_xuat_id, ma_lenh_san_xuat: lenh?.ma_lenh_san_xuat };
 }
 
+// ----- MỞ LẠI PHIẾU ĐÃ HỦY XÁC NHẬN CHẠY (24/12/2026 — `phaninadmin/moLaiLuong.js`) -----
+// Phiếu về `trangThai` trước lúc hủy (DANG_CHAY | HOAN_TAT + `tgKt` cũ), lệnh về SAN_XUAT. Tem mở ở bước sau.
+async function moLaiXacNhanChay(phieuId, { trangThai = 'DANG_CHAY', tgKt = null, lyDo } = {}, actorId) {
+  const ly = String(lyDo || '').trim();
+  if (!ly) throw new AppError('Phải nhập lý do mở lại phiếu', { status: 422, errorCode: 'NO_LY_DO' });
+  if (!['DANG_CHAY', 'HOAN_TAT'].includes(trangThai)) throw new AppError('Trạng thái mở lại không hợp lệ', { status: 422, errorCode: 'VALIDATION' });
+  const p = await withTransaction(async (client) => {
+    const x = await repo.docPhieuHuyTx(client, phieuId);
+    if (!x) throw new AppError('Phiếu sản xuất không tồn tại', { status: 404, errorCode: 'NOT_FOUND' });
+    if (x.trang_thai !== 'HUY') throw new AppError(`Phiếu ${x.ma_phieu_san_xuat} đang không bị hủy`, { status: 409, errorCode: 'CHUA_HUY' });
+    if (!['RELEASE_2', 'SAN_XUAT'].includes(x.lenh_trang_thai)) {
+      throw new AppError(`Lệnh ${x.ma_lenh_san_xuat} chưa ở Chờ chạy / Sản xuất — mở lại lệnh trước`, { status: 409, errorCode: 'WRONG_STAGE' });
+    }
+    if (trangThai === 'DANG_CHAY' && x.co_phieu_chay) {
+      throw new AppError(`Lệnh ${x.ma_lenh_san_xuat} đang có phiếu khác chạy — chạy hoàn tất / hủy phiếu đó trước`, { status: 409, errorCode: 'CO_PHIEU_CHAY' });
+    }
+    await repo.moLaiPhieuHuyTx(client, { phieuId, lenhId: x.lenh_id, trangThai, tgKt, maLenh: x.ma_lenh_san_xuat, lyDo: ly }, actorId);
+    return x;
+  });
+  await tracking.moveByLenh(p.lenh_id, 'SAN_XUAT', actorId);
+  sockets.emit('production:updated', { lenhId: p.lenh_id, action: 'reopen' });
+  sockets.emit('dashboard:refresh', {});
+  return { phieu_id: phieuId, lenh_id: p.lenh_id, trang_thai: trangThai };
+}
+
 // ----- TRẢ VỀ KỸ THUẬT (màn Xác nhận chạy — cả "Chờ chạy" lẫn "Đang chạy") -----
 // Sắp chạy / đang chạy mới phát hiện khuôn-film-mực sai ⇒ HỦY LỆNH + đưa phần in quay lại READY để
 // kỹ thuật làm lại. Cùng ý nghĩa với nút "Trả về Kỹ thuật" ở Release 1, chỉ khác điểm xuất phát:
@@ -2623,7 +2651,7 @@ module.exports = {
   dsLyDoBoSung, taoLyDoBoSung, suaLyDoBoSung, doiTrangThaiLyDoBoSung, luuLyDoBoSungDotVai,
   listCancelableTem, listTemDaIn, datKhoaTem, cancelPrintTem, huyLaiErpTem, listReopenableTem, reopenPrintTem,
   listCloseCandidates, closeProduction,
-  listReopenCandidates, reopenProduction, pauseLenhChay, doiChuyen, listLichSuHoanTat,
+  listReopenCandidates, reopenProduction, moLaiXacNhanChay, pauseLenhChay, doiChuyen, listLichSuHoanTat,
   listUndoStartCandidates, undoStartProduction,
   traVeKyThuat,
   traVeKeHoachSx, sauChayHoanTat,

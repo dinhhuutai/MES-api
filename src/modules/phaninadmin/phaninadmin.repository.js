@@ -464,7 +464,10 @@ async function toanCanh(phanInId) {
          WHERE ght.tem_id = ANY($1::uuid[]) AND gh.trang_thai <> 'HUY'
          GROUP BY gh.id ORDER BY gh.created_date`, [temIds]),
   ]);
-  return { lenh, phieu, tem, kcs, sua, oqc, pll, giao, test, ke_hoach_tam: keHoachTam };
+  // Lượt NHẬN SỬA còn hiệu lực — "Lùi về trạm" phải hủy trước phân loại lỗi (24/12/2026).
+  const coNhan = (await q1("SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='nhan_sua'")).length > 0;
+  const nhanSua = coNhan ? await q1('SELECT id, tem_id, so_luong, created_date FROM nhan_sua WHERE tem_id = ANY($1::uuid[]) AND NOT da_huy ORDER BY created_date', [temIds]) : [];
+  return { lenh, phieu, tem, kcs, sua, oqc, pll, nhan_sua: nhanSua, giao, test, ke_hoach_tam: keHoachTam };
 }
 
 // Dòng đợt CÒN SL của các lệnh (02/12/2026 — khối lệnh Quản trị phần in: rút 1 đợt khỏi lệnh đang chạy).

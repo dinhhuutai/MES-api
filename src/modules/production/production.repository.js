@@ -1761,6 +1761,29 @@ async function logReopenProduction(phieuId, maLenh, actorId, extra = {}) {
   );
 }
 
+// MỞ LẠI PHIẾU ĐÃ HỦY (24/12/2026 — đảo `cancelPhieuStart`): khóa lệnh rồi phiếu, trả trạng thái để service kiểm.
+async function docPhieuHuyTx(client, phieuId) {
+  const { rows: [ph] } = await client.query('SELECT lenh_san_xuat_id FROM phieu_san_xuat WHERE id = $1', [phieuId]);
+  if (!ph) return null;
+  await client.query('SELECT 1 FROM lenh_san_xuat WHERE id = $1 FOR UPDATE', [ph.lenh_san_xuat_id]);
+  const { rows } = await client.query(
+    `SELECT ps.id, ps.ma_phieu_san_xuat, ps.trang_thai, ls.id AS lenh_id, ls.ma_lenh_san_xuat, ls.trang_thai AS lenh_trang_thai,
+            EXISTS (SELECT 1 FROM phieu_san_xuat p2 WHERE p2.lenh_san_xuat_id = ls.id AND p2.id <> ps.id AND p2.trang_thai = 'DANG_CHAY') AS co_phieu_chay
+       FROM phieu_san_xuat ps JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id WHERE ps.id = $1`.replace(/\s+/g, ' '), [phieuId]);
+  return rows[0] || null;
+}
+async function moLaiPhieuHuyTx(client, { phieuId, lenhId, trangThai, tgKt, maLenh, lyDo }, actorId) {
+  await client.query(
+    'UPDATE phieu_san_xuat SET trang_thai = $2, tg_kt = $3::timestamptz, updated_by = $4, updated_date = CURRENT_TIMESTAMP WHERE id = $1',
+    [phieuId, trangThai, trangThai === 'HOAN_TAT' ? (tgKt || new Date()) : null, actorId]);
+  await client.query(
+    "UPDATE lenh_san_xuat SET trang_thai = 'SAN_XUAT', updated_by = $2, updated_date = CURRENT_TIMESTAMP WHERE id = $1", [lenhId, actorId]);
+  await client.query(
+    `INSERT INTO audit_log (ten_bang, id_ban_ghi, hanh_dong, gia_tri_moi, nguoi_thuc_hien_id, thoi_gian, created_by)
+     VALUES ('phieu_san_xuat', $1, 'MO_LAI_XAC_NHAN_CHAY', $2::jsonb, $3, clock_timestamp(), $3)`.replace(/\s+/g, ' '),
+    [String(phieuId), JSON.stringify({ ma_lenh: maLenh, trang_thai: trangThai, ly_do: lyDo }), actorId]);
+}
+
 // Ghi audit_log ngừng lệnh chạy (đưa lệnh về chờ chạy để in hàng gấp) — kèm SL đã in + thời điểm.
 async function logPauseLenhChay(lenhId, maLenh, printed, actorId) {
   await query(
@@ -3285,7 +3308,7 @@ module.exports = {
   docTemSuaTx, capNhatTemSuaTx, logSuaTemTx, docLenhGopTx, gopLenhTx, logGopLenhTx, doiMaLoTheoNgayCaTx, ghiPhanCongTemTx,
   docDichTachGop, nguonDangGop, dongDotCacLenh, tachLenhGopTx,
   listReopenableTem, getTemForReopen, reopenTem, logTemReopen, dongGhiInTemCuoi, luotErpSauInCuaTem, ngayCtHienTaiCuaTem,
-  listReopenCandidates, getPhieuFull, reopenPhieuTx, logReopenProduction, logPauseLenhChay,
+  listReopenCandidates, getPhieuFull, reopenPhieuTx, docPhieuHuyTx, moLaiPhieuHuyTx, logReopenProduction, logPauseLenhChay,
   listLichSuHoanTat, docMoLaiPhieuTx, logChayHoanTat, soPhanSlBs, ghiVetPhanTx,
   cancelPhieuStart, logUndoStart, logChayDacBiet,
   listTemLogByPhieu, nextReprint, logReprint,

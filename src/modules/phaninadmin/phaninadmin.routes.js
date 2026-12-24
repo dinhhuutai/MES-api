@@ -33,6 +33,8 @@ router.post('/:phanInId/them-dot-vai', c.themDotVai); // 19/11/2026 — ERP lỗ
 router.post('/:phanInId/lenh/:lenhId/lui-ve', c.luiVe);
 router.post('/:phanInId/lenh/:lenhId/rut-dot/:dotVaiId', c.rutDot); // 02/12/2026 — rút 1 đợt khỏi lệnh (đang chạy), body.huyDot
 router.post('/:phanInId/lenh/:lenhId/tach-gop/:nguonId', c.tachGop); // 02/12/2026 — tách 1 kế hoạch đã gộp ra để hủy
+router.get('/:phanInId/luong-da-huy', c.xemLuongDaHuy); // 24/12/2026 — sơ đồ các bước đã hủy (`moLaiLuong.js`)
+router.post('/:phanInId/mo-lai-luong', c.moLaiLuong); // body { lenhId, chon: [key], huyLenh: [id], lyDo }
 router.post('/:phanInId/huy-le', c.huyLe);
 router.post('/:phanInId/phieu/:phieuId/phan-cong', c.luuPhanCong);
 // 26/10/2026: sửa kế hoạch lệnh (cả lệnh đã chạy) · sửa kế hoạch tạm của đợt chưa Ready.

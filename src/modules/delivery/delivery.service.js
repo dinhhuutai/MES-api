@@ -358,6 +358,66 @@ async function huyPhieuGiao(giaoHangId, lyDo, actorId) {
   return getDetail(giaoHangId);
 }
 
+// ─── MỞ LẠI TÍCH GIAO / PHIẾU GIAO ĐÃ HỦY (24/12/2026 — `phaninadmin/moLaiLuong.js`) ───────────────
+// Tích: giữ người + giờ tích cũ; ERP JQ0 gửi lại cùng IDMES lượt cũ (chưa từng gửi ⇒ gửi như lượt mới).
+async function moLaiTich(temId, lyDo, actorId, { gomErp = null } = {}) {
+  await assertCoCotTich();
+  const ly = String(lyDo || '').trim();
+  if (!ly) throw new AppError('Phải nhập lý do mở lại', { status: 422, errorCode: 'NO_LY_DO' });
+  const t = await withTransaction(async (client) => {
+    const x = await repo.moLaiTichTx(client, temId, actorId);
+    if (!x) throw new AppError('Tem không ở trạng thái mở lại tích được (đang tích / đã hủy / chưa qua OQC / đã giao hết)', { status: 409, errorCode: 'KHONG_MO_DUOC' });
+    await repo.ghiMoLaiTichTx(client, x, ly, actorId);
+    return x;
+  });
+  const gui = async () => {
+    const dong = await qualityRepo.dongGuiErpCuoi('tem', temId, 'ERP_GUI_TICH_GIAO');
+    if (dong) {
+      try { return await require('../caidatapi/guiLai').guiLai('ERP_GUI_TICH_GIAO', dong, actorId, { giuNgayGio: true }); } catch (e) {
+        if (e.errorCode !== 'LUOT_CU') throw e; // dòng của lượt tích cũ hơn ⇒ gửi như lượt mới
+      }
+    }
+    return require('./tichGiaoErp').guiTem(temId, actorId);
+  };
+  if (gomErp) gomErp.push({ ten: `Tích giao tem ${t.ma_tem}`, gui });
+  else gui().catch((e) => console.error(`[mo-lai-tich] ERP tem ${t.ma_tem}: ${e.message}`));
+  sockets.emit('delivery:updated', { stage: 'TICH', so_tem: 1 });
+  return { tem_id: temId, ma_tem: t.ma_tem };
+}
+
+// Phiếu: mọi tem của phiếu phải đang tích và còn đủ SL (tem đã giao bằng phiếu khác ⇒ chặn, không giao 2 lần). ERP: phiếu đã bị báo
+//   hủy ⇒ gửi lại cùng SỐ PHIẾU, IDMES mới (`guiLaiErp`).
+async function moLaiPhieuGiao(giaoHangId, lyDo, actorId, { gomErp = null } = {}) {
+  const ly = String(lyDo || '').trim();
+  if (!ly) throw new AppError('Phải nhập lý do mở lại phiếu giao', { status: 422, errorCode: 'NO_LY_DO' });
+  const gh = await repo.getGiaoHang(giaoHangId);
+  if (!gh) throw new AppError('Phiếu giao không tồn tại', { status: 404, errorCode: 'NOT_FOUND' });
+  const ttCu = (await repo.trangThaiTruocHuyPhieu(giaoHangId)) === 'TAO' ? 'TAO' : 'DA_GIAO';
+  await withTransaction(async (client) => {
+    const k = await repo.khoaPhieuGiaoTx(client, giaoHangId);
+    if (!k || k.trang_thai !== 'HUY') throw new AppError(`Phiếu ${gh.ma_phieu_giao} đang không bị hủy`, { status: 409, errorCode: 'CHUA_HUY' });
+    if (!k.dong.length) throw new AppError(`Phiếu ${gh.ma_phieu_giao} không có tem nào`, { status: 409, errorCode: 'PHIEU_RONG' });
+    const thieu = k.dong.filter((d) => Number(d.con) < Number(d.so_luong_giao));
+    if (thieu.length) {
+      throw new AppError(`Phiếu ${gh.ma_phieu_giao}: ${thieu.length}/${k.dong.length} tem không còn đủ hàng chờ giao (vd ${thieu[0].ma_tem} — đã giao bằng phiếu khác hoặc chưa qua OQC lại)`,
+        { status: 409, errorCode: 'KHONG_DU_HANG' });
+    }
+    const chua = await repo.temChuaTichCuaPhieuTx(client, giaoHangId);
+    if (chua.length) throw new AppError(`Phiếu ${gh.ma_phieu_giao}: tem ${chua.join(', ')} chưa tích giao`, { status: 409, errorCode: 'CHUA_TICH' });
+    if (ttCu === 'DA_GIAO') await repo.applyGiaoLedger(client, giaoHangId, actorId);
+    await repo.moLaiPhieuGiaoTx(client, giaoHangId, ttCu,
+      { ma_phieu_giao: gh.ma_phieu_giao, trang_thai: ttCu, so_tem: k.dong.length, ly_do: ly }, actorId);
+  });
+  if (ttCu === 'DA_GIAO') {
+    const gui = () => guiLaiErp(giaoHangId, actorId);
+    if (gomErp) gomErp.push({ ten: `Phiếu giao ${gh.ma_phieu_giao}`, gui });
+    else gui().catch((e) => console.error(`[mo-lai-phieu-giao] ERP ${gh.ma_phieu_giao}: ${e.message}`));
+  }
+  sockets.emit('delivery:updated', { giaoHangId, stage: ttCu });
+  sockets.emit('dashboard:refresh', {});
+  return { id: giaoHangId, ma_phieu_giao: gh.ma_phieu_giao, trang_thai: ttCu };
+}
+
 const listPhieuGiaoCancelable = (q = {}) => repo.listPhieuGiaoCancelable({ search: q.search || '' });
 
 // ─── BỎ 1 TEM KHỎI PHIẾU GIAO (15/12/2026) ────────────────────────────────────────────────────
@@ -776,7 +836,7 @@ function ngayErp(v) {
 
 module.exports = {
   listTemSanSang, listTonKcs, listTemChuaGiao, baoCaoDoanhThu, getDetail, createGiaoHang, listGiaoHang, confirmGiao,
-  listTemChoTich, tichTem, boTichTem, traCuuTemTich,
+  listTemChoTich, tichTem, boTichTem, moLaiTich, moLaiPhieuGiao, traCuuTemTich,
   historyGiao, doneGiao, huyPhieuGiao, listPhieuGiaoCancelable, boTemKhoiPhieu, themTemVaoPhieu,
   guiErpPhieuGiao, // export để kiểm thực payload + gửi lại bằng tay khi ERP lỗi
   guiLaiErp, lapLaiPhieuErp, datGiaoHangTai, datKlg, donHangCuaTem, xemTruocPhieu, nguoiLapPhieu,

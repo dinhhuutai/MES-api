@@ -1407,6 +1407,45 @@ async function rollbackLenh(lenhId, { target, lyDo, force = false, boTestRunIds 
   };
 }
 
+// ─── MỞ LẠI LỆNH ĐÃ HỦY (24/12/2026 — `phaninadmin/moLaiLuong.js`) — đảo `rollbackLenh` đích RELEASE_1 / READY ───
+// Lệnh về `trangThai` (RELEASE_1 | RELEASE_2 | GIA_CONG); phiếu + tem mở ở bước sau. Khóa đợt vải rồi kiểm lại "còn release"
+//   (lệnh khác có thể đã release lại đợt này). KHÔNG đụng xác nhận READY. `gomErp` = mảng nhận hàm gửi ERP (bên gọi tự chạy
+//   tuần tự); không truyền ⇒ gửi ngầm ngay.
+async function moLaiLenh(lenhId, { trangThai, lyDo, gomErp = null } = {}, actorId) {
+  const ly = String(lyDo || '').trim();
+  if (!ly) throw new AppError('Phải nhập lý do mở lại lệnh', { status: 422, errorCode: 'NO_LY_DO' });
+  if (!['RELEASE_1', 'RELEASE_2', 'GIA_CONG'].includes(trangThai)) throw new AppError('Trạng thái mở lại không hợp lệ', { status: 422, errorCode: 'VALIDATION' });
+  const l = await withTransaction(async (client) => {
+    const x = await repo.docLenhMoLaiTx(client, lenhId);
+    if (!x) throw new AppError('Lệnh sản xuất không tồn tại', { status: 404, errorCode: 'NOT_FOUND' });
+    if (x.trang_thai !== 'HUY') throw new AppError(`Lệnh ${x.ma_lenh_san_xuat} đang không bị hủy`, { status: 409, errorCode: 'CHUA_HUY' });
+    const chet = x.dot.find((d) => d.trang_thai === 'DA_HUY' || !d.dang_hoat_dong);
+    if (chet) throw new AppError(`Đợt vải ${chet.ma_dot_vai} / phần in ${chet.ma_phan} đã hủy — mở lại đợt vải / phần in trước`, { status: 409, errorCode: 'DOT_DA_HUY' });
+    const dot = x.dot.filter((d) => d.so_luong > 0);
+    if (!dot.length) throw new AppError(`Lệnh ${x.ma_lenh_san_xuat} không còn đợt vải nào`, { status: 409, errorCode: 'KHONG_DOT' });
+    const con = await repo.khoaConReleaseTx(client, dot.map((d) => d.id), x.giai_doan);
+    const thieu = dot.find((d) => (Number(con[d.id]) || 0) < d.so_luong);
+    if (thieu) {
+      throw new AppError(`Đợt ${thieu.ma_dot_vai} chỉ còn ${Number(con[thieu.id]) || 0} pcs chưa release, lệnh ${x.ma_lenh_san_xuat} cần ${thieu.so_luong} — đợt đã release sang lệnh khác, hủy lệnh đó trước`,
+        { status: 409, errorCode: 'VUOT_SL_VAI' });
+    }
+    const soKq = await repo.moLaiLenhTx(client, lenhId, trangThai, actorId);
+    await repo.logPlanChange(client, lenhId, 'MO_LAI_LENH', { trang_thai: 'HUY' },
+      { trang_thai: trangThai, ma_lenh: x.ma_lenh_san_xuat, mo_lai_ket_qua_test: soKq, ly_do: ly }, actorId);
+    return { ...x, dot };
+  });
+  const dotIds = l.dot.map((d) => d.id);
+  await repo.dongSetDaReleaseHet(dotIds, actorId).catch((e) => console.error(`[mo-lai-lenh] đóng set: ${e.message}`));
+  if (trangThai !== 'GIA_CONG') await tracking.moveByLenh(lenhId, trangThai === 'RELEASE_2' ? 'RELEASE_2' : TEST_TRAM, actorId);
+  // Kế hoạch bên ERP đã bị báo hủy lúc hủy lệnh ⇒ gửi lại kế hoạch hiện tại của lệnh (IDMES mới).
+  const gui = () => release1Erp.guiTheoLenh([lenhId], actorId, 'GUI_LAI_SAU_HUY');
+  if (gomErp) gomErp.push({ ten: `Kế hoạch lệnh ${l.ma_lenh_san_xuat}`, gui });
+  else gui().catch((e) => console.error(`[mo-lai-lenh] ERP: ${e.message}`));
+  sockets.emit('workflow:updated', { lenhId, stage: trangThai });
+  sockets.emit('dashboard:refresh', {});
+  return { id: lenhId, ma_lenh_san_xuat: l.ma_lenh_san_xuat, trang_thai: trangThai };
+}
+
 // ─── TAB "HỦY TEST RUN" (02/10/2026): gỡ 1 LƯỢT TEST xác nhận nhầm phần in ──────────────────────
 // · Lượt đang ĐỨNG SAU kết quả đạt (`dang_hieu_luc`) ⇒ gỡ kết quả TEST_CNSP/TEST_QA + hạ RELEASE_2 → RELEASE_1
 //   ⇒ lệnh QUAY LẠI màn Test Run. Gọi lại `rollbackLenh` đích TEST_RUN (một luật, không chép).
@@ -2887,7 +2926,7 @@ module.exports = {
   listReplanMaQuet: (o) => repo.listReplanMaQuet(o),  listGiaCong, confirmGiaCongToOqc, giaCongHistory, listGiaCongTemCancelable, cancelGiaCongTem, traLaiNhaGiaCong,
   listKeHoachTam, keHoachTamSet, confirmKeHoachTam, updateKeHoachTam, deleteKeHoachTam, keHoachTamHistory, keHoachTamDone, keHoachTamTheoDoi,
   listKeHoachTamHuy, huyKeHoachTam, huyKeHoachGop, keHoachGoc, suaKeHoachGoc, huyKeHoachDsRelease,
-  listCancelableLenh, rollbackLenh, testRunsChoHuy, listLanTestChoHuy, huyLanTest,
+  listCancelableLenh, rollbackLenh, moLaiLenh, testRunsChoHuy, listLanTestChoHuy, huyLanTest,
   release1Done, release2Done, replanDone, testCnspDone, testQaDone,
   releaseList,
   listCaTuan, upsertCaTuan,

@@ -1,4 +1,5 @@
 const service = require('./phaninadmin.service');
+const moLaiLuongSv = require('./moLaiLuong');
 const asyncHandler = require('../../utils/asyncHandler');
 const { ok } = require('../../utils/response');
 
@@ -55,6 +56,13 @@ const luiVe = asyncHandler(async (req, res) => {
   return ok(res, r, r.loi ? `Dừng ở bước ${r.xong.length + 1}/${r.tong}: ${r.loi.message}` : `Đã lùi lệnh về đích (${r.tong} bước)`);
 });
 
+// Mở lại luồng đã hủy (24/12/2026) — xem `moLaiLuong.js`.
+const xemLuongDaHuy = asyncHandler(async (req, res) => ok(res, await moLaiLuongSv.docLuong(req.params.phanInId)));
+const moLaiLuong = asyncHandler(async (req, res) => {
+  const r = await moLaiLuongSv.moLai(req.params.phanInId, req.body || {}, req.user.id);
+  return ok(res, r, r.loi ? `Dừng ở "${r.loi.buoc}" (${r.xong.length}/${r.tong} bước đã mở): ${r.loi.message}` : `Đã mở lại luồng ${r.ma_lenh} (${r.tong} bước)`);
+});
+
 const huyLe = asyncHandler(async (req, res) =>
   ok(res, await service.huyLe(req.params.phanInId, req.body || {}, req.user.id), 'Đã thực hiện'));
 
@@ -99,5 +107,5 @@ const tachGop = asyncHandler(async (req, res) => {
 
 module.exports = {
   traCuu, chiTiet, suaPhanIn, suaDotVai, datKhoaErp, datLuongSx, boCongDoan, themCongDoan, themDotVai, datGiaiDoan, luiVe, huyLe, luuPhanCong, huyPhanIn, moPhanIn,
-  huyDotVai, moDotVai, huyMucReady, xemKeHoachLenh, suaKeHoachLenh, suaKeHoachTam, rutDot, tachGop,
+  xemLuongDaHuy, moLaiLuong, huyDotVai, moDotVai, huyMucReady, xemKeHoachLenh, suaKeHoachLenh, suaKeHoachTam, rutDot, tachGop,
 };

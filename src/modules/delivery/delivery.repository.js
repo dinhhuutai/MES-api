@@ -293,6 +293,53 @@ async function tichTem(client, temIds, actorId) {
   return rows;
 }
 
+// MỞ LẠI TÍCH ĐÃ BỎ (24/12/2026 — `phaninadmin/moLaiLuong`): trả NGƯỜI TÍCH + GIỜ TÍCH của lượt tích trước lần bỏ gần nhất (đọc từ
+//   vết TICH_GIAO / MO_LAI_TICH_GIAO), không tính là lượt tích mới ⇒ báo cáo theo ngày tích không đổi.
+async function moLaiTichTx(client, temId, actorId) {
+  const { rows: ev } = await client.query(
+    `SELECT hanh_dong, thoi_gian, nguoi_thuc_hien_id, gia_tri_moi FROM audit_log WHERE ten_bang = 'tem' AND id_ban_ghi = $1
+        AND hanh_dong IN ('TICH_GIAO', 'BO_TICH_GIAO', 'MO_LAI_TICH_GIAO') ORDER BY thoi_gian DESC LIMIT 2`.replace(/\s+/g, ' '), [String(temId)]);
+  if (!ev[0] || ev[0].hanh_dong !== 'BO_TICH_GIAO') return null;
+  const t = ev[1] || null;
+  const cu = t && t.hanh_dong === 'MO_LAI_TICH_GIAO' ? (t.gia_tri_moi || {}) : null;
+  const tg = cu ? cu.tg_tich : t && t.thoi_gian;
+  const nguoi = cu ? cu.nguoi_tich_id : t && t.nguoi_thuc_hien_id;
+  const { rows } = await client.query(
+    `UPDATE tem SET da_tich_giao = true, tg_tich_giao = COALESCE($2::timestamptz, CURRENT_TIMESTAMP), nguoi_tich_giao_id = COALESCE($3::uuid, $4::uuid),
+        updated_by = $4::uuid, updated_date = CURRENT_TIMESTAMP
+      WHERE id = $1 AND NOT da_tich_giao AND trang_thai <> 'HUY' AND (sl_oqc_dat - sl_da_giao) > 0
+      RETURNING id, ma_tem, tg_tich_giao, nguoi_tich_giao_id`.replace(/\s+/g, ' '), [temId, tg || null, nguoi || null, actorId]);
+  return rows[0] || null;
+}
+async function ghiMoLaiTichTx(client, t, lyDo, actorId) {
+  await client.query(
+    `INSERT INTO audit_log (ten_bang, id_ban_ghi, hanh_dong, gia_tri_moi, nguoi_thuc_hien_id, thoi_gian, created_by)
+     VALUES ('tem', $1, 'MO_LAI_TICH_GIAO', $2::jsonb, $3, clock_timestamp(), $3)`.replace(/\s+/g, ' '),
+    [String(t.id), JSON.stringify({ ma_tem: t.ma_tem, tg_tich: t.tg_tich_giao, nguoi_tich_id: t.nguoi_tich_giao_id, ly_do: lyDo }), actorId]);
+}
+
+// MỞ LẠI PHIẾU GIAO ĐÃ HỦY (24/12/2026): trạng thái trước lúc hủy (vết HUY_PHIEU_GIAO) + ghi vết.
+async function trangThaiTruocHuyPhieu(giaoHangId) {
+  const { rows } = await query(
+    `SELECT gia_tri_moi->>'trang_thai_cu' AS tt FROM audit_log WHERE ten_bang = 'giao_hang' AND id_ban_ghi = $1 AND hanh_dong = 'HUY_PHIEU_GIAO'
+      ORDER BY thoi_gian DESC LIMIT 1`.replace(/\s+/g, ' '), [String(giaoHangId)]);
+  return rows[0] ? rows[0].tt : null;
+}
+async function moLaiPhieuGiaoTx(client, giaoHangId, trangThai, giaTri, actorId) {
+  await client.query('UPDATE giao_hang SET trang_thai = $2, updated_by = $3, updated_date = CURRENT_TIMESTAMP WHERE id = $1', [giaoHangId, trangThai, actorId]);
+  await client.query(
+    `INSERT INTO audit_log (ten_bang, id_ban_ghi, hanh_dong, gia_tri_moi, nguoi_thuc_hien_id, thoi_gian, created_by)
+     VALUES ('giao_hang', $1, 'MO_LAI_PHIEU_GIAO', $2::jsonb, $3, clock_timestamp(), $3)`.replace(/\s+/g, ' '),
+    [String(giaoHangId), JSON.stringify(giaTri), actorId]);
+}
+// Tem CHƯA tích / đã HỦY trong 1 phiếu (sau `khoaPhieuGiaoTx`) — phiếu mở lại phải đủ tem đang tích.
+async function temChuaTichCuaPhieuTx(client, giaoHangId) {
+  const { rows } = await client.query(
+    `SELECT DISTINCT t.ma_tem FROM giao_hang_tem g JOIN tem t ON t.id = g.tem_id
+      WHERE g.giao_hang_id = $1 AND (t.trang_thai = 'HUY' OR NOT COALESCE(t.da_tich_giao, false))`.replace(/\s+/g, ' '), [giaoHangId]);
+  return rows.map((r) => r.ma_tem);
+}
+
 // ⚠⚠ CHẶN BỎ TÍCH KHI TEM ĐÃ VÀO PHIẾU GIAO: bỏ tích lúc đó chỉ làm tem biến mất khỏi màn Giao
 //   trong khi phiếu vẫn còn dòng của nó ⇒ kho không hiểu vì sao. Muốn gỡ thì xử ở phiếu giao.
 // ⚠ PHIẾU ĐÃ HỦY thì KHÔNG tính (`gh.trang_thai <> 'HUY'`): hủy phiếu là trả tem về màn Giao, giữ
@@ -1029,7 +1076,7 @@ module.exports = {
   listTemSanSang, listTemChoTich, listTonKcs, donHangCuaTems, nguoiLapPhieu, nextMaPhieuGiao, maPhieuGiaoDaDung, doiMaPhieuGiao, createGiaoHang, addTem,
   getGiaoHang, listGiaoHang, getGiaoHangTems, dsNgcCuaPhieu, idMesCuaPhieu, lichSuGuiPhieu, dauPhieuTheoDon, dongXemTruoc, markGiaoDone, applyGiaoLedger, insertGiaoAudit, khoaTemTx, khoaPhieuGiaoTx,
   coCotTichGiao, coCotGiaoHangTai, cotPhieuThem, setGiaoHangTai,
-  tichTem, boTichTem, temDaVaoPhieu, traCuuTemTich, ghiAuditTich, baoCaoDoanhThu, idMesTichGiao,
+  tichTem, boTichTem, moLaiTichTx, ghiMoLaiTichTx, trangThaiTruocHuyPhieu, moLaiPhieuGiaoTx, temChuaTichCuaPhieuTx, temDaVaoPhieu, traCuuTemTich, ghiAuditTich, baoCaoDoanhThu, idMesTichGiao,
   historyGiaoByDate, doneGiaoByDate, DON_PHIEU_SQL,
   listPhieuGiaoCancelable, temThieuSoDeHuy, revertGiaoLedger, markGiaoHuy, insertHuyPhieuAudit,
   truSoGiaoDong, docDongPhieuTx, xoaDongPhieuTx, coQuyenXoaDongPhieu, insertBoTemAudit,

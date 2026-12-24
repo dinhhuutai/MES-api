@@ -1979,6 +1979,30 @@ async function setThoInKh(lenhId, thoInKh, actorId) {
   return true;
 }
 
+// ─── MỞ LẠI LỆNH ĐÃ HỦY (24/12/2026, Quản trị phần in › Mở lại luồng đã hủy) — đảo `cancelLenhOrder` ───
+// Gọi SAU khi đã khóa đợt vải (`khoaConReleaseTx`). Kết quả Test Run chỉ bật lại dòng bị hủy CÙNG transaction với lệnh
+//   (`updated_date` trùng khít — CURRENT_TIMESTAMP là giờ transaction), dòng gỡ từ trước (về Test Run…) giữ nguyên HỦY.
+async function docLenhMoLaiTx(client, lenhId) {
+  const { rows } = await client.query(
+    `SELECT id, ma_lenh_san_xuat, trang_thai, giai_doan, updated_date FROM lenh_san_xuat WHERE id = $1 FOR UPDATE`, [lenhId]);
+  if (!rows[0]) return null;
+  const { rows: dot } = await client.query(
+    `SELECT l.dot_vai_ve_id::text AS id, COALESCE(l.so_luong, 0)::int AS so_luong, dv.ma_dot_vai, dv.trang_thai, pin.ma_phan, pin.dang_hoat_dong
+       FROM lenh_sx_dot_vai l JOIN dot_vai_ve dv ON dv.id = l.dot_vai_ve_id JOIN phan_in pin ON pin.id = dv.phan_in_id
+      WHERE l.lenh_san_xuat_id = $1`.replace(/\s+/g, ' '), [lenhId]);
+  return { ...rows[0], dot };
+}
+async function moLaiLenhTx(client, lenhId, trangThai, actorId) {
+  const kq = await client.query(
+    `UPDATE ket_qua_checkpoint k SET trang_thai = 'DAT', updated_by = $2, updated_date = clock_timestamp()
+       FROM lenh_san_xuat ls
+      WHERE ls.id = $1 AND k.lenh_san_xuat_id = ls.id AND k.trang_thai = 'HUY' AND k.updated_date = ls.updated_date`.replace(/\s+/g, ' '),
+    [lenhId, actorId]);
+  await client.query(
+    'UPDATE lenh_san_xuat SET trang_thai = $3, updated_by = $2, updated_date = CURRENT_TIMESTAMP WHERE id = $1', [lenhId, actorId, trangThai]);
+  return kq.rowCount;
+}
+
 async function logLenhCancel(lenhId, maLenh, lyDo, actorId) {
   await query(
     `INSERT INTO audit_log (ten_bang, id_ban_ghi, hanh_dong, gia_tri_moi, nguoi_thuc_hien_id, thoi_gian, created_by)
@@ -2894,7 +2918,7 @@ module.exports = {
   lenhMoiNhatCuaDotVai,
   logKeHoachTam, keHoachTamHistoryByDate, keHoachTamDoneByDate,
   listCancelableLenh, getLenhForCancel, cancelLenhOrder, cancelReadyQcForDotVai, logLenhCancel,
-  cancelPhieuTemByLenhTx,
+  cancelPhieuTemByLenhTx, docLenhMoLaiTx, moLaiLenhTx,
   cancelReadyItemsByPhanIn, cancelTestResults, coKetQuaTest, testRunsChoHuy, huyTestRunsTx, phanInIdsByLenh, lenhChoKyThuat, lenhBoQuaTestRun,
   listLenhTraVeKh, dotPhanInCuaLenh, setThoInKh,
   listLanTestChoHuy, getLanTestForHuy,
