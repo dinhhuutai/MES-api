@@ -71,7 +71,10 @@ const MAC_DINH = {
     },
   },
   // (8) CÁC MỐC LEAD TIME V.1 KHÔNG CÓ SỐ Ở TRẠM/CHECKLIST (21/12/2026) — phút:
-  //   READY: Film mới (Film cũ = xác nhận trong 60′ ⇒ không thể quá 4h, xem `utils/phimCuMoi.js`) · Mực theo PA in
+  //   READY KỸ THUẬT (25/12/2026, người dùng chốt "mỗi chỗ 4 tiếng, TỔNG 12 giờ, bỏ luật còn ≤ 1 ngày tới hạn thì đỏ"):
+  //   `ready_tong_phut` > 0 ⇒ hạn KT = lúc đợt lên READY + số phút này cho CẢ Film + Khuôn + Mực (HSKT) — thay hẳn luật hạn giao (4),
+  //   giờ lên MES (1) và hạn từng mục (8c). = 0 ⇒ về 3 luật đó như trước.
+  //   Hạn từng mục (chỉ dùng khi ready_tong_phut = 0): Film mới (Film cũ = xác nhận trong 60′ ⇒ không thể quá 4h, xem `utils/phimCuMoi.js`) · Mực theo PA in
   //   (Bàn/RB ⇒ muc_ban, Máy ⇒ muc_may). Khuôn / HSKT / QC dùng SLA checklist (KHUON · HSKT · QC_XAC_NHAN).
   //   Sản xuất (đang chạy): in tem đầu ≤ cap_nhat_sx sau Xác nhận chạy · Chạy hoàn tất ≤ dong_dot_sx sau tem cuối.
   //   PLL · Hàng vào kho (tích tem) · Chốt Finish (finish → DONE) — 3 mốc giờ HC.
@@ -79,7 +82,7 @@ const MAC_DINH = {
   SLA_LEAD_TIME: {
     bat: true,
     gia_tri: {
-      film_moi_phut: 1440, muc_ban_phut: 240, muc_may_phut: 480,
+      ready_tong_phut: 720, film_moi_phut: 1440, muc_ban_phut: 240, muc_may_phut: 480,
       cap_nhat_sx_phut: 120, dong_dot_sx_phut: 240,
       pll_phut: 480, tich_giao_phut: 240, chot_finish_phut: 480,
     },
@@ -157,8 +160,8 @@ function chuanHoa(ma, g) {
     const ra = {};
     KHOA_LEAD_TIME.forEach((k) => {
       const thieu = v[k] == null || v[k] === '';
-      const n = thieu ? MAC_DINH.SLA_LEAD_TIME.gia_tri[k] : soNguyen(v[k], 1, 43200);
-      if (n == null) throw new Error('Số phút phải là số nguyên 1–43200');
+      const n = thieu ? MAC_DINH.SLA_LEAD_TIME.gia_tri[k] : soNguyen(v[k], k === 'ready_tong_phut' ? 0 : 1, 43200);
+      if (n == null) throw new Error('Số phút phải là số nguyên 1–43200 (riêng tổng giờ READY được phép 0)');
       ra[k] = n;
     });
     return ra;
@@ -210,9 +213,11 @@ function batDauNapDinhKy() {
 const layCauHinh = () => JSON.parse(JSON.stringify(cfg));
 
 // ── Đọc cấu hình đang chạy ──
+// Tổng giờ chuẩn bị READY KT (8) — null khi luật Lead time tắt hoặc đặt 0.
+const readyTong = () => (cfg.SLA_LEAD_TIME.bat && Number(cfg.SLA_LEAD_TIME.gia_tri.ready_tong_phut)) || null;
 const khungReady = () => (cfg.READY_THEO_GIO.bat ? cfg.READY_THEO_GIO.gia_tri.khung : []);
 const khungQc = () => (cfg.QC_READY_THEO_GIO.bat ? cfg.QC_READY_THEO_GIO.gia_tri.khung : []);
-const hanBat = () => cfg.READY_THEO_HAN_GIAO.bat;
+const hanBat = () => !readyTong() && cfg.READY_THEO_HAN_GIAO.bat;
 const hanDoNgay = () => cfg.READY_THEO_HAN_GIAO.gia_tri.do_ngay;
 const hanCanhBao = () => (cfg.READY_THEO_HAN_GIAO.gia_tri.vang_ngay - cfg.READY_THEO_HAN_GIAO.gia_tri.do_ngay) * 1440;
 const testBat = () => cfg.TEST_RUN_THEO_GIO_SX.bat;
@@ -233,7 +238,9 @@ function slaKhungSql(khung, tgCol, macDinh) {
   const nhanh = khung.map((k) => `WHEN ${t} >= '${k.tu}' AND ${t} < '${k.den}' THEN ${Number(k.phut)}`).join(' ');
   return `(CASE WHEN ${tgCol} IS NULL THEN ${macDinh} ${nhanh} ELSE ${macDinh} END)`;
 }
-const slaReadySql = (tgCol, macDinh) => slaKhungSql(khungReady(), tgCol, macDinh);
+// ⚠ Giữ `macDinh` trong câu: người gọi truyền tham số ($9::int) — bỏ hẳn ⇒ Postgres báo "could not determine data type of parameter".
+const slaReadySql = (tgCol, macDinh) => (readyTong() ? `(CASE WHEN true THEN ${readyTong()} ELSE ${macDinh} END)`
+  : slaKhungSql(khungReady(), tgCol, macDinh));
 // `tgCol` = mốc Kỹ thuật xác nhận XONG (vào hàng đợi QC); `macDinh` = SLA checklist QC_XAC_NHAN.
 const slaQcReadySql = (tgCol, macDinh) => slaKhungSql(khungQc(), tgCol, macDinh);
 
@@ -281,7 +288,7 @@ function slaKhung(khung, tg, macDinh) {
   const k = khung.find((x) => p >= hhmm(x.tu) && p < hhmm(x.den));
   return k ? k.phut : macDinh;
 }
-const slaReady = (tg, macDinh) => slaKhung(khungReady(), tg, macDinh);
+const slaReady = (tg, macDinh) => readyTong() || slaKhung(khungReady(), tg, macDinh);
 
 // Ngày YYYY-MM-DD của hạn giao. node-pg trả cột DATE thành Date lúc 00:00 GIỜ MÁY CHỦ ⇒ đọc thành phần
 // LOCAL (đừng toISOString — lùi 1 ngày ở UTC+7). Chuỗi thì cắt 10 ký tự đầu.
@@ -446,7 +453,7 @@ const phutMucTheoPa = (pa) => (laPaMay(pa) ? leadTime('muc_may_phut') : leadTime
 //   ⇒ số phút từ `vao` tới hạn sớm nhất của mục trễ (null khi không có / luật tắt).
 function slaReadyMuc(vao, muc, sla, pa) {
   const v = msOf(vao);
-  if (!leadTimeBat() || Number.isNaN(v) || !muc) return null;
+  if (!leadTimeBat() || readyTong() || Number.isNaN(v) || !muc) return null;
   const phut = { khuon: Number(sla && sla.khuon) || null, hskt: Number(sla && sla.hskt) || null,
     film: leadTime('film_moi_phut'), muc: phutMucTheoPa(pa) };
   const han = Object.keys(phut).filter((k) => muc[k] && muc[k].can && phut[k] > 0).map((k) => {
@@ -459,8 +466,11 @@ function slaReadyMuc(vao, muc, sla, pa) {
 //   hskt (mốc xác nhận, NULL = chưa), pa }. SLA checklist đọc 1 lần (subquery không tương quan ⇒ InitPlan).
 const slaCpSql = (ma) => `(SELECT zsc.thoi_gian_quy_dinh_phut FROM checkpoint zsc JOIN tram zst ON zst.id = zsc.tram_id
     JOIN workflow_version zsv ON zsv.id = zst.workflow_version_id AND zsv.la_hien_hanh WHERE zsc.ma_checkpoint = '${ma}' AND zsc.dang_hoat_dong LIMIT 1)`;
+// Phút từ mốc vào tới 1 hạn có thể NULL (⇒ NULL). ⚠ Đừng viết GREATEST(1, …) trần: Postgres bỏ qua NULL ⇒ ra 1 phút = đỏ ngay.
+const phutToiHanSql = (hanExpr, vaoSql) => `(SELECT CASE WHEN zh.h IS NOT NULL THEN GREATEST(1, ceil(EXTRACT(EPOCH FROM (zh.h - ${vaoSql})) / 60))::int END
+    FROM (SELECT ${hanExpr} AS h) zh)`;
 function hanReadyMucSql(vaoSql, o) {
-  if (!leadTimeBat()) return 'NULL::timestamptz';
+  if (!leadTimeBat() || readyTong()) return 'NULL::timestamptz';
   const can = require('./tech').ktCanSql(o.khach, o.pin, o.ep === undefined ? false : o.ep);
   const muc = (canSql, tgSql, phutSql) => `(CASE WHEN ${canSql} AND COALESCE(${phutSql}, 0) > 0
       AND (${tgSql} IS NULL OR ${tgSql} > ${vaoSql} + (${phutSql}) * interval '1 minute') THEN ${vaoSql} + (${phutSql}) * interval '1 minute' END)`;
@@ -481,7 +491,7 @@ const hanSxDangChaySql = (tgBdSql, tgInCuoiSql) => (!leadTimeBat() ? 'NULL::time
 module.exports = {
   // giờ hành chánh + Lead time V.1 (21/12/2026)
   hcBat, laMocHc, coHamHc, hanSql, slaPhutSql, slaPhutTheoMaSql, hanMs, slaPhut, apSlaHc, leadTime, leadTimeBat,
-  hanSxDangChay, hanSxDangChaySql, slaReadyMuc, hanReadyMucSql, paPinSql,
+  hanSxDangChay, hanSxDangChaySql, slaReadyMuc, hanReadyMucSql, phutToiHanSql, readyTong, paPinSql,
   TRA_VE_KT_GIA_HAN_PHUT, giaHanTraVeKt, giaHanTraVeKtSql, giaHanTestRunLai, giaHanTestRunLaiSql,
   // cấu hình (mig 109)
   MAC_DINH, MA_SLA, chuanHoa, apDung, napCauHinh, batDauNapDinhKy, layCauHinh,

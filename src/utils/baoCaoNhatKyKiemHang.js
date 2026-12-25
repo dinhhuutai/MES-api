@@ -3,7 +3,8 @@
 // ─── BÁO CÁO KIỂM HÀNG — NHẬT KÝ KIỂM HÀNG THEO TEM (01/12/2026) ───────────────────────────────────────────
 // Người dùng: "thêm 1 báo cáo kiểm hàng theo file SX_NhatKyKiemHang.xls (tờ ERP) rồi làm ra các số tổng như bên in: theo
 //   khu, khách hàng, ca, chuyền…" (báo cáo cũ cùng tên đổi thành "Báo cáo CLSP"). Hàm THUẦN — dữ liệu thô (đã cộng theo
-//   tem) đọc ở `modules/production/baoCaoNhatKyKiemHang.js`. 1 dòng = 1 TEM 15 (tem gốc, chưa HỦY, không gia công).
+//   tem) đọc ở `modules/production/baoCaoNhatKyKiemHang.js`. 1 dòng = 1 TEM 15 (tem gốc, chưa HỦY, không gia công, CÓ ĐI KCS — bỏ tem
+//   công đoạn không kiểm `cong_doan_dau`: in kiếng, BTP trước).
 //
 // LUẬT (người dùng chốt 01/12/2026 — ô "Nặng / Nhẹ" BỎ TRỐNG, chỉ Tổng sửa · "Vải hư" = vải hủy lúc in tem · "KCS nhận" =
 //   SL in tem trong kỳ). Kỳ = ngày SX [tuNgay 06:00 → denNgay+1 06:00) giờ VN; tem thuộc ngày theo `utils/ngaySxTem.js`.
@@ -12,10 +13,11 @@
 //     · Đã kiểm = đạt + hư (+ hủy ghi thẳng ở KCS — dữ liệu cũ) của các LƯỢT KCS THẬT trong kỳ · Kiểm đạt = đạt ·
 //       Không đạt = hư + hủy tại KCS · SL dư / thiếu = phần dương / âm của chênh lệch lượt · Mẫu = mẫu lượt.
 //     · Vải hư = vải hủy của tem nhập lúc in (tem in trong kỳ).
-//     · Tồn chưa kiểm (đầu / cuối) = SL in (tem đã in tới mốc) − Σ lượt tới mốc (kiểm − chênh lệch + mẫu đã trừ tổng) —
-//       đúng sổ cái `con_kcs` ⇒ Tồn cuối = Tồn đầu + Nhận − Đã kiểm + Dư − Thiếu − Mẫu.
+//     · Tồn cuối chưa kiểm = sổ cái `con_kcs` HIỆN TẠI của tem (như màn KCS) + Σ lượt kiểm SAU kỳ (lùi về hết kỳ) · Tồn đầu =
+//       Tồn cuối − Nhận + Σ lượt trong kỳ ⇒ Tồn cuối = Tồn đầu + Nhận − Đã kiểm + Dư − Thiếu − Mẫu.
 //   SỐ LƯỢNG HÀNG PHÂN LOẠI LỖI:
-//     · Nhận = Không đạt của kỳ. Tồn (đầu / cuối) = hư tới mốc − phần ĐÃ PHÂN LOẠI tới mốc (chưa phân loại).
+//     · Nhận = Không đạt của kỳ. Tồn (đầu / cuối) = hư tới mốc − phần ĐÃ PHÂN LOẠI tới mốc (chưa phân loại); phiếu
+//       phân loại do script dọn tồn tạo (không vết audit) cũng là đã phân loại — cột `ht_pl`, không vào Tổng sửa / Hủy.
 //     · Tổng sửa / Hủy = phần phân loại trong kỳ = chênh tổng sửa / hủy của phiếu Phân loại lỗi giữa 2 mốc (vết `audit_log`
 //       tem · PHAN_LOAI_LOI mỗi lần lưu; HUY_PHAN_LOAI_LOI ⇒ về 0) + hủy ghi thẳng ở KCS. %Sửa / %Hủy = ÷ Đã kiểm (như tờ ERP).
 //   ⚠ LƯỢT "HỆ THỐNG TỰ CHẠY ĐẾN GIAO" (`ghi_chu` mở đầu `[HỆ THỐNG` — script dọn tồn, không kiểm thật; 10.047/15.567 lượt
@@ -32,7 +34,7 @@ const tyLe = (tu, mau) => (mau > 0 ? tu / mau : null);
 // Các cột số (cộng được) — thứ tự = thứ tự cột tờ ERP (bỏ Nặng / Nhẹ — để trống).
 const COT_SO = [
   'ton_dau', 'nhan', 'da_kiem', 'dat', 'khong_dat', 'du', 'thieu', 'mau', 'vai_hu', 'ton_cuoi',
-  'pl_ton_dau', 'pl_nhan', 'pl_sua', 'pl_huy', 'pl_ton_cuoi', 'he_thong', 'he_thong_hu',
+  'pl_ton_dau', 'pl_nhan', 'pl_sua', 'pl_huy', 'pl_ton_cuoi', 'he_thong', 'he_thong_hu', 'ht_pl',
 ];
 const chotTyLe = (x) => ({ ...x, ty_le_sua: tyLe(x.pl_sua, x.da_kiem), ty_le_huy: tyLe(x.pl_huy, x.da_kiem) });
 
@@ -61,7 +63,7 @@ function dongCuaTem(r) {
     ton_dau: so(r.ton_dau), nhan: so(r.nhan), da_kiem: so(r.da_kiem), dat: so(r.dat), khong_dat: so(r.khong_dat),
     du: so(r.du), thieu: so(r.thieu), mau: so(r.mau), vai_hu: so(r.vai_hu), ton_cuoi: so(r.ton_cuoi),
     pl_ton_dau: so(r.pl_ton_dau), pl_nhan: so(r.khong_dat), pl_sua: so(r.pl_sua), pl_huy: so(r.pl_huy),
-    pl_ton_cuoi: so(r.pl_ton_cuoi), he_thong: ht, he_thong_hu: htHu,
+    pl_ton_cuoi: so(r.pl_ton_cuoi), he_thong: ht, he_thong_hu: htHu, ht_pl: so(r.ht_pl),
     // OQC trả về (03/12/2026): số lần + lỗi/lý do lần gần nhất (cờ thật + ghi nhận) — dấu ở dòng, KHÔNG cộng vào tổng số.
     so_lan_tra_ve: so(r.so_lan_tra_ve), loi_tra_ve: r.loi_tra_ve || null,
   };
@@ -69,6 +71,7 @@ function dongCuaTem(r) {
   if (x.so_lan_tra_ve) ghi.push(`OQC trả về ${x.so_lan_tra_ve} lần${x.loi_tra_ve ? ` (${x.loi_tra_ve})` : ''}`);
   if (ht) ghi.push(`Hệ thống tự chốt ${ht} pcs (không kiểm thật)`);
   if (htHu) ghi.push(`hư hệ thống ${htHu} pcs`);
+  if (x.ht_pl) ghi.push(`hệ thống tự phân loại lỗi ${x.ht_pl} pcs`);
   x.ghi_chu = ghi.join(' · ') || null;
   return chotTyLe(x);
 }

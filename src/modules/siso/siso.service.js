@@ -5,6 +5,7 @@ const { MAN, LOAI_NGAY, O_SI_SO, napManLuoi } = require('../../utils/siSoTram');
 const { BANG_THEO_DOI, DO_SL } = require('../../utils/bangTheoDoi');
 const AppError = require('../../utils/AppError');
 const { nhoCham } = require('../../utils/cacheCham');
+const { readyTong } = require('../../utils/slaTheoGio');
 
 // Ngày mặc định = HÔM NAY theo giờ VN (server có thể chạy múi giờ khác — đừng dùng new Date() trần).
 const homNayVN = () => new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
@@ -157,6 +158,8 @@ async function chayToiDa(ds, n, lam) {
 
 const slaCua = (dong, slaRows) => {
   if (!dong.sla) return null;
+  // READY Kỹ thuật có tổng giờ riêng (Lead time) ⇒ hiện đúng số đang tính nghẽn, không phải SLA trạm.
+  if (dong.ma === 'READY_KT' && readyTong()) return readyTong();
   const cap = dong.sla.checkpoint ? 'CHECKPOINT' : 'TRAM';
   const ma = dong.sla.checkpoint || dong.sla.tram;
   const r = slaRows.find((x) => x.cap === cap && x.ma === ma);

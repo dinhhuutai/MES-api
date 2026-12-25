@@ -9,8 +9,10 @@
 //   ngày cuối kiểm xong = lượt KCS (không hủy) mới nhất trên TEM GỐC (tem con / tem sửa không đẩy hạn).
 // Câu đọc phụ (1 lần cho cả tập) lấy số "kẹt ở trạm nào":
 //   · TỔ đi theo ĐỢT / LỆNH (11/12/2026): đợt chưa có lệnh ⇒ 'C0'; lệnh đã chạy ⇒ tổ in ở phiếu (phiếu trống tổ ⇒ tổ của chuyền),
-//     chưa chạy ⇒ tổ chuyền kế hoạch; tổ CTV gộp về tổ gốc (C1CTV ⇒ C1); chuyền gia công ⇒ 'GC'. 1 phần in có thể thuộc nhiều
-//     tổ (`to_ds`), số trạm tách theo tổ (`theo_to`); FE đếm phần in ở MỌI tổ của nó, dòng Tổng đếm không trùng.
+//     chưa chạy ⇒ tổ chuyền kế hoạch; tổ CTV gộp về tổ gốc (C1CTV ⇒ C1); chuyền gia công ⇒ 'GC'.
+//     ⚠ 25/12/2026 người dùng chốt: MỖI PHẦN IN CHỈ 1 TỔ = tổ in LẦN CUỐI (phiếu bắt đầu sau cùng), chưa chạy ⇒ tổ chuyền kế hoạch
+//     của lệnh mới nhất, chưa có lệnh nào ⇒ C0 ⇒ cộng các tổ = dòng Tổng, C0 không có finish / DONE. `to_ds` = [tổ đó], `theo_to` =
+//     số trạm CẢ phần in ở tổ đó.
 //   · Chưa Ready / Chưa Release 1 / Chưa Test Run / Chưa Release 2 = giai đoạn ĐỢT VẢI theo `dotStageCase` (lệnh của đợt chọn như
 //     `stage.dotSource`), SL = SL vải đợt. Chỉ xét đợt chưa có lệnh hoặc lệnh còn ở RELEASE_1 (các giai đoạn khác không thuộc 4 cột).
 //   · Tồn in = lệnh đã Release 2 mà chưa chạy hoàn tất (Chờ chạy · đang chạy · gia công chưa nhận): SL release − SL tem gốc đã in
@@ -55,7 +57,7 @@ const TO_SQL = (maTo, maLoai) => `(CASE WHEN upper(COALESCE(${maLoai}, '')) = 'G
 // Số "kẹt ở trạm nào" + tổ / chuyền / điều phối — 1 câu cho cả tập.
 // TỔ ĐI THEO ĐỢT / LỆNH (11/12/2026, người dùng chốt): đợt chưa có lệnh (Ready · KH tạm · chờ Release 1) ⇒ C0; từ Release 1:
 //   lệnh đã chạy ⇒ tổ của phiếu (chuyền thực tế; số trạm của lệnh theo phiếu MỚI NHẤT, của tem theo phiếu của tem), chưa chạy ⇒
-//   tổ chuyền kế hoạch. 1 phần in có thể thuộc nhiều tổ (`to_ds`) — đếm ở mọi tổ đó; số trạm tách theo tổ (`theo_to`).
+//   tổ chuyền kế hoạch. SQL vẫn tách số trạm theo từng tổ (`theo_to`), `dongBaoCao` cộng lại về 1 tổ của phần in (`to_k`).
 // ⚠ HIỆU NĂNG (12/12/2026, đo prod 15,8 s → xem `pm` / `dl`): Postgres đoán mọi CTE ~200 dòng (thật ~7.500) ⇒ chọn vòng lặp lồng.
 //   KHÔNG viết LATERAL / JOIN lồng vào 1 CTE bên trong vòng lặp theo dòng (mỗi dòng quét lại cả CTE): tính 1 lần thành CTE riêng
 //   (`pm` = phiếu mới nhất mỗi lệnh, `dl` = đợt đã chọn lệnh) rồi nối bằng khóa.
@@ -134,16 +136,16 @@ function sqlPhu() {
       LEFT JOIN li ON li.phan_in_id = mt.phan_in_id AND li.to_k = mt.to_k
       LEFT JOIN tk ON tk.phan_in_id = mt.phan_in_id AND tk.to_k = mt.to_k
       GROUP BY mt.phan_in_id),
-    tp AS (SELECT DISTINCT ON (lenh.phan_in_id) lenh.phan_in_id, pq.ma_chuyen, pq.ma_loai
+    tp AS (SELECT DISTINCT ON (lenh.phan_in_id) lenh.phan_in_id, pq.ma_chuyen, pq.ma_loai, pq.to_k
       FROM lenh JOIN pq ON pq.lenh_id = lenh.id ORDER BY lenh.phan_in_id, pq.tg_bd DESC NULLS LAST, pq.id),
-    kh AS (SELECT DISTINCT ON (lenh.phan_in_id) lenh.phan_in_id, cs.ma_chuyen, lc.ma_loai
-      FROM lenh JOIN chuyen_san_xuat cs ON cs.id = lenh.chuyen_id LEFT JOIN loai_chuyen lc ON lc.id = cs.loai_chuyen_id
+    kh AS (SELECT DISTINCT ON (lenh.phan_in_id) lenh.phan_in_id, cs.ma_chuyen, lc.ma_loai, lto.to_k
+      FROM lenh JOIN lto ON lto.id = lenh.id JOIN chuyen_san_xuat cs ON cs.id = lenh.chuyen_id LEFT JOIN loai_chuyen lc ON lc.id = cs.loai_chuyen_id
       ORDER BY lenh.phan_in_id, lenh.ngay_ke_hoach DESC NULLS LAST, lenh.id),
     dp AS (SELECT DISTINCT ON (a.id_ban_ghi) a.id_ban_ghi, a.gia_tri_moi, a.thoi_gian, nd.ho_ten
       FROM audit_log a LEFT JOIN nguoi_dung nd ON nd.id = a.nguoi_thuc_hien_id
       WHERE a.ten_bang = '${AUDIT_DIEU_PHOI}' AND a.id_ban_ghi IN (SELECT phan_in_id::text FROM ung)
       ORDER BY a.id_ban_ghi, a.thoi_gian DESC, a.id DESC)
-    SELECT ung.phan_in_id, pin.mau_in, tt.theo_to,
+    SELECT ung.phan_in_id, pin.mau_in, tt.theo_to, COALESCE(tp.to_k, kh.to_k, 'C0') AS to_k,
       COALESCE(tp.ma_chuyen, kh.ma_chuyen) AS ma_chuyen_khu, COALESCE(tp.ma_loai, kh.ma_loai) AS ma_loai_khu,
       to_char((lg.tg_kiem ${VN})::date, 'YYYY-MM-DD') AS ngay_kiem_cuoi,
       dp.gia_tri_moi AS dieu_phoi, dp.thoi_gian AS dieu_phoi_tg, dp.ho_ten AS dieu_phoi_nguoi
@@ -153,60 +155,24 @@ function sqlPhu() {
     LEFT JOIN dp ON dp.id_ban_ghi = ung.phan_in_id::text`;
 }
 
-// Số trạm của 1 tổ (từ `theo_to` SQL). `conKcsTong` (tùy chọn) = còn KCS dùng để kẹp chờ khô.
-const TRAM_TRONG = {
-  sl_ready: 0, sl_r1: 0, sl_test: 0, sl_r2: 0, co_ready: false, co_r1: false, co_test: false, co_r2: false,
-  so_lenh_in: 0, ton_in: 0, sl_kho: 0, sl_vao_kho: 0, con_kcs: 0, con_sua: 0, con_oqc: 0,
-};
-function tramCuaTo(v) {
-  const x = { ...TRAM_TRONG, ...(v || {}) };
-  const conKcs = so(x.con_kcs);
-  const kho = Math.min(so(x.sl_kho), conKcs);
-  return {
-    co_ready: !!x.co_ready, sl_ready: so(x.sl_ready), co_r1: !!x.co_r1, sl_r1: so(x.sl_r1),
-    co_test: !!x.co_test, sl_test: so(x.sl_test), co_r2: !!x.co_r2, sl_r2: so(x.sl_r2),
-    co_in: so(x.so_lenh_in) > 0, ton_in: so(x.ton_in),
-    sl_cho_kho: kho, sl_cho_kiem: Math.max(0, conKcs - kho),
-    sl_sua: so(x.con_sua), sl_oqc: so(x.con_oqc), sl_vao_kho: so(x.sl_vao_kho),
-  };
-}
-const THU_TU_TO = ['C0', 'C1', 'C2', 'C3'];
-const hangTo = (x) => (x === 'GC' ? 999 : THU_TU_TO.includes(x) ? THU_TU_TO.indexOf(x) : 100);
-const sapTo = (a, b) => hangTo(a) - hangTo(b) || String(a).localeCompare(String(b));
-
 function dongBaoCao(f, p) {
   const sldh = so(f.so_luong_don_hang);
   const slnv = so(f.slnv);
   const slDat = so(f.sl_dat);
   const conKcs = so(f.con_kcs);
-  // Số trạm THEO TỔ (từ SQL) + tổng cả phần in = cộng các tổ (mỗi đợt / lệnh / tem thuộc đúng 1 tổ); còn KCS / sửa / OQC cả
-  //   phần in lấy của `docFinish` (đúng luật finish).
-  const raw = p?.theo_to && Object.keys(p.theo_to).length ? p.theo_to : { C0: {} };
-  const toDs = Object.keys(raw).sort(sapTo);
-  const theoTo = Object.fromEntries(toDs.map((k) => [k, tramCuaTo(raw[k])]));
-  const cong = (k) => toDs.reduce((s2, t) => s2 + so(raw[t]?.[k]), 0);
-  const co = (k) => toDs.some((t) => !!raw[t]?.[k]);
+  // Số trạm cả phần in = cộng các tổ của SQL (mỗi đợt / lệnh / tem thuộc đúng 1 tổ); còn KCS / sửa / OQC lấy của `docFinish`
+  //   (đúng luật finish).
+  const raw = Object.values(p?.theo_to || {});
+  const cong = (k) => raw.reduce((s2, t) => s2 + so(t?.[k]), 0);
+  const co = (k) => raw.some((t) => !!t?.[k]);
   const kho = Math.min(cong('sl_kho'), conKcs);
   const chiThieuSl = !f.finish && f.thieu?.length === 1 && f.thieu[0] === 'SL' && sldh > 0;
   const dp = p?.dieu_phoi || null;
   // Đã đóng in + kiểm hết ⇒ có ngày cuối kiểm xong ⇒ hạn hoàn tất = + 2 ngày.
   const kiemXong = !!(f.dk?.CHAY && f.dk?.KIEM);
   const ngayKiemCuoi = kiemXong ? (p?.ngay_kiem_cuoi || null) : null;
-  return {
-    phan_in_id: f.phan_in_id,
-    ten_khach_hang: f.ten_khach_hang, ma_don_hang: f.ma_don_hang, ma_hang: f.ma_hang, ma_phan: f.ma_phan,
-    mau_vai: f.mau_vai, kich_vai: f.kich_vai, kich_phim: f.kich_phim, mau_in: p?.mau_in || null, barcode: f.barcode,
-    to_ds: toDs, theo_to: theoTo,
-    ma_chuyen: p?.ma_chuyen_khu || null, ma_loai_chuyen: p?.ma_loai_khu || null,
-    han_finish: f.han_giao_hang || null,
-    ngay_kiem_cuoi: ngayKiemCuoi,
-    han_hoan_tat: congNgay(ngayKiemCuoi, SO_NGAY_HOAN_TAT),
-    finish: !!f.finish, loai_finish: f.loai_finish, ngay_finish: f.ngay_finish,
-    sldh, slnv, sl_dat: slDat,
-    // SL giao qua kho = SL đạt đã GN tích tem giao · SL dư = phần vượt SLĐH.
-    sl_giao_kho: slDat,
-    sl_du: sldh > 0 ? Math.max(0, slDat - sldh) : 0,
-    // Số phần tồn theo trạm (chỉ có nghĩa với phần in chưa finish — FE chỉ đếm dòng chưa finish).
+  const toK = p?.to_k || 'C0';
+  const tram = {
     co_ready: co('co_ready'), sl_ready: cong('sl_ready'),
     co_r1: co('co_r1'), sl_r1: cong('sl_r1'),
     co_test: co('co_test'), sl_test: cong('sl_test'),
@@ -217,6 +183,23 @@ function dongBaoCao(f, p) {
     sl_sua: so(f.con_sua),
     sl_oqc: so(f.con_oqc),
     sl_vao_kho: cong('sl_vao_kho'),
+  };
+  return {
+    phan_in_id: f.phan_in_id,
+    ten_khach_hang: f.ten_khach_hang, ma_don_hang: f.ma_don_hang, ma_hang: f.ma_hang, ma_phan: f.ma_phan,
+    mau_vai: f.mau_vai, kich_vai: f.kich_vai, kich_phim: f.kich_phim, mau_in: p?.mau_in || null, barcode: f.barcode,
+    to_ds: [toK], theo_to: { [toK]: tram },
+    ma_chuyen: p?.ma_chuyen_khu || null, ma_loai_chuyen: p?.ma_loai_khu || null,
+    han_finish: f.han_giao_hang || null,
+    ngay_kiem_cuoi: ngayKiemCuoi,
+    han_hoan_tat: congNgay(ngayKiemCuoi, SO_NGAY_HOAN_TAT),
+    finish: !!f.finish, loai_finish: f.loai_finish, ngay_finish: f.ngay_finish,
+    sldh, slnv, sl_dat: slDat,
+    // SL giao qua kho = SL đạt đã GN tích tem giao · SL dư = phần vượt SLĐH.
+    sl_giao_kho: slDat,
+    sl_du: sldh > 0 ? Math.max(0, slDat - sldh) : 0,
+    // Số phần tồn theo trạm (chỉ có nghĩa với phần in chưa finish — FE chỉ đếm dòng chưa finish).
+    ...tram,
     sl_thieu_sldh: sldh > 0 ? Math.max(0, sldh - slDat) : 0,
     cho_duyet_thieu: chiThieuSl,
     sl_cho_duyet_thieu: chiThieuSl ? Math.max(0, sldh - slDat) : 0,

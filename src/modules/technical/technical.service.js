@@ -579,6 +579,8 @@ async function listCandidates({ search, page, limit, offset, onlyQcReady = false
         trang_thai_ready: techDone ? 'CHO_QC' : nDone > 0 ? 'DANG' : 'CHUA',
         // SLA màn Kỹ thuật theo NHÓM: đếm từ đợt về sớm nhất của nhóm, đủ mục thì ngừng.
         tg_vao: vao.length ? new Date(Math.min(...vao)).toISOString() : r.tg_vao,
+        // ⚠⚠⚠ 25/12/2026: đang chạy luật TỔNG 12 GIỜ (`slaTheoGio.readyTong`) ⇒ 2 hàm dưới tự trả 12 giờ / null; các luật ghi bên dưới
+        //   chỉ còn hiệu lực khi `ready_tong_phut` = 0.
         // ⚠⚠ SLA READY THEO HẠN GIAO CỦA ĐỢT (utils/slaTheoGio luật (4) — 25/09/2026): còn ≤1 ngày ⇒ đỏ,
         //   còn 2 ngày ⇒ vàng. Đợt thiếu hạn ⇒ lùi về luật giờ lên MES (07:30–15:00 ⇒ 8h, 15:00–20:30 ⇒ 21h).
         // ⚠ Bị trạm khác TRẢ VỀ KỸ THUẬT (`kt_tra_ve_tg`, 07/10/2026) ⇒ gia hạn tới ít nhất lúc trả về + 1 giờ

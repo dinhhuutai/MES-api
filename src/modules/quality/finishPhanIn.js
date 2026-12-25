@@ -24,7 +24,7 @@ const { soNgay } = require('../../utils/danhSachFinish');
 const { conKcsSql, CON_OQC, notCancelledQc } = require('./quality.repository');
 const { docMucTieu, PIN_CUA_TEM, LENH_DOT, PIN_INFO, JOIN_PIN, SLNV, coPhanLoaiLoi } = require('./danhSachFinish');
 // Màn Finish / DONE ẩn phần in có OQC trước mốc OQC 100% (01/12/2026 — `utils/oqc100.js`).
-const { boTruocOqc, pinTruocOqcSql } = require('../../utils/oqc100');
+const { boTruocOqc, pinTruocOqcSql, pinThangCu } = require('../../utils/oqc100');
 
 const VN = "AT TIME ZONE 'Asia/Ho_Chi_Minh'";
 const T0 = `(($1::date)::timestamp ${VN})`;
@@ -310,12 +310,14 @@ function suaTreHan() {
 //   Mốc ra sớm hơn mốc vào (dữ liệu lệch) ⇒ kẹp bằng mốc vào. Cột phụ theo khuôn `siSoTram.gomTheo`.
 async function nguonSiSoFinish() {
   const f = await sqlFinish(UNG.CHUA_TAT_CA);
+  const thangCu = [...await pinThangCu()]; // mã uuid từ DB ⇒ chèn thẳng an toàn
   return `SELECT f.phan_in_id, f.tg_chay_dau AS tg_vao,
       CASE WHEN f.chuyen_finish IS NOT NULL THEN GREATEST((f.chuyen_finish->>'tg')::timestamptz, f.tg_chay_dau)
            WHEN ${finishTuDongSql('f')} THEN GREATEST(f.tg_tich, f.tg_chay_dau) END AS tg_ra,
       NULL::text AS ma_lenh_san_xuat, f.chuyen->0->>'ten_chuyen' AS ten_chuyen, NULL::text AS ma_tem, f.ma_chuyen,
       f.chuyen->0->>'ma_loai_chuyen' AS ma_loai_chuyen, NULL::date AS ngay_ke_hoach, NULL::timestamptz AS ngay_release
-    FROM (${f}) f WHERE f.phan_in_id NOT IN (${pinTruocOqcSql()})`;
+    FROM (${f}) f WHERE f.phan_in_id NOT IN (${pinTruocOqcSql()})
+      AND NOT (f.phan_in_id = ANY('{${thangCu.join(',')}}'::uuid[]))`;
 }
 
 // ─── TẢI DẦN (17/12/2026): tập ứng viên báo cáo dạng DANH SÁCH MÃ đã xếp (khách → đơn → code phần) để Báo cáo tổng finish /

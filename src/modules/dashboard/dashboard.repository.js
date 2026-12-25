@@ -7,7 +7,7 @@ const { dotStageCase, readyFallback, ORDER_SQL_ARRAY } = require('../../utils/st
 const { thuTuLenhDotSql } = require('../../utils/luongSanXuat');
 const { techDoneSql, mocDotMucSql, qcDotSql, ktTraVeSql, hsktMocPinSql } = require('../../utils/tech');
 const { slaReadyHanSql, canhBaoReadyHanSql, slaQcReadySql, slaTestRunSql, canhBaoTestRunSql, gioSxKhSql, giaHanTraVeKtSql, giaHanTestRunLaiSql,
-  slaPhutTheoMaSql, hanSxDangChaySql, hanReadyMucSql, paPinSql } = require('../../utils/slaTheoGio');
+  slaPhutTheoMaSql, hanSxDangChaySql, hanReadyMucSql, phutToiHanSql, paPinSql } = require('../../utils/slaTheoGio');
 const { LENH_CHO_KH_SQL, MOC_TRA_VE_KH_SQL, LOAI_TRA_VE_KH } = require('../../utils/traVeKeHoach');
 // Hiển thị theo PHƯƠNG ÁN IN — cấu hình động từng trang (mig 067), mặc định BẬT HẾT = không lọc.
 const { dkTrang } = require('../../utils/phuongAnIn');
@@ -790,8 +790,8 @@ async function flowRows(tramMa = '') {
            CASE WHEN cur.ma_tram NOT IN ${TRAM_TRUOC_RELEASE} AND COALESCE(gc.is_gia_cong,false) THEN 0
                 WHEN cur.ma_tram='READY' AND ${KT_DONE_FLOW} THEN ${slaQcReadySql('kt.kt_tg', 'qcp.sla')}
                 WHEN cur.ma_tram='READY' THEN ${giaHanTraVeKtSql(`LEAST(${slaReadyHanSql('tv.tg_vao', 'b.han_giao_hang', 'b.dv_tg', 'tr.thoi_gian_quy_dinh_phut')},
-                  GREATEST(1, ceil(EXTRACT(EPOCH FROM (${hanReadyMucSql('tv.tg_vao', { khach: 'b.ten_khach_hang', pin: 'b.phan_in_id',
-                    khuon: 'kt.khuon_tg', film: 'kt.film_tg', muc: 'kt.muc_tg', hskt: hsktMocPinSql('b.phan_in_id'), pa: paPinSql('b.phan_in_id') })} - tv.tg_vao)) / 60))::int)`,
+                  ${phutToiHanSql(hanReadyMucSql('tv.tg_vao', { khach: 'b.ten_khach_hang', pin: 'b.phan_in_id',
+                    khuon: 'kt.khuon_tg', film: 'kt.film_tg', muc: 'kt.muc_tg', hskt: hsktMocPinSql('b.phan_in_id'), pa: paPinSql('b.phan_in_id') }), 'tv.tg_vao')})`,
                   'tv.tg_vao', ktTraVeSql('b.phan_in_id'))}
                 WHEN cur.ma_tram='TEST_RUN' THEN ${giaHanTestRunLaiSql(slaTestRunSql('tv.tg_vao', 'lk.lenh_bd_kh', 'tr.thoi_gian_quy_dinh_phut'), 'tv.tg_vao', 'xkh.xn_lai')}
                 WHEN cur.ma_tram='CHO_KHO' THEN tr.thoi_gian_quy_dinh_phut + COALESCE(b.cho_kho_phut, 60)
