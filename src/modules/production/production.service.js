@@ -25,6 +25,7 @@ const { ghiInTem, taoPayload, laMaTemErp, ghiChuaCoMaErp, ghiChuaGuiDuoc } = req
 const { apiChoPhepPhanIn } = require('../../utils/caiDatApi');
 const { tenNgc } = require('../../utils/nhaGiaCong'); // tách lệnh theo nhà gia công (27/10/2026)
 const { coCotThoInKh, chuanHoaThoIn } = require('../../utils/thoInKeHoach');
+const { kiemMaNhanVien } = require('../../utils/maNhanVien');
 // Luồng theo tính chất in (mig 126): tem in kiếng nhập loại + hệ số kiếng; tem công đoạn đầu không vào KCS.
 const { canNhapKieng, nhanCongDoan } = require('../../utils/luongSanXuat');
 const loaiKieng = require('../loaikieng/loaikieng.service');
@@ -608,6 +609,7 @@ async function suaTem(temId, body = {}, actorId, { boQuaKhoa = false } = {}) {
     };
     if (JSON.stringify(moiPc) !== JSON.stringify(cuPc)) {
       if (!moiPc.tho_in) throw new AppError('Thợ in không được để trống', { status: 422, errorCode: 'CHUA_PHAN_CONG_THO_IN' });
+      await chanMaNhanVienSai({ chuyenTruong: moiPc.chuyen_truong, thoIn: moiPc.tho_in });
       pcMoi = moiPc; pcCu = { ...cuPc, ca_truong: nhan.ca_truong || null, ma_to: nhan.ma_to || null };
     }
   }
@@ -823,9 +825,21 @@ async function ghiVaiTheoTem(phieu, dot, { huy = 0, thieu = 0, lyDoHuy = null, l
 // `items` (mỗi đợt vải 1 thợ) vẫn nhận được nếu có — dùng khi cần phân công lẻ.
 // 19/10/2026: lưu xong ⇒ NHỚ làm phân công đầu ca của CHUYỀN (lượt ca hiện tại) + áp cho mọi phiếu đang chạy cùng
 //   chuyền (xem `phanCongCaHienTai`). Phần nhớ/áp là phụ trợ — lỗi chỉ ghi log, phân công của phiếu này vẫn đã lưu.
+// Mã số nhân viên ở Chuyền trưởng / Thợ in phải toàn chữ số + có thật ⇒ không thì KHÔNG lưu (26/12/2026). Chỉ gọi ở chỗ NGƯỜI bấm lưu;
+//   các chỗ hệ thống tự chép phân công (đầu ca, gộp lệnh) không chặn.
+async function chanMaNhanVienSai({ chuyenTruong, thoIn, items } = {}) {
+  const ds = [['Chuyền trưởng', chuyenTruong], ['Thợ in', thoIn],
+    ...(Array.isArray(items) ? items.map((it) => ['Thợ in', it && it.thoIn]) : [])];
+  for (const [o, v] of ds) {
+    const loi = v ? await kiemMaNhanVien(v) : null;
+    if (loi) throw new AppError(`Chưa lưu phân công — ${o} ${loi}`, { status: 422, errorCode: 'MA_NHAN_VIEN_SAI' });
+  }
+}
+
 async function savePhanCong(phieuId, body, actorId) {
   const phieu = await repo.getPhieuById(phieuId);
   if (!phieu) throw new AppError('Phiếu sản xuất không tồn tại', { status: 404, errorCode: 'NOT_FOUND' });
+  await chanMaNhanVienSai(body || {});
   await ghiPhanCongPhieu(phieu, body || {}, actorId);
   // ⚠ 24/11/2026: CHỈ phiếu ĐANG CHẠY mới nhớ thành phân công đầu ca của chuyền + áp cho lệnh khác. Phiếu đã xong mà nhớ
   //   ⇒ ghi phân công đầu ca cho chuyền KẾ HOẠCH (getLenhBasic lùi về khi không còn phiếu chạy) ⇒ đè phân công của các lệnh
@@ -841,6 +855,7 @@ async function savePhanCong(phieuId, body, actorId) {
 async function suaPhanCongPhieuXong(phieuId, body, actorId) {
   const phieu = await repo.getPhieuById(phieuId);
   if (!phieu) throw new AppError('Phiếu sản xuất không tồn tại', { status: 404, errorCode: 'NOT_FOUND' });
+  await chanMaNhanVienSai(body || {});
   await ghiPhanCongPhieu(phieu, body || {}, actorId);
   sockets.emit('production:updated', { lenhId: phieu.lenh_san_xuat_id, action: 'phan-cong' });
   return { phieu_id: phieuId };

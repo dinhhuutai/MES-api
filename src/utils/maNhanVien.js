@@ -85,4 +85,27 @@ async function boTraMaNhanVien() {
   };
 }
 
-module.exports = { boTraMaNhanVien, dungBang, chuanTen, tachMsnv, _xoaNho: () => { bangNho = null; napLuc = 0; } };
+// KIỂM MÃ SỐ NHÂN VIÊN TRƯỚC KHI LƯU PHÂN CÔNG (26/12/2026, tem 152608096984: chuyền trưởng "CHAU PHAN - 012201029." ⇒ ERP nhận mã
+//   dư dấu chấm). `chuoi` = 1 hoặc nhiều người ngăn dấu phẩy. Mỗi người: chỉ TÊN (không số, không " - ") ⇒ cho qua (chưa có tài
+//   khoản); "Tên - mã" hoặc chỉ mã ⇒ mã phải TOÀN CHỮ SỐ và có trong `maCo` (rỗng / không đọc được ⇒ chỉ kiểm chữ số).
+//   Trả câu lỗi đầu tiên | null. Gương FE (chỉ phần chữ số) `utils/maNhanVien.js`.
+function loiMaNhanVien(chuoi, maCo = null) {
+  for (const nguoi of String(chuoi == null ? '' : chuoi).split(',').map((x) => x.trim()).filter(Boolean)) {
+    const m = nguoi.match(/^(?:.*\S)?\s+-(?:\s+(.*))?$/) || nguoi.match(/^-\s*(.*)$/);
+    if (!m && !/\d/.test(nguoi)) continue;
+    const ma = (m ? m[1] || '' : nguoi).trim();
+    if (!ma) return `"${nguoi}" thiếu mã số nhân viên sau dấu gạch`;
+    if (!/^\d+$/.test(ma)) return `"${nguoi}": mã số nhân viên chỉ được gồm chữ số, đang có ký tự lạ "${ma.replace(/\d/g, '').trim() || ' '}"`;
+    if (maCo && maCo.size && !maCo.has(ma)) return `"${nguoi}": mã số ${ma} (${ma.length} số) không có trong danh sách nhân viên — kiểm lại có gõ dư / thiếu số không`;
+  }
+  return null;
+}
+// Mã không thấy trong bảng đang nhớ ⇒ đọc lại 1 lần (tài khoản vừa tạo) rồi mới kết luận.
+async function kiemMaNhanVien(chuoi) {
+  const loi = loiMaNhanVien(chuoi, (await napBang()).maCo);
+  if (!loi || loiMaNhanVien(chuoi)) return loi;
+  napLuc = 0;
+  return loiMaNhanVien(chuoi, (await napBang()).maCo);
+}
+
+module.exports = { loiMaNhanVien, kiemMaNhanVien, boTraMaNhanVien, dungBang, chuanTen, tachMsnv, _xoaNho: () => { bangNho = null; napLuc = 0; } };
