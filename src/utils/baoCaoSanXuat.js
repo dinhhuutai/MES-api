@@ -56,7 +56,7 @@ const { caFromHour, khoaTuanIso, khoaNhomCa, loaiChuyenTinhCa } = require('./ca'
 const { dsThoPhanCong, dsThoBaoCaoSanXuat } = require('./thoIn');
 
 // ⚠ 26/10/2026 (người dùng: "cài ca dài thì bảng phải là HC, D1, D2; ca ngắn HC, CA1, CA2, CA3"): ca DÀI có cột
-//   RIÊNG D1/D2 (trước đó dồn vào CA1/CA2 ⇒ ngày đi ca dài vẫn hiện 3 ca ngắn). Cột hiện = `caHien` (HC luôn có +
+//   RIÊNG D1/D2 (trước đó dồn vào CA1/CA2 ⇒ ngày đi ca dài vẫn hiện 3 ca ngắn). `ca` của API = `caHien` (HC luôn có +
 //   ca của loại ca các chuyền trong ngày + ca nào có số).
 const CA = ['HC', 'CA1', 'CA2', 'CA3', 'D1', 'D2'];
 const CA_THEO_LOAI = { NGAN: ['CA1', 'CA2', 'CA3'], DAI: ['D1', 'D2'], HANH_CHINH: [] };
@@ -558,7 +558,7 @@ function dungBaoCaoSanXuat({
     if (v !== chung || cd !== caDemChung) { rieng[lc] = v; caDemRieng[lc] = cd; }
   });
   // Cột ca hiện trên bảng (26/10/2026): HC luôn có + ca của loại ca mỗi chuyền có dòng (NGAN ⇒ CA1–3 · DAI ⇒ D1–D2)
-  //   + ca nào CÓ SỐ (vd tem Bàn hành chính nhập nhầm D2). FE tính lại theo bộ chọn chuyền (gương `gomBaoCao.caHien`).
+  //   + ca nào CÓ SỐ (vd tem Bàn hành chính nhập nhầm D2). Trang Báo cáo sản xuất KHÔNG dùng `ca` (luôn hiện đủ mọi ca).
   const coCa = new Set(['HC']);
   chiTiet.forEach((r) => (CA_THEO_LOAI[r.loai_ca] || []).forEach((c) => coCa.add(c)));
   CA.forEach((c) => { const o = tongCong[c]; if (o.kh || o.tt || o.gk || o.gt) coCa.add(c); });
