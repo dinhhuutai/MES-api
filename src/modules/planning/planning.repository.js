@@ -2610,7 +2610,7 @@ async function upsertCaTuan({ nam, tuan, loaiCa, ghiChu, loaiChuyen = '', caDem 
 const daXacNhanMucSql = (dvAlias, ma) => `(EXISTS (SELECT 1 FROM ket_qua_checkpoint zrk JOIN checkpoint zrc ON zrc.id = zrk.checkpoint_id AND zrc.ma_checkpoint = '${ma}' WHERE zrk.phan_in_id = ${dvAlias}.phan_in_id AND zrk.trang_thai = 'DAT') OR EXISTS (SELECT 1 FROM ready_xac_nhan_dot zrx JOIN checkpoint zrxc ON zrxc.id = zrx.checkpoint_id AND zrxc.ma_checkpoint = '${ma}' WHERE zrx.dot_vai_ve_id = ${dvAlias}.id AND zrx.trang_thai = 'DAT'))`;
 
 // ⚠ CỘT THEO MẪU "BẢNG CHECKLIST RELEASE" (06/10/2026, người dùng chốt "điền sẵn từ MES"):
-//   · mức PHẦN IN (trong lệnh): `tinh_chat_in` · `han_giao` (hạn hoàn thành = hạn giao sớm nhất các đợt của
+//   · mức PHẦN IN (trong lệnh): `tinh_chat_in` · `han_giao` (cột Hạn giao = hạn giao sớm nhất các đợt của
 //     phần in trong lệnh) · `khuon_ok`/`muc_ok` = MỌI đợt của phần in trong lệnh đã có xác nhận mục đó
 //     (`daXacNhanMucSql`).
 //   · mức LỆNH: `dinh_muc_gio` (chuyền) · `to_in` (tổ in phiếu gần nhất) · `tho_in` (phân công) · cờ test
