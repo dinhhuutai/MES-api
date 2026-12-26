@@ -155,7 +155,7 @@ async function traCuuTemTich(code) {
   return { ...g, ly_do: 'CON_CHO_TICH', mo_ta: `Tem ${t.ma_tem} vẫn đang chờ tích — dữ liệu trên máy đang cũ, đóng/mở lại danh sách` };
 }
 
-// Các đơn hàng của tem đang chọn (kèm khách) — modal "In phiếu giao" hỏi chọn khách đại diện khi tem thuộc ≥ 2 KHÁCH.
+// Các đơn hàng của tem đang chọn (kèm khách).
 async function donHangCuaTem(temIds) {
   const ids = [...new Set((Array.isArray(temIds) ? temIds : []).map(String))].filter((x) => /^[0-9a-f-]{36}$/i.test(x));
   if (!ids.length) return [];
@@ -178,6 +178,17 @@ function donHienThi(dsDon, donChon) {
   return ids[0] || null;
 }
 
+// 1 PHIẾU GIAO CHỈ 1 KHÁCH HÀNG (lập phiếu · xem trước · thêm tem vào phiếu). So theo TÊN khách, không theo id: danh mục có
+//   khách trùng tên 2 dòng (vd SL). Gương FE `delivery/utils/motKhach.js`. Phiếu 2 khách lập trước đây vẫn xem / in lại được.
+function chanNhieuKhach(dsDon) {
+  const ten = new Map();
+  dsDon.forEach((d) => { const k = String(d.ten_khach_hang || '').trim(); if (k) ten.set(k.toUpperCase(), k); });
+  if (ten.size > 1) {
+    throw new AppError(`1 phiếu giao chỉ được 1 khách hàng — các tem đang thuộc ${ten.size} khách: ${[...ten.values()].join(', ')}. Tách ra mỗi khách 1 phiếu.`,
+      { status: 409, errorCode: 'NHIEU_KHACH' });
+  }
+}
+
 // Chuẩn hóa dòng phiếu từ body: `items` [{ temId, nguon, soLuong, klg }] hoặc kiểu cũ `temIds` (giao hết phần còn lại).
 function dongTuBody(items, temIds) {
   return Array.isArray(items) && items.length
@@ -192,6 +203,7 @@ async function xemTruocPhieu({ items, donHangId: donChon, giaoHangTai, ghiChu })
   const list = dongTuBody(items, null).filter((x) => /^[0-9a-f-]{36}$/i.test(String(x.temId || '')));
   if (list.length === 0) throw new AppError('Chọn ít nhất một tem để xem phiếu', { status: 422, errorCode: 'NO_TEM' });
   const dsDon = await repo.donHangCuaTems([...new Set(list.map((x) => String(x.temId)))]);
+  chanNhieuKhach(dsDon);
   const donHangId = donHienThi(dsDon, donChon);
   const [dau, tems] = await Promise.all([
     repo.dauPhieuTheoDon(donHangId),
@@ -220,13 +232,14 @@ async function getDetail(giaoHangId) {
 // ⚠ `giaoHangTai` = ô người lập gõ lúc IN (gợi ý sẵn từ `khach_hang.dia_chi_giao`, sửa được). Lưu vào
 //   CHÍNH phiếu (mig 099) chứ không suy ngược từ khách hàng: khách đổi địa chỉ thì phiếu CŨ phải giữ
 //   nguyên địa điểm đã giao. Thiếu migration ⇒ repository tự bỏ qua, không chặn việc lập phiếu.
-// ⚠ `donHangId`: phiếu gom tem NHIỀU KHÁCH ⇒ người lập chọn khách đại diện (FE gửi đơn nhiều tem nhất của khách đó);
-//   cùng khách khác đơn ⇒ tự lấy, không hỏi. Luật ở `donHienThi`, kiểm TRƯỚC khi xin số ERP.
+// ⚠ Tem ≥ 2 khách ⇒ chặn (`chanNhieuKhach`); cùng khách khác đơn ⇒ tự lấy đơn hiển thị (`donHienThi`). Kiểm TRƯỚC khi xin số ERP.
 async function createGiaoHang({ items, temIds, ngayGiao, ghiChu, giaoHangTai, xacNhan, donHangId: donChon }, actorId) {
   const list = dongTuBody(items, temIds);
   if (list.length === 0) throw new AppError('Chọn ít nhất một tem để giao', { status: 422, errorCode: 'NO_TEM' });
   const temIdList = [...new Set(list.map((x) => x.temId))];
-  const donHangId = donHienThi(await repo.donHangCuaTems(temIdList), donChon);
+  const dsDon = await repo.donHangCuaTems(temIdList);
+  chanNhieuKhach(dsDon);
+  const donHangId = donHienThi(dsDon, donChon);
   const maPhieu = await layMaPhieuGiao(actorId);
 
   // ⚠ 21/10/2026 — 2 người in phiếu cho CÙNG tem cùng lúc: bản cũ tạo phiếu ở transaction này rồi mới chốt giao ở
@@ -507,6 +520,7 @@ async function themTemVaoPhieu(giaoHangId, items, actorId) {
       throw new AppError('Phiếu vừa được người khác xử lý — tải lại', { status: 409, errorCode: 'DA_DOI' });
     }
     await repo.khoaTemTx(client, temIds);
+    chanNhieuKhach(await repo.donHangCuaTems([...new Set([...k.dong.map((d) => String(d.tem_id)), ...temIds])], client));
     const daCo = new Set(k.dong.map((d) => `${d.tem_id}-${d.nguon === 'SUA' ? 'SUA' : 'KCS'}`));
     const so = await repo.soCaiTemThemTx(client, temIds, coTich);
     const out = [];

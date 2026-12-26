@@ -23,12 +23,19 @@ const uuidOrNull = (v) => (/^[0-9a-f-]{36}$/i.test(String(v || '')) ? String(v) 
 const soOrNull = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Math.round(Number(v)));
 const ngayOrNull = (v) => { if (!v) return null; const d = new Date(v); return Number.isNaN(d.getTime()) ? null : d.toISOString(); };
 
+// Lý do phải ghi RÕ: không được có dấu chấm, không được chỉ toàn dấu câu. Gương FE `utils/nghen.js loiLyDoNghen` — sửa cả hai.
+//   `LY_DO_RO_SQL` = cùng luật cho câu gợi ý (lý do "." đã lưu trước đây không được tự dùng lại).
+const LOI_LY_DO = 'Ghi rõ lý do nghẽn — không nhập dấu chấm "."';
+const lyDoRo = (s) => !String(s).includes('.') && /[\p{L}\p{N}]/u.test(String(s));
+const LY_DO_RO_SQL = "position('.' in l.ly_do) = 0 AND l.ly_do ~ '[[:alnum:]]'";
+
 // Ghi lý do cho NHIỀU đối tượng cùng lúc (1 lý do chung). `items[i]` mang khóa đối tượng + số đo.
 async function ghi({ maTrang, lyDo, hanhDong, items } = {}, actorId) {
   const ma = String(maTrang || '').trim().slice(0, 40);
   const ly = String(lyDo || '').trim().slice(0, 2000);
   if (!ma) throw new AppError('Thiếu mã màn', { status: 422, errorCode: 'NO_MA_TRANG' });
   if (!ly) throw new AppError('Nhập lý do nghẽn', { status: 422, errorCode: 'NO_LY_DO' });
+  if (!lyDoRo(ly)) throw new AppError(LOI_LY_DO, { status: 422, errorCode: 'LY_DO_KHONG_RO' });
   const ds = (Array.isArray(items) ? items : []).slice(0, 500);
   if (!ds.length) throw new AppError('Chưa có mục nào', { status: 422, errorCode: 'NO_ITEMS' });
   if (!(await coBang())) return { luu: 0, thieu_migration: true };
@@ -98,9 +105,9 @@ async function goiY({ maTrang = '', tien = '' } = {}) {
   if (!ma || !ds.length) return { items: [] };
   if (!(await coBang())) return { items: [], co_bang: false };
   const { rows } = await query(
-    "SELECT DISTINCT ON (x.tien) x.tien, x.ly_do, x.ma_phan, x.created_date, x.nguoi FROM (SELECT array_to_string((string_to_array(p.ma_phan, '-'))[1:3], '-') AS tien, l.ly_do, p.ma_phan, l.created_date, u.ho_ten AS nguoi FROM ly_do_nghen l JOIN phan_in p ON p.id = l.phan_in_id LEFT JOIN nguoi_dung u ON u.id = l.created_by WHERE l.dang_hoat_dong AND l.ma_trang = $1 AND (l.created_date AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date) x WHERE x.tien = ANY($2::text[]) ORDER BY x.tien, x.created_date DESC",
+    `SELECT DISTINCT ON (x.tien) x.tien, x.ly_do, x.ma_phan, x.created_date, x.nguoi FROM (SELECT array_to_string((string_to_array(p.ma_phan, '-'))[1:3], '-') AS tien, l.ly_do, p.ma_phan, l.created_date, u.ho_ten AS nguoi FROM ly_do_nghen l JOIN phan_in p ON p.id = l.phan_in_id LEFT JOIN nguoi_dung u ON u.id = l.created_by WHERE l.dang_hoat_dong AND l.ma_trang = $1 AND ${LY_DO_RO_SQL} AND (l.created_date AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date) x WHERE x.tien = ANY($2::text[]) ORDER BY x.tien, x.created_date DESC`,
     [ma, ds]);
   return { items: rows };
 }
 
-module.exports = { ghi, danhSach, lichSu, goiY, coBang, tienToCodePhan };
+module.exports = { ghi, danhSach, lichSu, goiY, coBang, tienToCodePhan, lyDoRo };

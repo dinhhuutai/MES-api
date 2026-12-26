@@ -402,10 +402,10 @@ async function traCuuTemTich(code) {
   return rows[0] || null;
 }
 
-// Đơn hàng của các tem (qua MỌI đợt của lệnh — lệnh gộp có thể trải nhiều đơn). Trả kèm mã đơn · khách · số tem để
-//   modal lập phiếu cho người dùng CHỌN 1 đơn hiển thị khi phiếu gom tem nhiều đơn (`delivery.service.createGiaoHang`).
-async function donHangCuaTems(temIds) {
-  const { rows } = await query(
+// Đơn hàng của các tem (qua MỌI đợt của lệnh — lệnh gộp có thể trải nhiều đơn). Trả kèm mã đơn · khách · số tem:
+//   chặn phiếu ≥ 2 khách + lấy đơn hiển thị (`delivery.service chanNhieuKhach / donHienThi`). `client` (tùy chọn) = đọc trong transaction.
+async function donHangCuaTems(temIds, client = null) {
+  const { rows } = await (client ? client.query.bind(client) : query)(
     `SELECT dh.id, dh.ma_don_hang, dh.khach_hang_id, kh.ten_khach_hang, count(DISTINCT t.id)::int AS so_tem, array_agg(DISTINCT t.id) AS tem_ids
      FROM tem t
      JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id
