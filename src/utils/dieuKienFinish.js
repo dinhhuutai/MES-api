@@ -23,7 +23,9 @@
 //   Ngày finish = ngày bấm. Admin chỉ mở được phần in đã đạt điều kiện 1. Loại ngoại lệ lưu ở audit (`loai_ngoai_le`).
 // KIỂU FINISH (cột Ghi chú Excel Danh sách finish): DU_DIEU_KIEN (tự động) · NGOAI_LE_THIEU_SL · NGOAI_LE_SUA_DU_SL.
 // Trạng thái tay lưu ở `audit_log` `ten_bang='phan_in_finish'`, `id_ban_ghi` = phần in (DATABASE.md §8) — dòng MỚI NHẤT thắng:
-//   `CHUYEN_FINISH` / `HUY_CHUYEN_FINISH` · `MO_DIEU_KIEN` / `DONG_DIEU_KIEN`.
+//   `CHUYEN_FINISH` / `HUY_CHUYEN_FINISH` · `MO_DIEU_KIEN` / `DONG_DIEU_KIEN` · `CHO_BO_SUNG` / `BO_CHO_BO_SUNG`.
+// "CHỜ BỔ SUNG" (26/12/2026) — nhãn báo phần in chưa finish ĐÃ CÓ NGƯỜI TIẾP NHẬN, đang chờ hàng bổ sung + ghi chú. KHÔNG phải điều
+//   kiện: không đổi 7 điều kiện, không chặn Chuyển finish, phần in vẫn nằm ở Chưa finish. Mất khi finish hoặc bấm Bỏ chờ bổ sung.
 // ⚠ Finish TỰ ĐỘNG tính LẠI mỗi lần đọc (không đóng băng): phần in có đợt vải mới ⇒ lệnh mới chưa chạy ⇒ rời danh sách
 //   finish tới khi đủ điều kiện lại. Chuyển finish tay thì giữ nguyên.
 // ─────────────────────────────────────────────────────────────────────────────

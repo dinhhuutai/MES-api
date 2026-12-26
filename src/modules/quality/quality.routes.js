@@ -49,6 +49,8 @@ router.get('/oqc/finish-list', rbac('OQC', 'PROD_RUN', 'PROD_MONITOR', 'FINISH_V
 //   trang admin "Mở điều kiện finish" — `FINISH_MO_DIEU_KIEN` là mã quyền CHỈ admin ('*') có (không nằm trong bảng permission).
 router.get('/finish/mo-dieu-kien', rbac('FINISH_MO_DIEU_KIEN'), c.finishDsMoDieuKien);
 router.post('/finish/:phanInId/chuyen', rbac('PROD_RUN', 'OQC'), c.finishChuyen);
+// Chờ bổ sung (26/12/2026): đánh dấu / gỡ / ghi chú, nhiều phần in 1 lượt — cùng quyền với Chuyển finish.
+router.post('/finish/cho-bo-sung', rbac('PROD_RUN', 'OQC'), c.finishChoBoSung);
 router.post('/finish/:phanInId/huy-chuyen', rbac('FINISH_MO_DIEU_KIEN'), c.finishHuyChuyen);
 router.post('/finish/:phanInId/mo-dieu-kien', rbac('FINISH_MO_DIEU_KIEN'), c.finishMoDieuKien);
 router.post('/oqc/:temId/tra-ve', rbac('OQC'), c.oqcReturn);

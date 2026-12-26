@@ -171,6 +171,16 @@ const idPhanIn = (req) => {
 // Chuyển finish (người dùng) · Hủy chuyển finish / Mở – đóng điều kiện (admin) — luật `utils/dieuKienFinish.js`.
 const finishChuyen = asyncHandler(async (req, res) =>
   ok(res, await finishPhanIn.chuyenFinish(idPhanIn(req), req.body?.lyDo, req.user.id), 'Đã chuyển finish'));
+// Chờ bổ sung (1 hoặc nhiều phần in): `{ ids, cho, ghiChu?, conNua? }` — không gửi `ghiChu` ⇒ giữ ghi chú cũ.
+const finishChoBoSung = asyncHandler(async (req, res) => {
+  const { ids, cho, ghiChu, conNua } = req.body || {};
+  if (!Array.isArray(ids) || ids.some((x) => !UUID_RE.test(String(x || '')))) {
+    throw new AppError('Mã phần in không hợp lệ', { status: 400, errorCode: 'INVALID_ID' });
+  }
+  const dat = cho !== false && cho !== 'false';
+  return ok(res, await finishPhanIn.datChoBoSung(ids, { cho: dat, ghiChu, conNua: conNua === true }, req.user.id),
+    dat ? 'Đã ghi nhận chờ bổ sung' : 'Đã bỏ chờ bổ sung');
+});
 const finishHuyChuyen = asyncHandler(async (req, res) =>
   ok(res, await finishPhanIn.huyChuyenFinish(idPhanIn(req), req.body?.lyDo, req.user.id), 'Đã hủy chuyển finish'));
 const finishMoDieuKien = asyncHandler(async (req, res) => {
@@ -251,7 +261,7 @@ module.exports = {
   kcsCandidates, kcsTonChuaKiem, recordKcs, gopTem, suaCandidates, recordSua, oqcCandidates, recordOqc,
   choNhanSua, lichSuNhanSua, nhanSua, huyNhanSua, moLaiNhanSua,
   kcsHistory, suaHistory, oqcHistory,
-  kcsDone, suaDone, oqcDone, oqcFinishList, finishChuyen, finishHuyChuyen, finishMoDieuKien, finishDsMoDieuKien, inlineDone, luuNguoiSua, luuNguoiKiemKcs, guiLaiErpSua,
+  kcsDone, suaDone, oqcDone, oqcFinishList, finishChuyen, finishChoBoSung, finishHuyChuyen, finishMoDieuKien, finishDsMoDieuKien, inlineDone, luuNguoiSua, luuNguoiKiemKcs, guiLaiErpSua,
   inlineCandidates, inlineLoaiLoi, inlineHistory, recordInline,
   loaiLoiList, loaiLoiCreate, loaiLoiUpdate, loaiLoiToggle,
   giaoDacBietActive, giaoDacBietList, giaoDacBietCreate, giaoDacBietUpdate, giaoDacBietToggle,
