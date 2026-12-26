@@ -72,9 +72,9 @@ router.get('/muc-tieu', rbac('FINISH_VIEW', 'PROD_RUN', 'PROD_MONITOR', 'OQC'), 
   const theoPhan = ids.length ? (await require('./finishTheoDot').finishTheoDotNhieu(ids)).map(({ dot, ...r }) => r) : [];
   return ok(res, { ngay: den, items, theo_phan: theoPhan });
 }));
-// SỬA TRỄ HẠN (21/12/2026): tem đang sửa quá SLA trạm Sửa của phần in chưa finish — nút "Sửa trễ hạn (N)" ở Danh sách chưa finish.
+// SỬA TRỄ HẠN: nghẽn CHƯA XỬ LÝ của Báo cáo sửa hàng hôm nay — nút "Sửa trễ hạn (N phần)" ở Danh sách chưa finish.
 router.get('/sua-tre-han', rbac('FINISH_VIEW', 'PROD_RUN', 'PROD_MONITOR', 'OQC'), asyncHandler(async (req, res) => (
-  ok(res, { items: await require('../quality/finishPhanIn').suaTreHan() })
+  ok(res, await require('../quality/finishPhanIn').suaTreHan())
 )));
 router.get('/phan-in/:phanInId/theo-dot', rbac('FINISH_VIEW', 'PROD_RUN', 'PROD_MONITOR', 'OQC'),
   asyncHandler(async (req, res) => {

@@ -3,8 +3,8 @@
 // ─── MỐC TRIỂN KHAI OQC 100% (22/12/2026, người dùng chốt) ─────────────────────────────────────────────────────────────
 // OQC làm hằng ngày từ 01/12/2026; trước đó bảng `oqc` chỉ có lượt SCRIPT dọn tồn (02/10, 25/10, 14/11, 30/11). Dữ liệu FINISH /
 //   DONE chỉ tính phần in đã đi OQC thật ⇒ phần in có tem qua OQC TRƯỚC mốc (mọi lượt, kể cả lượt đã hủy) bị ẨN khỏi mọi màn
-//   Finish / DONE: Danh sách đã / chưa finish (+ Excel, mục tiêu, sĩ số, Sửa trễ hạn) · Báo cáo tổng finish · Danh sách đã /
-//   chưa DONE · Báo cáo tổng DONE. KHÔNG áp cho các màn khác (Theo dõi PO, điều phối, tiến độ giao…) và các thao tác ghi.
+//   Finish / DONE: Danh sách đã / chưa finish (+ Excel, mục tiêu, sĩ số) · Báo cáo tổng finish · Danh sách đã /
+//   chưa DONE · Báo cáo tổng DONE. KHÔNG áp cho các màn khác (Theo dõi PO, điều phối, tiến độ giao, nút Sửa trễ hạn…) và các thao tác ghi.
 // Tập phần in cố định (mốc đã qua) ⇒ đọc 1 lần, giữ trong bộ nhớ `GIU_MS` (~0,35 s / lần đọc, ~17 nghìn lượt OQC).
 // Phần in của tem = `PIN_CUA_TEM` (như mọi số của danh sách finish).
 

@@ -21,6 +21,7 @@ const { vaoSuaDuocSql, coOqcPllSql } = require('../../utils/choSua');
 const { sqlKhopMa } = require('../../utils/maPhanIn');
 const { AUDIT_FINISH, danhGiaFinish, ghiChuThieu, finishTuDongSql } = require('../../utils/dieuKienFinish');
 const { soNgay } = require('../../utils/danhSachFinish');
+const { ngayHomNayVN } = require('../../utils/khoangNgay');
 const { conKcsSql, CON_OQC, notCancelledQc } = require('./quality.repository');
 const { docMucTieu, PIN_CUA_TEM, LENH_DOT, PIN_INFO, JOIN_PIN, SLNV, coPhanLoaiLoi } = require('./danhSachFinish');
 // Màn Finish / DONE ẩn phần in có OQC trước mốc OQC 100% (01/12/2026 — `utils/oqc100.js`).
@@ -279,37 +280,35 @@ function mucTieuFinish(ngay) {
   }, 15000);
 }
 
-// SỬA TRỄ HẠN (21/12/2026 — nút "Sửa trễ hạn (N)" của Danh sách chưa finish, để hối sửa cho kịp finish):
-//   tem đang ở trạm Sửa (đúng danh sách màn Sửa — `quality.service.listSuaCandidates`, cùng mốc vào + SLA giờ hành chánh)
-//   mà ĐÃ QUÁ SLA (`utils/sla.slaStatus` = NGHEN — dòng đỏ ở màn Sửa), thuộc phần in CHƯA finish (chấm 7 điều kiện `docFinish`).
-//   Phần in của tem = `PIN_CUA_TEM` (như mọi số của danh sách finish). Trễ nhất trước.
-function suaTreHan() {
-  return nhoDoc('sua-tre-han', {}, async () => {
-    const { slaStatus } = require('../../utils/sla');
-    const now = Date.now();
-    const tre = (await require('./quality.service').listSuaCandidates({}))
-      .map((r) => ({ ...r, phut_o: r.tg_vao ? Math.floor((now - new Date(r.tg_vao).getTime()) / 60000) : 0 }))
-      .filter((r) => slaStatus(r.phut_o, r.sla_phut, r.canh_bao_truoc_phut) === 'NGHEN');
-    if (!tre.length) return [];
-    const { rows: pins } = await query(`SELECT t.id AS tem_id, ${PIN_CUA_TEM} AS phan_in_id FROM tem t
-      JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
-      WHERE t.id = ANY($1::uuid[])`.replace(/\s+/g, ' '), [tre.map((r) => r.tem_id)]);
-    const pinCuaTem = new Map(pins.map((x) => [String(x.tem_id), x.phan_in_id && String(x.phan_in_id)]));
-    const ids = await boTruocOqc([...new Set(pins.map((x) => x.phan_in_id && String(x.phan_in_id)).filter(Boolean))]);
-    if (!ids.length) return [];
-    const chua = new Map((await docFinish({ cheDo: 'IDS', ids })).filter((f) => !f.finish).map((f) => [String(f.phan_in_id), f]));
-    return tre.map((r) => {
-      const f = chua.get(pinCuaTem.get(String(r.tem_id)));
-      if (!f) return null;
-      return {
-        tem_id: r.tem_id, ma_tem: r.ma_tem, dang_sua: Number(r.con_sua) || 0, con_sua_tong: Number(r.con_sua_tong ?? r.con_sua) || 0,
-        tg_vao: r.tg_vao, sla_phut: Number(r.sla_phut) || 0, phut_o: r.phut_o, phut_tre: r.phut_o - (Number(r.sla_phut) || 0),
-        nha_gia_cong: r.nha_gia_cong || null, ca: r.ca || null,
-        phan_in_id: f.phan_in_id, ten_khach_hang: f.ten_khach_hang, ma_don_hang: f.ma_don_hang, ma_hang: f.ma_hang,
-        ma_phan: f.ma_phan, mau_vai: f.mau_vai, so_luong_don_hang: f.so_luong_don_hang, han_giao_hang: f.han_giao_hang,
-      };
-    }).filter(Boolean).sort((a, b) => b.phut_tre - a.phut_tre);
-  }, 15000);
+// SỬA TRỄ HẠN (nút "Sửa trễ hạn (N)" của Danh sách chưa finish, để hối sửa cho kịp finish): = NGHẼN "CHƯA XỬ LÝ" của BÁO CÁO
+//   SỬA HÀNG hôm nay (`production/baoCaoSuaHang`) — lấy thẳng, không tính lại, không lọc thêm (kể cả phần in đã Chuyển finish /
+//   phần in cũ trước OQC 100%) ⇒ N = ô "Chưa xử lý" (số PHẦN IN) của báo cáo. `items` = 1 dòng / tem nghẽn, trễ nhất trước.
+async function suaTreHan() {
+  const ngay = ngayHomNayVN();
+  const bc = await require('../production/baoCaoSuaHang').baoCaoSuaHang(ngay, ngay);
+  const tre = bc.chi_tiet.filter((t) => t.nghen === 'CHUA');
+  const tom = { so_phan: bc.tong.ng_phan_chua, so_luong: bc.tong.ng_sl_chua, sla_phut: bc.sla_phut };
+  if (!tre.length) return { ...tom, items: [] };
+  // Báo cáo không có nhà gia công + hạn giao ⇒ đọc thêm theo lệnh của tem.
+  const { rows } = await query(`SELECT t.id AS tem_id, x.nha_gia_cong, to_char(x.han, 'YYYY-MM-DD') AS han_giao_hang FROM tem t
+    JOIN phieu_san_xuat ps ON ps.id = t.phieu_san_xuat_id JOIN lenh_san_xuat ls ON ls.id = ps.lenh_san_xuat_id
+    LEFT JOIN LATERAL (SELECT string_agg(DISTINCT dv.nha_gia_cong, ', ') AS nha_gia_cong,
+        min((SELECT min(hv.han_giao_hang) FROM dot_vai_ve hv WHERE hv.phan_in_id = dv.phan_in_id
+          AND hv.trang_thai NOT IN ('DA_GOP', 'DA_HUY'))) AS han
+      FROM lenh_sx_dot_vai l JOIN dot_vai_ve dv ON dv.id = l.dot_vai_ve_id
+      WHERE l.lenh_san_xuat_id = COALESCE(ls.lenh_lien_ket_id, ls.id)) x ON true
+    WHERE t.id = ANY($1::uuid[])`.replace(/\s+/g, ' '), [tre.map((t) => t.tem_id)]);
+  const them = new Map(rows.map((r) => [String(r.tem_id), r]));
+  const items = tre.map((t) => {
+    const x = them.get(String(t.tem_id)) || {};
+    return {
+      tem_id: t.tem_id, ma_tem: t.ma_tem, pin_ids: t.pin_ids, ma_chuyen: t.ma_chuyen, ma_phan: t.ma_phan,
+      ten_khach_hang: t.khach, ma_don_hang: t.po, ma_hang: t.ma_hang, mau_vai: t.mau_vai,
+      nha_gia_cong: x.nha_gia_cong || null, han_giao_hang: x.han_giao_hang || null,
+      dang_sua: t.ng_sl_chua, tg_vao: t.tg_vao, sla_phut: bc.sla_phut, phut_tre: Math.round(t.gio_nghen * 60),
+    };
+  }).sort((a, b) => b.phut_tre - a.phut_tre);
+  return { ...tom, items };
 }
 
 // ─── NGUỒN SĨ SỐ TRẠM FINISH (17/12/2026 — dải "Theo dõi" của Danh sách chưa / đã finish, `utils/siSoTram.js MAN.FINISH`):
